@@ -4,8 +4,10 @@
 package job
 
 import (
+	"runtime"
 	"testing"
 
+	"github.com/MediaMolder/MediaMolder/av"
 	"github.com/MediaMolder/MediaMolder/graph"
 )
 
@@ -87,5 +89,23 @@ func TestSetMaxThreads(t *testing.T) {
 	p.SetMaxThreads(12)
 	if p.maxThreads != 12 {
 		t.Errorf("maxThreads after Set = %d, want 12", p.maxThreads)
+	}
+}
+
+func TestDecoderThreads(t *testing.T) {
+	auto := min(runtime.NumCPU()+1, 16)
+	cases := []struct {
+		name                     string
+		threads, maxThreads, got int
+	}{
+		{"configured", 4, 0, 4},
+		{"unset", 0, 0, av.ThreadsAuto},
+		{"unset under a low cap", 0, 1, 1},
+		{"unset under a cap the automatic count meets", 0, auto, av.ThreadsAuto},
+	}
+	for _, c := range cases {
+		if got := decoderThreads(c.threads, c.maxThreads); got != c.got {
+			t.Errorf("%s: decoderThreads(%d, %d) = %d, want %d", c.name, c.threads, c.maxThreads, got, c.got)
+		}
 	}
 }

@@ -92,7 +92,8 @@ type HWDecoderOptions struct {
 	// AutoTransfer: if true, ReceiveFrame automatically transfers hw frames to sw.
 	AutoTransfer bool
 
-	// ThreadCount sets the number of codec threads. 0 = FFmpeg auto-detect.
+	// ThreadCount sets the number of codec threads. 0 or ThreadsAuto keeps
+	// libavcodec's default of one thread.
 	ThreadCount int
 
 	// ThreadType selects the threading model: "frame", "slice", "frame+slice",

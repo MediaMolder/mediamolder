@@ -136,6 +136,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Software decoders in a graph use all CPU cores by default.** A source
+  with no `threads` setting decoded on one thread, although the
+  documentation said 0 means automatic. It now gets libavcodec's automatic
+  count, as the ffmpeg CLI does. Decoding a 5,355-frame 1080p H.264 clip
+  takes 5 s instead of 23 s on a 10-core machine; a graph whose other
+  nodes already use every core gains little. Frame threads hold more
+  pictures, 80–200 MB more at 1080p in the graphs measured. Set `threads`
+  to 1 on the source or in `global_options` for the earlier behaviour.
+  `SecurityConfig.MaxThreads` still caps the count. Hardware decoders and
+  `av.OpenDecoder` are unchanged; `av.DecoderOptions.ThreadCount` takes
+  the new `av.ThreadsAuto`.
 - **A graph ending in a `filter_sink` no longer holds every frame in
   memory.** Frames sent to a sink-only filter graph (`nullsink`,
   `anullsink`) were queued and never processed, about 3 MB per 1080p

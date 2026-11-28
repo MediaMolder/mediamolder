@@ -303,7 +303,7 @@ model-bearing suffix heuristic.
 
 | Field         | Type   | Required | Description                                                                 |
 |---------------|--------|----------|-----------------------------------------------------------------------------|
-| `threads`     | int    | no       | Default codec thread count for all decoders/encoders. 0 = FFmpeg auto.      |
+| `threads`     | int    | no       | Default codec thread count for all decoders/encoders. 0 = FFmpeg auto (hardware decoders use one thread). |
 | `thread_type` | string | no       | Default threading model: `"frame"`, `"slice"`, `"frame+slice"`, or omit for auto. |
 | `hw_accel`    | string | no       | Hardware acceleration backend                                               |
 | `hw_device`   | string | no       | Hardware device name/path                                                   |
