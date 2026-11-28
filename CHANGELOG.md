@@ -130,6 +130,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - **`scene_change_mc` computes frame costs on all CPU cores.** The same
   1080p clip takes 68 s instead of 327 s; costs are identical to the
   sequential scan.
+- **`scene_change_mc` prepares frames on all CPU cores.** Colour
+  conversion, the thumbnail and the half-size picture were made one frame
+  at a time on the graph's goroutine, which kept the cost workers waiting.
+  They now run on the same workers. A graph that decodes a 5,355-frame
+  1080p clip into the detector takes 29 s instead of 48 s on a 10-core
+  machine, with identical output. Its peak memory rises from about 250 MB
+  to about 500 MB, because each worker holds one full-size picture. A
+  frame that cannot be converted is reported by a later `Process` call or
+  by `Close`, not by the call that passed it.
 - **Exported type `YOLOv8Detector` is now `YOLODetector`.** The ONNX
   detector lives in `processors/yolo_onnx.go`. `yolo` and `yolo_v8`
   both register it.

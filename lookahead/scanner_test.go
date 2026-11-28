@@ -5,7 +5,11 @@ package lookahead
 
 import (
 	"bytes"
+	"errors"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	imgmath "github.com/MediaMolder/MediaMolder/lookahead/internal"
 )
@@ -170,5 +174,92 @@ func TestLookaheadScanner_RingBufferWraps(t *testing.T) {
 		if r := m.Ratio[j][0]; r > 0.5 {
 			t.Errorf("Ratio[%d][0] = %g after ring wrap, want ≤ 0.5", j, r)
 		}
+	}
+}
+
+// shiftedFrame returns a textured frame moved i pixels to the right, so
+// consecutive frames have real motion to search.
+func shiftedFrame(width, height, i int) []byte {
+	b := make([]byte, width*height)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			u := x - i
+			b[y*width+x] = byte((u*u/7 + y*y/5 + u*y/3) & 0xFF)
+		}
+	}
+	return b
+}
+
+func TestLookaheadScanner_AddFrameFuncMatchesAddFrame(t *testing.T) {
+	const w, h, n = 96, 64, 24
+	lags := []int{1, 3, 5}
+	scan := func(deferred bool) *CostMatrix {
+		s, err := NewLookaheadScannerWithLags(lags)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < n; i++ {
+			luma := shiftedFrame(w, h, i)
+			if !deferred {
+				err = s.AddFrame(luma, w, h, w)
+			} else {
+				// Odd frames build late, so their followers have to wait.
+				late := i%2 == 1
+				err = s.AddFrameFunc(func() ([]byte, int, int, int, error) {
+					if late {
+						time.Sleep(2 * time.Millisecond)
+					}
+					return luma, w, h, w, nil
+				})
+			}
+			if err != nil {
+				t.Fatalf("frame %d: %v", i, err)
+			}
+		}
+		if err := s.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return s.Matrix()
+	}
+	want, got := scan(false), scan(true)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("deferred scan differs from AddFrame scan\n got %+v\nwant %+v", got, want)
+	}
+	if got.Ratio[n-1][0] == 0 || len(got.Thumb[n-1]) == 0 || got.AvgLuma[n-1] == 0 {
+		t.Fatalf("last row not measured: ratio %v avgLuma %v thumb len %d",
+			got.Ratio[n-1], got.AvgLuma[n-1], len(got.Thumb[n-1]))
+	}
+}
+
+func TestLookaheadScanner_AddFrameFuncReportsPrepError(t *testing.T) {
+	const w, h, bad = 96, 64, 3
+	s, err := NewLookaheadScannerWithLags([]int{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RetainAllLowres()
+	boom := errors.New("no picture")
+	for i := 0; i < 8; i++ {
+		luma := shiftedFrame(w, h, i)
+		fail := i == bad
+		if err := s.AddFrameFunc(func() ([]byte, int, int, int, error) {
+			if fail {
+				return nil, 0, 0, 0, boom
+			}
+			return luma, w, h, w, nil
+		}); err != nil && !errors.Is(err, boom) {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+	}
+	if err := s.Err(); !errors.Is(err, boom) || !strings.Contains(err.Error(), "frame 3") {
+		t.Fatalf("Err() = %v, want the frame 3 failure", err)
+	}
+	called := false
+	err = s.AddFrameFunc(func() ([]byte, int, int, int, error) {
+		called = true
+		return nil, 0, 0, 0, nil
+	})
+	if !errors.Is(err, boom) || called {
+		t.Fatalf("after a failure: err %v, prep called %v; want the failure and no call", err, called)
 	}
 }

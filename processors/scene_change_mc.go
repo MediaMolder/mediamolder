@@ -133,8 +133,7 @@ type SceneChangeMC struct {
 	fullresRefine bool
 	sourceURL     string
 	framePTS      []int64
-	avgU, avgV    []float32   // per-frame mean chroma, attached to the matrix at Close
-	thumbs        [][]float32 // per-frame Y,U,V thumbnails, attached at Close
+	signals       []*mcFrameSignals // per frame, filled on the scanner's workers
 	frProvider    *fullresProvider
 
 	// cost matrix logging (x264 intra/inter costs)
@@ -613,26 +612,42 @@ func (p *SceneChangeMC) writeCostMatrixCSV() {
 	p.costCSV.Flush()
 }
 
-func (p *SceneChangeMC) Process(frame *av.Frame, ctx ProcessorContext) (*av.Frame, *Metadata, error) {
-	bgr, err := frame.ToBGR24()
-	if err != nil {
-		return frame, nil, fmt.Errorf("scene_change_mc: ToBGR24: %w", err)
-	}
+// mcFrameSignals holds what the processor measures on a frame besides the
+// scanner's costs: the Y,U,V thumbnail and the mean chroma.
+type mcFrameSignals struct {
+	thumb []float32
+	u, v  float32
+}
 
-	luma := lookahead.BGRToLuma(bgr, frame.Width(), frame.Height())
-	if err := p.scanner.AddFrame(luma, frame.Width(), frame.Height(), frame.Width()); err != nil {
-		return frame, nil, fmt.Errorf("scene_change_mc: AddFrame: %w", err)
+func (p *SceneChangeMC) Process(frame *av.Frame, ctx ProcessorContext) (*av.Frame, *Metadata, error) {
+	// All per-pixel work (colour conversion, thumbnail, the scanner's
+	// downscale and costs) runs on the scanner's worker pool; this goroutine
+	// only takes a reference to the picture, which the caller is free to
+	// release or reuse once Process returns.
+	ref, err := frame.Clone()
+	if err != nil {
+		return frame, nil, fmt.Errorf("scene_change_mc: Clone: %w", err)
 	}
 	// Mean chroma and the Y,U,V thumbnail ride in the cost matrix next to
 	// AvgLuma: the scanner is luma-only, but the short-transition detector
 	// consumes the thumbnails and the mean-step edge refinement and the CSV
-	// the U/V means. (Collected here and attached at Close: Matrix() waits
-	// for the scanner's in-flight frame costs, so it must not be called per
-	// frame.)
-	th, u, v := bgrThumbYUV(bgr, frame.Width(), frame.Height())
-	p.thumbs = append(p.thumbs, th)
-	p.avgU = append(p.avgU, u)
-	p.avgV = append(p.avgV, v)
+	// the U/V means. (Attached at Close: Matrix() waits for the scanner's
+	// in-flight frames, so it must not be called per frame.)
+	sig := &mcFrameSignals{}
+	if err := p.scanner.AddFrameFunc(func() ([]byte, int, int, int, error) {
+		defer ref.Close()
+		bgr, err := ref.ToBGR24()
+		if err != nil {
+			return nil, 0, 0, 0, fmt.Errorf("ToBGR24: %w", err)
+		}
+		w, h := ref.Width(), ref.Height()
+		sig.thumb, sig.u, sig.v = bgrThumbYUV(bgr, w, h)
+		return lookahead.BGRToLuma(bgr, w, h), w, h, w, nil
+	}); err != nil {
+		ref.Close()
+		return frame, nil, fmt.Errorf("scene_change_mc: AddFrame: %w", err)
+	}
+	p.signals = append(p.signals, sig)
 	// The cost-matrix CSV is written in full at Close(), after staged refinement
 	// has populated every forward and reverse column.
 
@@ -656,11 +671,22 @@ func (p *SceneChangeMC) Process(frame *av.Frame, ctx ProcessorContext) (*av.Fram
 func (p *SceneChangeMC) Close() error {
 	var analysisErr error
 	if p.scanner != nil {
-		if mm := p.scanner.Matrix(); mm != nil {
-			mm.AvgU, mm.AvgV = p.avgU, p.avgV
-			mm.Thumb, mm.ThumbC = p.thumbs, 3
+		// A frame that could not be measured leaves a hole in the matrix, so
+		// the analysis would report transitions that are not there.
+		if err := p.scanner.Err(); err != nil {
+			analysisErr = fmt.Errorf("scene_change_mc: %w", err)
+			if p.emit != nil {
+				p.emit(&Metadata{Progress: true, LogMessage: analysisErr.Error()})
+			}
 		}
-		if p.scanner != nil {
+		if mm := p.scanner.Matrix(); mm != nil {
+			mm.AvgU, mm.AvgV = make([]float32, len(p.signals)), make([]float32, len(p.signals))
+			mm.Thumb, mm.ThumbC = make([][]float32, len(p.signals)), 3
+			for i, sig := range p.signals {
+				mm.AvgU[i], mm.AvgV[i], mm.Thumb[i] = sig.u, sig.v, sig.thumb
+			}
+		}
+		if analysisErr == nil {
 			// Run the analysis: the short-transition detector on the lag-1
 			// column and thumbnails, plus — when the staged analysis is enabled
 			// and lowres frames were retained — the coarse→refine long-dissolve
