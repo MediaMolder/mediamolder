@@ -159,6 +159,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   its own ratio is under 0.75, provided its thumbnail lies between its
   neighbours'. On that labelled set the detections are unchanged apart
   from one dissolve whose end is two frames later.
+- **`scene_change_mc` no longer measures a shot against the shot before a
+  cut.** A dissolve or wipe has to stand out from the frames on either side
+  of it: the thumbnail moves faster and prediction is worse inside. Those
+  frames were taken 12 on each side, across a hard cut when one fell among
+  them. A still shot before a cut then made animation in the new shot look
+  like a wipe, and the cut and the wipe merged into one dissolve span. The
+  flanks now stop at a cut, and a hypothesis that fills a shot from cut to
+  cut is rejected. On a 42-minute drama episode a cut to an animated logo
+  is a hard cut again, and a 24-frame shot between two cuts is two hard
+  cuts where it was one dissolve. One cut there is followed two frames
+  later by a fade up from a dark frame; the fade is now found, so the event
+  is a dissolve from the same start frame. A 28-clip labelled set is
+  unchanged.
 - **`scene_change_mc` no longer reports a hard cut on a keyframe.** At a
   keyframe the encoder renews the fine detail of a dark or soft shot, and
   the previous frame predicts the new one as badly as at a cut although

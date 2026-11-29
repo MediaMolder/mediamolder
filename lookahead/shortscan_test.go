@@ -594,6 +594,61 @@ func TestShort_MotionOnsetNotATransition(t *testing.T) {
 	}
 }
 
+// uncover returns a frame of a graphic that animates without pause: one
+// picture after another is uncovered from the left. edge is the number of
+// columns uncovered since the graphic started.
+func uncover(edge float32) []float32 {
+	n := int(edge) / ThumbW
+	return wipeMix(scene(uint32(40+n)), scene(uint32(41+n)), edge-float32(n*ThumbW))
+}
+
+// A hard cut from a still card to an animated graphic. The graphic predicts
+// poorly throughout; a few frames in it starts to move, fast at first, as a
+// logo does when it flies in. Against the still card that stretch looks like
+// a wipe: the thumbnail speeds up and prediction is worse. Against the rest
+// of its own shot it does not stand out, and the card is on the other side
+// of a cut.
+func TestShort_AnimationAfterCutNotATransition(t *testing.T) {
+	f := newShortFixture(200, 0.03)
+	f.fill(0, 60, scene(1))
+	level := [...]float32{0.78, 0.86, 0.94}
+	var edge float32
+	for j := 60; j < 200; j++ {
+		switch {
+		case j < 65:
+		case j < 71:
+			edge += 4
+		default:
+			edge++
+		}
+		f.m.Thumb[j] = uncover(edge)
+		f.set(j, level[j%3])
+	}
+	f.set(60, 1.0)
+	wantOne(t, f.detect(), TransitionHardCut, 60, 60)
+}
+
+// A short shot between two hard cuts whose picture changes until the shot
+// ends, and predicts as poorly before it starts to change as after. The
+// still shots on either side are no measure of it, and nothing in the shot
+// itself says the change is a transition.
+func TestShort_MovingShotBetweenCutsNotATransition(t *testing.T) {
+	f := newShortFixture(160, 0.30)
+	f.fill(0, 60, scene(1))
+	for j := 60; j < 84; j++ {
+		f.m.Thumb[j] = uncover(float32(max(j-62, 0)) * 1.5)
+		f.set(j, 0.80)
+	}
+	f.fill(84, 160, scene(4))
+	f.set(60, 0.99)
+	f.set(84, 0.99)
+	got := f.detect()
+	if len(got) != 2 || got[0].Type != TransitionHardCut || got[1].Type != TransitionHardCut ||
+		got[0].StartFrame != 60 || got[1].StartFrame != 84 {
+		t.Fatalf("want hard cuts at 60 and 84, got %+v", got)
+	}
+}
+
 // Subject motion: an object crosses the picture and leaves. Cells change
 // and change back, so the movement is large and the net change small.
 func TestShort_ObjectCrossingNotATransition(t *testing.T) {

@@ -677,6 +677,32 @@ func speedGain(inside, flank []float64) float64 {
 	return quantileOf(inside, 0.75) / math.Max(quantileOf(flank, 0.75), 0.3)
 }
 
+// flankBounds returns the flanks of a hypothesis between clean frames a and
+// b: [fl0, a] and (b, fl1), up to linFlank frames each and stopping at a cut.
+// The frames beyond a cut belong to another shot. They say nothing about how
+// fast this shot moves or how well it predicts, and a still shot before a cut
+// would otherwise make the new shot's own animation stand out as a
+// transition. fl0 is a+1 when a is itself a cut frame. A hypothesis that
+// fills a shot from cut to cut has no flank, and so nothing to stand out
+// from: the callers reject it.
+func (s *shortScan) flankBounds(a, b int, cutFrames []int) (fl0, fl1 int) {
+	fl0, fl1 = a-linFlank, b+1+linFlank
+	if fl0 < 0 {
+		fl0 = 0
+	}
+	if fl1 > s.n {
+		fl1 = s.n
+	}
+	ci := sort.SearchInts(cutFrames, a+1)
+	if ci > 0 && cutFrames[ci-1]+1 > fl0 {
+		fl0 = cutFrames[ci-1] + 1
+	}
+	if ci < len(cutFrames) && cutFrames[ci] < fl1 {
+		fl1 = cutFrames[ci]
+	}
+	return fl0, fl1
+}
+
 // oneSidedContrast is the flank test for a transition between a calm shot
 // and a shot that is itself in fast motion. The thumbnail of the moving shot
 // changes as fast as the transition does, so the pooled speed comparison
@@ -740,23 +766,17 @@ func (s *shortScan) bestLinear(lo, hi, maxLen int, cutFrames []int) (linearHyp, 
 			}
 
 			// Flank contrasts.
-			fl0, fl1 := a-linFlank, b+1+linFlank
-			if fl0 < 0 {
-				fl0 = 0
-			}
-			if fl1 > s.n {
-				fl1 = s.n
-			}
+			fl0, fl1 := s.flankBounds(a, b, cutFrames)
 			flankS = append(flankS[:0], s.sp[fl0:a+1]...)
 			flankS = append(flankS, s.sp[b+1:fl1]...)
 			if travel/float64(b-a)/math.Max(medianOf(flankS), 0.3) < linMinSpeedGain {
 				continue
 			}
-			flankR = append(flankR[:0], s.r1[fl0:a]...)
+			flankR = append(flankR[:0], s.r1[min(fl0, a):a]...)
 			flankR = append(flankR, s.r1[b+1:fl1]...)
 			inR = append(inR[:0], s.r1[a+1:b+1]...)
 			flankMed := medianOf(flankR)
-			if quantileOf(inR, 0.75)-flankMed < linMinRatioGain {
+			if len(flankR) == 0 || quantileOf(inR, 0.75)-flankMed < linMinRatioGain {
 				continue
 			}
 
@@ -943,20 +963,14 @@ func (s *shortScan) bestWipe(lo, hi, maxLen int, cutFrames []int, minEta float64
 			if sumNet*sumNet/(float64(cells)*sumNet2) < linMinCoverage {
 				continue
 			}
-			fl0, fl1 := a-linFlank, b+1+linFlank
-			if fl0 < 0 {
-				fl0 = 0
-			}
-			if fl1 > s.n {
-				fl1 = s.n
-			}
+			fl0, fl1 := s.flankBounds(a, b, cutFrames)
 			flankS = append(flankS[:0], s.sp[fl0:a+1]...)
 			flankS = append(flankS, s.sp[b+1:fl1]...)
-			flankR = append(flankR[:0], s.r1[fl0:a]...)
+			flankR = append(flankR[:0], s.r1[min(fl0, a):a]...)
 			flankR = append(flankR, s.r1[b+1:fl1]...)
 			inR = append(inR[:0], s.r1[a+1:b+1]...)
 			inQ := quantileOf(inR, 0.75)
-			if inQ-medianOf(flankR) < wipeMinRatioGain {
+			if len(flankR) == 0 || inQ-medianOf(flankR) < wipeMinRatioGain {
 				continue
 			}
 			if speedGain(s.sp[a+1:b+1], flankS) < linMinSpeedGain && !s.oneSidedContrast(a, b, fl0, fl1, inQ) {

@@ -556,7 +556,9 @@ also show that the endpoints differ, that the thumbnail moves faster and
 prediction is worse inside than on the flanks, that the change covers the
 frame (an overlay graphic fading in is a perfect blend of a small area), and
 that the steps are not global translations (a pan test at whole-cell and
-sub-cell shifts). The first frame whose α is distinguishable from 0 and the
+sub-cell shifts). The flanks are up to 12 frames on each side and stop at a
+hard cut: the frames beyond a cut belong to another shot and are no measure
+of this one. The first frame whose α is distinguishable from 0 and the
 first indistinguishable from 1 give the reported bounds, where
 "distinguishable" is half the blend's own per-frame step. When both shots
 are moving only part of a blend is straight enough to pass; its ends are
