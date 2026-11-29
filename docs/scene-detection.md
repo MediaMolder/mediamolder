@@ -546,7 +546,11 @@ jump must not be a shift of the previous picture. A cut between two shots
 that both predict poorly (dark, grainy or hand-held material holds the ratio
 at 0.5 to 0.95) is isolated on neither side; it is reported when the ratio
 reaches 0.95 and the thumbnail jumps twice as far as on any frame within
-three.
+three. A jump of 1.3 times is enough when the picture's edges move with it:
+the correlation between the thumbnail's luma gradients before and after the
+frame must be 0.30 or less. Light flashing over a shot jumps as far as a
+weak cut does, but it leaves the edges where they were (0.58 to 0.98 measured
+on emergency lights, against 0.13 or less on cuts).
 
 **Dissolves and fades.** Wherever the ratio rises above its local floor, the
 detector searches for a pair of frames *A*, *B* between which the thumbnails

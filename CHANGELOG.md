@@ -195,6 +195,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   the ratio reaches 0.95 and the thumbnail jumps twice as far as on any
   frame within three of it. On a 42-minute drama episode this finds nine
   more cuts, all real, and nothing in a 28-clip sports and studio set.
+- **`scene_change_mc` finds weaker hard cuts between busy shots.** A cut
+  between two shots that both move a good deal jumps the thumbnail less
+  than twice as far as the frames around it. Light flashing over one shot
+  jumps as far, so such a cut was not reported. The two differ in the
+  picture's edges: a flash leaves them in place and a cut moves them all.
+  A hard cut is now also reported at a ratio of 0.95 with a jump of 1.3
+  times the neighbouring steps, when the correlation between the
+  thumbnail's luma gradients before and after is 0.30 or less. On a
+  42-minute drama episode this finds eleven more cuts, all real, with a
+  correlation of 0.13 or less; flashing emergency lights in the same
+  episode measure 0.58 to 0.98. Ten are reported as hard cuts and one as
+  the start of the dissolve that follows it. A 28-clip labelled set is
+  unchanged.
 - **`scene_change_mc` finds hard cuts next to a shot in fast motion.** A
   cut out of a fast-moving shot was never reported, because the frames
   before it predict as badly as the cut does. A cut into one was reported

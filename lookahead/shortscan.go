@@ -45,6 +45,8 @@ const (
 	cutMixRatio   = 0.60 // r1 at the mixed frame of a two-frame cut
 	cutBusyRatio  = 0.95 // r1 at a cut between two shots that both predict poorly
 	cutBusyThumb  = 2.0  // thumbnail jump vs its neighbours at such a cut
+	cutEdgeThumb  = 1.3  // the same, when the picture's edges also move
+	cutMaxEdge    = 0.30 // edge match across such a cut (edgeMatch)
 
 	// Candidate activity runs on r1.
 	candFloorRadius = 30
@@ -361,7 +363,10 @@ func (t SceneTransition) blendStart() int {
 //   - busy cut: neither side is calm. Dark, grainy or hand-held shots
 //     predict poorly throughout (r1 of 0.5 to 0.95), so a cut between two
 //     of them is not isolated on either side. The spike must then be
-//     saturated and the thumbnail jump twice its neighbours' steps.
+//     saturated and the thumbnail jump twice its neighbours' steps. A
+//     smaller jump counts when the picture's edges move with it
+//     (edgeMatch): light flashing over a shot jumps as far, and leaves
+//     the edges where they were.
 //   - burst: a cut into rapidly changing material (flash frames, a graphic
 //     stinger) that ends with a cut out of it; reported as one span.
 func (s *shortScan) findCuts() []SceneTransition {
@@ -393,7 +398,8 @@ func (s *shortScan) findCuts() []SceneTransition {
 		case s.sp != nil && v >= cutOnsetRatio && v-math.Min(pre, post) >= cutMinIso && s.thumbJump(j, cutThumbIso):
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: v - math.Min(pre, post)})
 			last = j
-		case s.sp != nil && v >= cutBusyRatio && s.thumbJump(j, cutBusyThumb):
+		case s.sp != nil && v >= cutBusyRatio &&
+			(s.thumbJump(j, cutBusyThumb) || s.thumbJump(j, cutEdgeThumb) && s.edgeMatch(j) <= cutMaxEdge):
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: math.Max(v-math.Min(pre, post), 0)})
 			last = j
 		case j+r+2 <= n && math.Max(v, s.r1[j+1]) >= cutMinRatio:
@@ -483,6 +489,38 @@ func (s *shortScan) thumbStep(j int) float64 {
 func (s *shortScan) thumbJump(j int, minStep float64) bool {
 	return s.thumbStep(j) >= minStep &&
 		thumbShiftRho(s.th[j], s.th[j-1], s.tc) >= cutMinRho
+}
+
+// edgeMatch is the correlation between the luma thumbnail's spatial
+// gradients in frames j−1 and j: how much of the picture's structure stays
+// where it was. Light that flashes over a shot changes the levels and leaves
+// the edges in place; a change of shot puts new edges everywhere. 1 when
+// either frame is flat.
+func (s *shortScan) edgeMatch(j int) float64 {
+	a, b := s.th[j-1], s.th[j]
+	var ab, aa, bb float64
+	add := func(i, k int) {
+		ga := float64(a[k*s.tc]) - float64(a[i*s.tc])
+		gb := float64(b[k*s.tc]) - float64(b[i*s.tc])
+		ab += ga * gb
+		aa += ga * ga
+		bb += gb * gb
+	}
+	for y := 0; y < ThumbH; y++ {
+		for x := 0; x < ThumbW; x++ {
+			i := y*ThumbW + x
+			if x+1 < ThumbW {
+				add(i, i+1)
+			}
+			if y+1 < ThumbH {
+				add(i, i+ThumbW)
+			}
+		}
+	}
+	if aa <= 0 || bb <= 0 {
+		return 1
+	}
+	return ab / math.Sqrt(aa*bb)
 }
 
 // mixedFrame reports whether frame j looks like a mix of frames j−1 and j+1:

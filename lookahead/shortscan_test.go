@@ -280,6 +280,47 @@ func TestShort_BusyShotWithoutAJumpNotACut(t *testing.T) {
 	}
 }
 
+// A cut between two shots that both move a good deal. The thumbnail jump is
+// about one and a half times the steps around it, not twice, but the cut
+// puts new edges everywhere in the picture.
+func TestShort_CutBetweenBusyShots_SmallJump(t *testing.T) {
+	f := newShortFixture(140, 0.75)
+	a, b := scene(1), scene(2)
+	for j := 0; j < 140; j++ {
+		base := a
+		if j >= 70 {
+			base = b
+		}
+		f.m.Thumb[j] = mix(base, scene(uint32(900+j)), 0.44)
+	}
+	f.set(70, 0.99)
+	wantOne(t, f.detect(), TransitionHardCut, 70, 70)
+}
+
+// Light flashing over a busy shot, as an emergency light does: on in one
+// frame, fading over the next three. Prediction fails on the way in and
+// the thumbnail jumps about one and a half times as far as around it, but
+// the edges stay where they were.
+func TestShort_FlashOverBusyShotNotACut(t *testing.T) {
+	f := newShortFixture(140, 0.75)
+	a := scene(1)
+	for j := 0; j < 140; j++ {
+		f.m.Thumb[j] = mix(a, scene(uint32(900+j)), 0.3)
+	}
+	for k, lift := range []float32{40, 25, 10} {
+		for i := range f.m.Thumb[70+k] {
+			f.m.Thumb[70+k][i] += lift
+		}
+	}
+	f.set(70, 0.99)
+	if s := newShortScan(f.m); s.thumbStep(70) < cutEdgeThumb || s.thumbStep(70) >= cutBusyThumb {
+		t.Fatalf("fixture: thumbnail step ratio %.2f is outside the range under test", s.thumbStep(70))
+	}
+	if got := f.detect(); len(got) != 0 {
+		t.Fatalf("want no transitions for a flash, got %+v", got)
+	}
+}
+
 // Fast motion that starts and stops within one shot. Prediction fails from
 // one frame to the next at both ends, but neither thumbnail step is larger
 // than the motion beside it.
