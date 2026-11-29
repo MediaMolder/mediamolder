@@ -134,6 +134,34 @@ func TestShort_TwoFrameCut(t *testing.T) {
 	wantOne(t, f.detect(), TransitionDissolve, 49, 51)
 }
 
+// A mixed frame that is mostly the old scene: its own ratio stays under the
+// cut minimum and the frames after the pair are not calm. The thumbnail shows
+// the mix, and each frame is measured against its own side.
+func TestShort_TwoFrameCut_MostlyOldScene(t *testing.T) {
+	f := newShortFixture(100, 0.2)
+	a, b := scene(1), scene(2)
+	f.fill(0, 50, a)
+	f.m.Thumb[50] = mix(a, b, 0.2)
+	f.fill(51, 100, b)
+	f.set(50, 0.70)
+	f.set(51, 0.95)
+	for j := 52; j < 55; j++ {
+		f.set(j, 0.45)
+	}
+	wantOne(t, f.detect(), TransitionDissolve, 49, 51)
+}
+
+// A frame that predicts poorly just before a hard cut is not a mixed frame:
+// its thumbnail is still the old scene's, and the cut stays a hard cut.
+func TestShort_PoorFrameBeforeCutStaysHardCut(t *testing.T) {
+	f := newShortFixture(100, 0.2)
+	f.fill(0, 51, scene(1))
+	f.fill(51, 100, scene(2))
+	f.set(50, 0.65)
+	f.set(51, 0.98)
+	wantOne(t, f.detect(), TransitionHardCut, 51, 51)
+}
+
 // A cut into a shot in fast motion: the frames after the cut are not calm,
 // so the spike is isolated on the old-scene side only; the isolated
 // thumbnail jump confirms it.

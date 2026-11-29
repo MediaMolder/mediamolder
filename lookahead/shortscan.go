@@ -40,6 +40,7 @@ const (
 	cutIsoRadius  = 3
 	cutOnsetRatio = 0.90 // one-sided (onset/offset) spikes need near-saturation
 	cutThumbIso   = 2.5  // thumbnail jump vs its neighbours, one-sided cut
+	cutMixRatio   = 0.60 // r1 at the mixed frame of a two-frame cut
 
 	// Candidate activity runs on r1.
 	candFloorRadius = 30
@@ -51,6 +52,7 @@ const (
 	linMinTravel    = 9.0  // rms thumbnail distance between the endpoints
 	linMinSpeedGain = 1.5  // in-transition thumbnail speed vs the flanks
 	linMinRatioGain = 0.14 // r1 inside (p75) above the flank median
+	linFailMargin   = 0.04 // r1 above the flank median: prediction failed (bound walk)
 	linMinCoverage  = 0.42 // participation ratio of the per-cell change
 	linMidLo        = 0.12 // an intermediate frame has mix in (lo, 1−lo)
 	linMinMids      = 2
@@ -63,13 +65,14 @@ const (
 	linMaxSearch    = 240  // hard cap on the searched blend length
 
 	// Wipe hypotheses (see bestWipe).
-	wipeMinEta    = 0.68 // per-cell net change / per-cell total variation
-	wipeWeakEta   = 0.50 // accepted only next to a transition that stands alone
-	wipeAttachGap = 15   // frames between a weak wipe and the transition it joins
-	wipeMinTravel = 15.0 // rms thumbnail distance between the endpoints
-	wipeMinSteps  = 3    // significant thumbnail steps inside
-	wipeEdge      = 0.02 // cumulative-movement fraction marking each bound
-	wipeEdgeSpan  = 0.35 // largest share of the picture a wipe's first or last step moves
+	wipeMinEta       = 0.68 // per-cell net change / per-cell total variation
+	wipeWeakEta      = 0.50 // accepted only next to a transition that stands alone
+	wipeAttachGap    = 15   // frames between a weak wipe and the transition it joins
+	wipeMinTravel    = 15.0 // rms thumbnail distance between the endpoints
+	wipeMinSteps     = 3    // significant thumbnail steps inside
+	wipeEdge         = 0.02 // cumulative-movement fraction marking each bound
+	wipeEdgeSpan     = 0.35 // largest share of the picture a wipe's first or last step moves
+	wipeMinRatioGain = 0.10 // r1 inside (p75) above the flank median
 
 	// Pan rejection (global thumbnail shift).
 	panMinRho    = 0.85 // residual after the best shift / unshifted residual
@@ -344,6 +347,8 @@ func (t SceneTransition) blendStart() int {
 // Variants:
 //   - two-frame cut: one mixed frame between the scenes (frame-rate
 //     converted or field-blended sources); the spike is two frames wide.
+//     The mixed frame is half predictable, so its own r1 may stay under
+//     the cut minimum; it must then sit between its neighbours' thumbnails.
 //   - one-sided cut: the new scene is in fast motion, so the frames after
 //     the cut are not calm. The spike must then be near-saturated, isolated
 //     against the old scene, and coincide with an isolated thumbnail jump.
@@ -379,9 +384,19 @@ func (s *shortScan) findCuts() []SceneTransition {
 			s.sp[j]/(math.Max(maxOf(s.sp[j-r:j]), maxOf(s.sp[j+1:j+1+r]))+0.5) >= cutThumbIso:
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: v - pre})
 			last = j
-		case v >= cutMinRatio && j+r+2 <= n:
-			v2 := math.Min(v, s.r1[j+1])
-			iso2 := v2 - math.Max(pre, maxOf(s.r1[j+2:j+2+r]))
+		case j+r+2 <= n && math.Max(v, s.r1[j+1]) >= cutMinRatio:
+			next := s.r1[j+1]
+			post2 := maxOf(s.r1[j+2 : j+2+r])
+			iso2 := math.Min(v, next) - math.Max(pre, post2)
+			if v < cutMinRatio {
+				// A mixed frame that is mostly the old scene is half
+				// predictable. Its thumbnail must show the mix, and each
+				// frame is measured against its own side.
+				iso2 = 0
+				if v >= cutMixRatio && s.mixedFrame(j) {
+					iso2 = math.Min(v-pre, next-post2)
+				}
+			}
 			if iso2 >= cutMinIso {
 				// One mixed frame j between the scenes.
 				out = append(out, SceneTransition{Type: TransitionDissolve, StartFrame: j - 1, EndFrame: j + 1, Score: iso2})
@@ -427,6 +442,36 @@ func (s *shortScan) findCuts() []SceneTransition {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].StartFrame < out[j].StartFrame })
 	}
 	return out
+}
+
+// mixedFrame reports whether frame j looks like a mix of frames j−1 and j+1:
+// its thumbnail lies on the line between theirs (within linMaxResid of it),
+// a share linMidLo … 1−linMidLo of the way along. The frame before a cut
+// that merely predicts poorly stays at j−1's thumbnail.
+func (s *shortScan) mixedFrame(j int) bool {
+	if s.th == nil || j < 1 || j+1 >= s.n {
+		return false
+	}
+	a, m, b := s.th[j-1], s.th[j], s.th[j+1]
+	var dd, xd float64
+	for i := range a {
+		d := float64(b[i]) - float64(a[i])
+		dd += d * d
+		xd += (float64(m[i]) - float64(a[i])) * d
+	}
+	if dd <= 0 {
+		return false
+	}
+	alpha := xd / dd
+	if alpha <= linMidLo || alpha >= 1-linMidLo {
+		return false
+	}
+	var xx float64
+	for i := range a {
+		x := float64(m[i]) - float64(a[i])
+		xx += x * x
+	}
+	return math.Sqrt(math.Max(xx-alpha*alpha*dd, 0)/dd) <= linMaxResid
 }
 
 // candidateRegions returns padded, merged frame ranges in which r1 rises
@@ -870,7 +915,7 @@ func (s *shortScan) bestWipe(lo, hi, maxLen int, cutFrames []int, minEta float64
 			flankR = append(flankR, s.r1[b+1:fl1]...)
 			inR = append(inR[:0], s.r1[a+1:b+1]...)
 			inQ := quantileOf(inR, 0.75)
-			if inQ-medianOf(flankR) < linMinRatioGain {
+			if inQ-medianOf(flankR) < wipeMinRatioGain {
 				continue
 			}
 			if speedGain(s.sp[a+1:b+1], flankS) < linMinSpeedGain && !s.oneSidedContrast(a, b, fl0, fl1, inQ) {
@@ -1111,7 +1156,7 @@ func (s *shortScan) extendAlongLine(a, b, start, end int, d []float64, dn float6
 	// ordinary motion in the flanking shot projects onto the line too.
 	failed := func(from, to int) bool {
 		for q := from + 1; q <= to; q++ {
-			if s.r1[q] >= flankRatio+0.5*linMinRatioGain {
+			if s.r1[q] >= flankRatio+linFailMargin {
 				return true
 			}
 		}

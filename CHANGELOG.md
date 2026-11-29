@@ -136,6 +136,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`scene_change_mc` motion search no longer inherits a wrong vector.**
+  Each block's search started only from the median of its neighbours'
+  vectors. One wrong vector then spread across the frame, because every
+  later block started from it and counted vector bits from it. The search
+  now also tries each neighbour's own vector and the zero vector, as
+  x264's does. In one still aerial shot 4,853 of 7,788 blocks took vectors
+  over 4 pixels on a single frame, and the frame was reported as a hard
+  cut; it no longer is. Lag-1 ratios fall wherever the search had gone
+  wrong (by more than 0.05 on 18 % of the frames of a 27-clip set, and
+  never rising by more than 0.012), so the values in `cost_matrix_csv`
+  and the scores of hard cuts change. Two
+  thresholds that compare the ratio inside a transition with the ratio
+  around it follow the new values: 0.10 instead of 0.14 for a wipe, and
+  0.04 instead of 0.07 when a dissolve's ends are extended. A cut with one
+  mixed frame is still found when that frame is mostly the old scene and
+  its own ratio is under 0.75, provided its thumbnail lies between its
+  neighbours'. On that labelled set the detections are unchanged apart
+  from one dissolve whose end is two frames later.
 - **A graph ending in a `filter_sink` no longer holds every frame in
   memory.** Frames sent to a sink-only filter graph (`nullsink`,
   `anullsink`) were queued and never processed, about 3 MB per 1080p

@@ -511,7 +511,9 @@ With the staged long-dissolve analysis:
 The cost engine is a Go port of the x264 lowres lookahead (half-res SATD
 motion estimation and intra cost); the `lookahead/` package is the engine and
 `processors/scene_change_mc.go` the detector. Frame costs are computed on all
-CPU cores.
+CPU cores. As in x264, each block's motion search starts from the best of the
+median of its neighbours' vectors, each neighbour's own vector and the zero
+vector, so one wrong vector does not spread across the frame.
 
 **Why not a threshold on the ratio.** On sports footage the lag-1 ratio sits
 anywhere from 0.05 to 0.6 in ordinary play and reaches 0.95 in a fast pan,
@@ -523,9 +525,10 @@ its own neighbourhood.
 frames that predict each other: the ratio at the cut is at least 0.75 and at
 least 0.30 above every frame within three frames on both sides. Repeated
 frames (every other ratio near zero) do not disturb this. Variants cover a
-cut with one mixed frame (the spike is two frames wide) and a cut into a shot
-that is itself in fast motion (isolated on the old-scene side only, confirmed
-by an isolated jump of the thumbnail).
+cut with one mixed frame (the spike is two frames wide; a mixed frame that is
+mostly the old scene may stay under 0.75 when its thumbnail lies between its
+neighbours') and a cut into a shot that is itself in fast motion (isolated on
+the old-scene side only, confirmed by an isolated jump of the thumbnail).
 
 **Dissolves and fades.** Wherever the ratio rises above its local floor, the
 detector searches for a pair of frames *A*, *B* between which the thumbnails
