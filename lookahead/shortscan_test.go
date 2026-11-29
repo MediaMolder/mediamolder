@@ -121,6 +121,20 @@ func TestShort_PeriodicPulsesNotCuts(t *testing.T) {
 	}
 }
 
+// Prediction fails on one frame while the picture does not change: a
+// keyframe renewing the fine detail of a dark shot. The ratio spikes as at
+// a cut, but the thumbnail does not move.
+func TestShort_KeyframePulseNotACut(t *testing.T) {
+	f := newShortFixture(200, 0.45)
+	f.fill(0, 200, scene(1))
+	for j := 48; j < 200; j += 48 {
+		f.set(j, 0.83)
+	}
+	if got := f.detect(); len(got) != 0 {
+		t.Fatalf("want no transitions, got %+v", got)
+	}
+}
+
 // One mixed frame between two scenes: reported as a 3-frame span whose
 // StartFrame is the last clean old-scene frame.
 func TestShort_TwoFrameCut(t *testing.T) {

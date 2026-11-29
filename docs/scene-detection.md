@@ -529,7 +529,10 @@ its own neighbourhood.
 **Hard cuts.** A cut is one frame the previous frame cannot predict, between
 frames that predict each other: the ratio at the cut is at least 0.75 and at
 least 0.30 above every frame within three frames on both sides. Repeated
-frames (every other ratio near zero) do not disturb this. Variants cover a
+frames (every other ratio near zero) do not disturb this. The thumbnail must
+also move at that frame, at least 0.8 times as far as on any frame within
+three: at a keyframe the encoder renews the fine detail of a dark shot, and
+prediction fails although the picture has not changed. Variants cover a
 cut with one mixed frame (the spike is two frames wide; a mixed frame that is
 mostly the old scene may stay under 0.75 when its thumbnail lies between its
 neighbours') and a cut into or out of a shot that is itself in fast motion.

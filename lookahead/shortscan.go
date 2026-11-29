@@ -38,6 +38,7 @@ const (
 	cutMinRatio   = 0.75 // r1 at the cut frame
 	cutMinIso     = 0.30 // r1 above every neighbour within ±cutIsoRadius
 	cutIsoRadius  = 3
+	cutMinThumb   = 0.8  // thumbnail step vs its neighbours, any hard cut
 	cutOnsetRatio = 0.90 // one-sided (onset/offset) spikes need near-saturation
 	cutThumbIso   = 1.5  // thumbnail jump vs its neighbours, one-sided cut
 	cutMinRho     = 0.60 // one-sided cut: share of the jump no shift explains
@@ -342,8 +343,9 @@ func (t SceneTransition) blendStart() int {
 // A hard cut is one frame the previous frame cannot predict, between frames
 // that predict each other: an isolated r1 spike. "Isolated" is measured
 // against the neighbours' own level, so the rule holds on calm and on busy
-// content alike, and periodic low spikes (e.g. keyframe quality pulses) are
-// rejected by the minimum level.
+// content alike. Periodic spikes at keyframes are rejected by the minimum
+// level when they are low, and otherwise because the thumbnail does not
+// move (thumbStep).
 //
 // Variants:
 //   - two-frame cut: one mixed frame between the scenes (frame-rate
@@ -379,7 +381,7 @@ func (s *shortScan) findCuts() []SceneTransition {
 		}
 		iso := v - math.Max(pre, post)
 		switch {
-		case v >= cutMinRatio && iso >= cutMinIso:
+		case v >= cutMinRatio && iso >= cutMinIso && s.thumbStep(j) >= cutMinThumb:
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: iso})
 			last = j
 		case s.sp != nil && v >= cutOnsetRatio && v-math.Min(pre, post) >= cutMinIso && s.thumbJump(j):
@@ -445,6 +447,22 @@ func (s *shortScan) findCuts() []SceneTransition {
 	return out
 }
 
+// thumbStep returns the thumbnail step into frame j relative to the largest
+// step within ±cutIsoRadius (plus half a level, so that noise on a still
+// picture does not count). Without thumbnails it returns +Inf.
+//
+// Every hard cut needs a step of at least cutMinThumb. Prediction can fail
+// on one frame while the picture stays put: at a keyframe the encoder
+// renews the fine detail of a dark or soft shot, and r1 spikes as it does
+// at a cut.
+func (s *shortScan) thumbStep(j int) float64 {
+	if s.sp == nil {
+		return math.Inf(1)
+	}
+	const r = cutIsoRadius
+	return s.sp[j] / (math.Max(maxOf(s.sp[j-r:j]), maxOf(s.sp[j+1:j+1+r])) + 0.5)
+}
+
 // thumbJump reports whether the thumbnail step into frame j is a jump of its
 // own rather than part of the motion around it: at least cutThumbIso times
 // the largest step within ±cutIsoRadius, and not a shift of the previous
@@ -454,9 +472,7 @@ func (s *shortScan) findCuts() []SceneTransition {
 // the lens all move the thumbnail by about as much on the next (previous)
 // frame as on this one.
 func (s *shortScan) thumbJump(j int) bool {
-	const r = cutIsoRadius
-	around := math.Max(maxOf(s.sp[j-r:j]), maxOf(s.sp[j+1:j+1+r]))
-	return s.sp[j]/(around+0.5) >= cutThumbIso &&
+	return s.thumbStep(j) >= cutThumbIso &&
 		thumbShiftRho(s.th[j], s.th[j-1], s.tc) >= cutMinRho
 }
 

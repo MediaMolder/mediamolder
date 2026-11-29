@@ -154,6 +154,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   its own ratio is under 0.75, provided its thumbnail lies between its
   neighbours'. On that labelled set the detections are unchanged apart
   from one dissolve whose end is two frames later.
+- **`scene_change_mc` no longer reports a hard cut on a keyframe.** At a
+  keyframe the encoder renews the fine detail of a dark or soft shot, and
+  the previous frame predicts the new one as badly as at a cut although
+  the picture has not changed. A hard cut now also needs the thumbnail to
+  move at least 0.8 times as far as on any frame within three of it. On a
+  42-minute drama episode this removes two false cuts, both on a multiple
+  of the 48-frame keyframe interval, and no real one: the weakest of the
+  other 889 reported cuts measures 1.28.
 - **`scene_change_mc` finds hard cuts next to a shot in fast motion.** A
   cut out of a fast-moving shot was never reported, because the frames
   before it predict as badly as the cut does. A cut into one was reported
