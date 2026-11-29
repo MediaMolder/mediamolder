@@ -1388,8 +1388,9 @@ The five PySceneDetect processors (and `scene_change_mc`) share:
 - `min_scene_len` — minimum frames between cuts; accepts an integer frame
   count, a float in seconds (`0.6`), or a duration string (`"0.6s"`). Default 15.
   `scene_change_mc` applies it to gradual transitions only: a dissolve, fade
-  or wipe closer than this to another transition merges with it, while two
-  hard cuts are both reported.
+  or wipe closer than this to another transition merges with it. Two hard
+  cuts are both reported, and so is a hard cut that comes after a gradual
+  transition has ended.
 - `frame_rate` — stream frame rate; **auto-detected from the probed input
   stream** and injected automatically when not set. Override explicitly only
   when the detected rate is wrong (e.g. VFR content with misleading headers).

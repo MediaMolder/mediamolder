@@ -399,6 +399,8 @@ resolution, so roughly 750 MB per hour of 30 fps video.
 | Wipe | `dissolve` from the last clean frame of the old scene to the first clean frame of the new one |
 | Graphic "stinger": wipe to a full-screen graphic, hold, wipe to the new scene | two `dissolve` spans, into the graphic and out of it: the held graphic is a scene. If it is held for less than `min_scene_len` the two merge into one span |
 | Two hard cuts with a short shot between them | two `hard_cut` events, however short the shot |
+| Hard cut a few frames after a dissolve, fade or wipe has ended | the gradual transition with its own end, then a `hard_cut` |
+| Hard cut to a graphic or a dark frame, with a dissolve or fade starting a few frames later | one span that starts on the cut, typed as the gradual transition |
 | Burst of flash frames between two scenes, where neither end stands as a cut by itself | one `dissolve` span from the first changed frame to the last |
 | Long dissolves (seconds) with frame-accurate edges | `dissolve` — requires the [staged analysis](#staged-long-dissolve-analysis) |
 
@@ -449,7 +451,7 @@ carries `start_frame` (the first frame after the run) and no `end_frame`.
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `min_scene_len` | int/float64/string | `15` | Minimum scene length in frames or as a duration (`"0.5s"`). A dissolve, fade or wipe closer than this to another transition merges with it into **one span**, from the last clean frame before the first one to the first clean frame after the last one — the material between them is treated as part of the transition, not as a scene. Two hard cuts are never merged: each is reported, however short the shot between them. |
+| `min_scene_len` | int/float64/string | `15` | Minimum scene length in frames or as a duration (`"0.5s"`). A dissolve, fade or wipe closer than this to another transition merges with it into **one span**, from the last clean frame before the first one to the first clean frame after the last one — the material between them is treated as part of the transition, not as a scene. A hard cut is merged only with a gradual transition that follows it or contains it; the span then starts on the cut. Two hard cuts are both reported, however short the shot between them, and so is a hard cut that comes after a gradual transition has ended. |
 | `dissolve_max_len` | int | `0` | Longest dissolve/fade searched, in frames. `0` = auto: 64 frames for the default analysis, half the longest prediction distance for the staged analysis. A value you set applies to both. |
 | `fade_min_len` | int | `3` | Minimum ramp length for a fade to digital black/white. |
 | `frame_rate` | float64 | `25.0` | Stream frame rate, for timecode generation. |

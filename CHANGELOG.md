@@ -95,6 +95,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   first cut to the second, which hid that both are cuts and where the
   second scene starts. A dissolve, fade or wipe closer than
   `min_scene_len` to another transition still merges with it.
+- **`scene_change_mc` keeps a hard cut that follows a gradual transition.**
+  A hard cut fewer than `min_scene_len` frames after the end of a
+  dissolve, fade or wipe was merged into it, so the span ran on to the cut
+  and the scene the cut starts was not reported. The cut is now its own
+  event and the gradual transition keeps its own end. A gradual transition
+  that follows a hard cut still merges with it, into a span that starts on
+  the cut. On a 42-minute drama episode four hard cuts become scene starts
+  again; a 28-clip labelled set is unchanged.
 - **`scene_change_mc` detects cuts and dissolves with a new default
   analysis.** Hard cuts are isolated spikes of the lag-1 inter/intra cost
   ratio, and dissolves and fades are runs in which a 32×18 thumbnail of

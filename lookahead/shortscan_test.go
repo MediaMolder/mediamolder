@@ -848,9 +848,32 @@ func TestEnforceMinSceneLen_KeepsCloseCuts(t *testing.T) {
 	}
 }
 
-// A gradual transition closer than MinSceneLen to a cut, or to another
-// gradual transition, still merges with it into one span: the material
-// between them is transition, not a scene.
+// A hard cut that comes after a gradual transition has ended starts a scene
+// on its own frame, however soon it comes. Merging it into the transition
+// would report the scene as starting where the transition started.
+func TestEnforceMinSceneLen_KeepsCutAfterGradualTransition(t *testing.T) {
+	for _, typ := range []TransitionType{TransitionDissolve, TransitionFadeIn} {
+		in := []SceneTransition{
+			{Type: typ, StartFrame: 80, EndFrame: 95, Score: 0.9},
+			{Type: TransitionHardCut, StartFrame: 101, EndFrame: 101, Score: 0.6},
+			{Type: TransitionHardCut, StartFrame: 300, EndFrame: 300, Score: 0.5},
+		}
+		got := enforceMinSceneLen(in, 15)
+		if len(got) != 3 {
+			t.Fatalf("type %d: want 3 transitions, got %+v", typ, got)
+		}
+		for i, g := range got {
+			if g != in[i] {
+				t.Errorf("type %d: transition %d changed: got %+v, want %+v", typ, i, g, in[i])
+			}
+		}
+	}
+}
+
+// A gradual transition closer than MinSceneLen to the hard cut before it,
+// or to another gradual transition, still merges with it into one span: the
+// material between them is transition, not a scene. So does a hard cut
+// that falls inside a gradual transition.
 func TestEnforceMinSceneLen_MergesAroundGradualTransitions(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -861,10 +884,10 @@ func TestEnforceMinSceneLen_MergesAroundGradualTransitions(t *testing.T) {
 			{Type: TransitionHardCut, StartFrame: 100, EndFrame: 100, Score: 0.6},
 			{Type: TransitionDissolve, StartFrame: 107, EndFrame: 120, Score: 0.9},
 		}, 99, 120},
-		{"dissolve then cut", []SceneTransition{
+		{"cut inside a dissolve", []SceneTransition{
 			{Type: TransitionDissolve, StartFrame: 80, EndFrame: 95, Score: 0.9},
-			{Type: TransitionHardCut, StartFrame: 104, EndFrame: 104, Score: 0.6},
-		}, 80, 104},
+			{Type: TransitionHardCut, StartFrame: 95, EndFrame: 95, Score: 0.6},
+		}, 80, 95},
 		{"two dissolves", []SceneTransition{
 			{Type: TransitionDissolve, StartFrame: 80, EndFrame: 95, Score: 0.9},
 			{Type: TransitionDissolve, StartFrame: 100, EndFrame: 112, Score: 0.8},
