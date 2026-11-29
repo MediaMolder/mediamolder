@@ -43,6 +43,8 @@ const (
 	cutThumbIso   = 1.5  // thumbnail jump vs its neighbours, one-sided cut
 	cutMinRho     = 0.45 // one-sided cut: share of the jump no shift explains
 	cutMixRatio   = 0.60 // r1 at the mixed frame of a two-frame cut
+	cutBusyRatio  = 0.95 // r1 at a cut between two shots that both predict poorly
+	cutBusyThumb  = 2.0  // thumbnail jump vs its neighbours at such a cut
 
 	// Candidate activity runs on r1.
 	candFloorRadius = 30
@@ -356,6 +358,10 @@ func (t SceneTransition) blendStart() int {
 //     the frames on that side of the cut are not calm. The spike must then
 //     be near-saturated, isolated against the other side, and coincide with
 //     a thumbnail jump of its own (thumbJump).
+//   - busy cut: neither side is calm. Dark, grainy or hand-held shots
+//     predict poorly throughout (r1 of 0.5 to 0.95), so a cut between two
+//     of them is not isolated on either side. The spike must then be
+//     saturated and the thumbnail jump twice its neighbours' steps.
 //   - burst: a cut into rapidly changing material (flash frames, a graphic
 //     stinger) that ends with a cut out of it; reported as one span.
 func (s *shortScan) findCuts() []SceneTransition {
@@ -384,8 +390,11 @@ func (s *shortScan) findCuts() []SceneTransition {
 		case v >= cutMinRatio && iso >= cutMinIso && s.thumbStep(j) >= cutMinThumb:
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: iso})
 			last = j
-		case s.sp != nil && v >= cutOnsetRatio && v-math.Min(pre, post) >= cutMinIso && s.thumbJump(j):
+		case s.sp != nil && v >= cutOnsetRatio && v-math.Min(pre, post) >= cutMinIso && s.thumbJump(j, cutThumbIso):
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: v - math.Min(pre, post)})
+			last = j
+		case s.sp != nil && v >= cutBusyRatio && s.thumbJump(j, cutBusyThumb):
+			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: math.Max(v-math.Min(pre, post), 0)})
 			last = j
 		case j+r+2 <= n && math.Max(v, s.r1[j+1]) >= cutMinRatio:
 			next := s.r1[j+1]
@@ -464,15 +473,15 @@ func (s *shortScan) thumbStep(j int) float64 {
 }
 
 // thumbJump reports whether the thumbnail step into frame j is a jump of its
-// own rather than part of the motion around it: at least cutThumbIso times
-// the largest step within ±cutIsoRadius, and not a shift of the previous
+// own rather than part of the motion around it: at least minStep times the
+// largest step within ±cutIsoRadius, and not a shift of the previous
 // picture. It is the thumbnail half of the one-sided cut rule, where the
 // frames on one side of the cut are in motion and r1 cannot show isolation.
 // A pan that starts or stops, a flash and its return, and an object crossing
 // the lens all move the thumbnail by about as much on the next (previous)
 // frame as on this one.
-func (s *shortScan) thumbJump(j int) bool {
-	return s.thumbStep(j) >= cutThumbIso &&
+func (s *shortScan) thumbJump(j int, minStep float64) bool {
+	return s.thumbStep(j) >= minStep &&
 		thumbShiftRho(s.th[j], s.th[j-1], s.tc) >= cutMinRho
 }
 

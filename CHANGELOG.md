@@ -162,6 +162,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   42-minute drama episode this removes two false cuts, both on a multiple
   of the 48-frame keyframe interval, and no real one: the weakest of the
   other 889 reported cuts measures 1.28.
+- **`scene_change_mc` finds hard cuts between two shots that both predict
+  poorly.** Dark, grainy and hand-held shots hold the lag-1 ratio at 0.5
+  to 0.95 throughout, so a cut between two of them is not 0.30 above the
+  frames on either side and was missed. Such a cut is now reported when
+  the ratio reaches 0.95 and the thumbnail jumps twice as far as on any
+  frame within three of it. On a 42-minute drama episode this finds nine
+  more cuts, all real, and nothing in a 28-clip sports and studio set.
 - **`scene_change_mc` finds hard cuts next to a shot in fast motion.** A
   cut out of a fast-moving shot was never reported, because the frames
   before it predict as badly as the cut does. A cut into one was reported

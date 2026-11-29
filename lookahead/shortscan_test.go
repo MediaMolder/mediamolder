@@ -247,6 +247,39 @@ func TestShort_CutOutOfFastMotion(t *testing.T) {
 	wantOne(t, f.detect(), TransitionHardCut, 70, 70)
 }
 
+// A cut between two shots that both predict poorly (dark, grainy or
+// hand-held material): the spike is not isolated on either side, but it is
+// saturated and the thumbnail jumps well over twice as far as around it.
+func TestShort_CutBetweenBusyShots(t *testing.T) {
+	f := newShortFixture(140, 0.75)
+	a, b := scene(1), scene(2)
+	for j := 0; j < 140; j++ {
+		base := a
+		if j >= 70 {
+			base = b
+		}
+		f.m.Thumb[j] = mix(base, scene(uint32(900+j)), 0.3)
+	}
+	f.set(70, 0.99)
+	wantOne(t, f.detect(), TransitionHardCut, 70, 70)
+}
+
+// The same poor prediction with the picture changing half-way each frame:
+// no frame's thumbnail step is twice its neighbours', saturated or not.
+func TestShort_BusyShotWithoutAJumpNotACut(t *testing.T) {
+	f := newShortFixture(140, 0.75)
+	a := scene(1)
+	for j := 0; j < 140; j++ {
+		f.m.Thumb[j] = churn(a, j)
+	}
+	for j := 60; j < 80; j += 5 {
+		f.set(j, 0.99)
+	}
+	if got := f.detect(); len(got) != 0 {
+		t.Fatalf("want no transitions, got %+v", got)
+	}
+}
+
 // Fast motion that starts and stops within one shot. Prediction fails from
 // one frame to the next at both ends, but neither thumbnail step is larger
 // than the motion beside it.

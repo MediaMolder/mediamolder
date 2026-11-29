@@ -539,7 +539,11 @@ neighbours') and a cut into or out of a shot that is itself in fast motion.
 There the ratio is isolated on the calm side only, which is also what motion
 starting or stopping looks like. So the ratio must reach 0.90, the thumbnail
 must jump at least 1.5 times as far as on any frame within three, and the
-jump must not be a shift of the previous picture.
+jump must not be a shift of the previous picture. A cut between two shots
+that both predict poorly (dark, grainy or hand-held material holds the ratio
+at 0.5 to 0.95) is isolated on neither side; it is reported when the ratio
+reaches 0.95 and the thumbnail jumps twice as far as on any frame within
+three.
 
 **Dissolves and fades.** Wherever the ratio rises above its local floor, the
 detector searches for a pair of frames *A*, *B* between which the thumbnails
