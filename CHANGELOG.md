@@ -154,6 +154,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   its own ratio is under 0.75, provided its thumbnail lies between its
   neighbours'. On that labelled set the detections are unchanged apart
   from one dissolve whose end is two frames later.
+- **`scene_change_mc` finds hard cuts next to a shot in fast motion.** A
+  cut out of a fast-moving shot was never reported, because the frames
+  before it predict as badly as the cut does. A cut into one was reported
+  only when the thumbnail jumped 2.5 times as far as on any frame within
+  three of it, which a hand-held or panning shot does not allow. Both are
+  now reported when the lag-1 ratio is at least 0.90 and 0.30 above the
+  calm side, the thumbnail jumps 1.5 times as far as on any frame within
+  three, and no shift of the previous picture removes more than 40 % of
+  the jump. A pan or other motion that starts or stops within a shot fails
+  the thumbnail tests.
 - **A graph ending in a `filter_sink` no longer holds every frame in
   memory.** Frames sent to a sink-only filter graph (`nullsink`,
   `anullsink`) were queued and never processed, about 3 MB per 1080p

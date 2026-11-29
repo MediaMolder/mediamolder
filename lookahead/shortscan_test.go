@@ -178,6 +178,73 @@ func TestShort_CutIntoMotion(t *testing.T) {
 	wantOne(t, f.detect(), TransitionHardCut, 50, 50)
 }
 
+// churn returns frame j of a shot in fast motion: half of it is the scene b
+// and half changes completely every frame, so each thumbnail step is a
+// little over half the size of a cut and no translation explains it.
+func churn(b []float32, j int) []float32 { return mix(b, scene(uint32(900+j)), 0.5) }
+
+// A cut into a shot that moves fast from its first frame. The thumbnail
+// jump at the cut is under twice the steps that follow it.
+func TestShort_CutIntoFastMotion(t *testing.T) {
+	f := newShortFixture(120, 0.3)
+	f.fill(0, 50, scene(1))
+	b := scene(2)
+	for j := 50; j < 120; j++ {
+		f.m.Thumb[j] = churn(b, j)
+		f.set(j, 0.90)
+	}
+	f.set(50, 0.99)
+	wantOne(t, f.detect(), TransitionHardCut, 50, 50)
+}
+
+// A cut out of a shot in fast motion into a calm one: the spike is isolated
+// on the new-scene side only.
+func TestShort_CutOutOfFastMotion(t *testing.T) {
+	f := newShortFixture(120, 0.3)
+	a := scene(1)
+	for j := 0; j < 70; j++ {
+		f.m.Thumb[j] = churn(a, j)
+		f.set(j, 0.90)
+	}
+	f.fill(70, 120, scene(2))
+	f.set(70, 0.99)
+	wantOne(t, f.detect(), TransitionHardCut, 70, 70)
+}
+
+// Fast motion that starts and stops within one shot. Prediction fails from
+// one frame to the next at both ends, but neither thumbnail step is larger
+// than the motion beside it.
+func TestShort_MotionStartAndStopNotCuts(t *testing.T) {
+	f := newShortFixture(140, 0.3)
+	a := scene(1)
+	f.fill(0, 140, a)
+	for j := 50; j < 90; j++ {
+		f.m.Thumb[j] = churn(a, j)
+		f.set(j, 0.92)
+	}
+	f.set(50, 0.97)
+	f.set(89, 0.97)
+	if got := f.detect(); len(got) != 0 {
+		t.Fatalf("want no transitions for motion within one shot, got %+v", got)
+	}
+}
+
+// A pan that stops dead: the last step is a shift of the previous picture.
+func TestShort_PanStopNotACut(t *testing.T) {
+	const w = 200
+	f := newShortFixture(140, 0.25)
+	field := wide(3, w)
+	for j := 0; j < 70; j++ {
+		f.m.Thumb[j] = window(field, w, 2*j)
+		f.set(j, 0.93)
+	}
+	f.fill(70, 140, window(field, w, 2*70))
+	f.set(70, 0.97)
+	if got := f.detect(); len(got) != 0 {
+		t.Fatalf("want no transitions for a pan that stops, got %+v", got)
+	}
+}
+
 // A fast pan: prediction fails for many consecutive frames, and nothing is
 // reported.
 func TestShort_PanNotATransition(t *testing.T) {

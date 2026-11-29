@@ -527,8 +527,11 @@ least 0.30 above every frame within three frames on both sides. Repeated
 frames (every other ratio near zero) do not disturb this. Variants cover a
 cut with one mixed frame (the spike is two frames wide; a mixed frame that is
 mostly the old scene may stay under 0.75 when its thumbnail lies between its
-neighbours') and a cut into a shot that is itself in fast motion (isolated on
-the old-scene side only, confirmed by an isolated jump of the thumbnail).
+neighbours') and a cut into or out of a shot that is itself in fast motion.
+There the ratio is isolated on the calm side only, which is also what motion
+starting or stopping looks like. So the ratio must reach 0.90, the thumbnail
+must jump at least 1.5 times as far as on any frame within three, and the
+jump must not be a shift of the previous picture.
 
 **Dissolves and fades.** Wherever the ratio rises above its local floor, the
 detector searches for a pair of frames *A*, *B* between which the thumbnails
