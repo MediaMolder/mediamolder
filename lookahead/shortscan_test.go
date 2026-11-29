@@ -211,6 +211,28 @@ func TestShort_CutIntoFastMotion(t *testing.T) {
 	wantOne(t, f.detect(), TransitionHardCut, 50, 50)
 }
 
+// A cut into a moving shot that happens to share part of its picture with a
+// shifted copy of the old one, as two views of one room can. A shift removes
+// about half of the jump, far less than it removes of a pan step.
+func TestShort_CutIntoMotion_PartlyShiftedPicture(t *testing.T) {
+	const w = 200
+	f := newShortFixture(120, 0.3)
+	field := wide(4, w)
+	a := window(field, w, 10)
+	b := mix(window(field, w, 13), scene(5), 0.45)
+	if rho := thumbShiftRho(b, a, 1); rho <= cutMinRho || rho >= 0.60 {
+		t.Fatalf("fixture: shift residual %.2f, want between %.2f and 0.60", rho, cutMinRho)
+	}
+	f.fill(0, 50, a)
+	f.m.Thumb[50] = b
+	for j := 51; j < 120; j++ {
+		f.m.Thumb[j] = mix(b, scene(uint32(900+j)), 0.15)
+		f.set(j, 0.90)
+	}
+	f.set(50, 0.99)
+	wantOne(t, f.detect(), TransitionHardCut, 50, 50)
+}
+
 // A cut out of a shot in fast motion into a calm one: the spike is isolated
 // on the new-scene side only.
 func TestShort_CutOutOfFastMotion(t *testing.T) {

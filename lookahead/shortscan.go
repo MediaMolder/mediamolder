@@ -41,7 +41,7 @@ const (
 	cutMinThumb   = 0.8  // thumbnail step vs its neighbours, any hard cut
 	cutOnsetRatio = 0.90 // one-sided (onset/offset) spikes need near-saturation
 	cutThumbIso   = 1.5  // thumbnail jump vs its neighbours, one-sided cut
-	cutMinRho     = 0.60 // one-sided cut: share of the jump no shift explains
+	cutMinRho     = 0.45 // one-sided cut: share of the jump no shift explains
 	cutMixRatio   = 0.60 // r1 at the mixed frame of a two-frame cut
 
 	// Candidate activity runs on r1.

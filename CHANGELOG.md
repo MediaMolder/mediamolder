@@ -169,7 +169,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   three of it, which a hand-held or panning shot does not allow. Both are
   now reported when the lag-1 ratio is at least 0.90 and 0.30 above the
   calm side, the thumbnail jumps 1.5 times as far as on any frame within
-  three, and no shift of the previous picture removes more than 40 % of
+  three, and no shift of the previous picture removes more than 55 % of
   the jump. A pan or other motion that starts or stops within a shot fails
   the thumbnail tests.
 - **`scene_change_mc` reports a fade-in after any black or white run.** A
