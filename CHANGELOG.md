@@ -90,6 +90,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`scene_change_mc` reports two hard cuts closer than `min_scene_len` as
+  two hard cuts.** They were merged into one `dissolve` span from the
+  first cut to the second, which hid that both are cuts and where the
+  second scene starts. A dissolve, fade or wipe closer than
+  `min_scene_len` to another transition still merges with it.
 - **`scene_change_mc` detects cuts and dissolves with a new default
   analysis.** Hard cuts are isolated spikes of the lag-1 inter/intra cost
   ratio, and dissolves and fades are runs in which a 32×18 thumbnail of

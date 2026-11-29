@@ -1367,7 +1367,9 @@ func mergeShortAndLegacy(short, legacy []SceneTransition) []SceneTransition {
 // enforceMinSceneLen merges transitions separated by fewer than minLen
 // frames into one span from the first one's start to the last one's end: a
 // "scene" shorter than the minimum is transition material (flash frames, a
-// graphic between two cuts), not a scene. The input must be sorted by start.
+// graphic between two wipes), not a scene. Two hard cuts are the exception:
+// each is a complete change on one frame, so both are kept however short
+// the shot between them. The input must be sorted by start.
 func enforceMinSceneLen(ts []SceneTransition, minLen int) []SceneTransition {
 	if minLen <= 1 || len(ts) < 2 {
 		return ts
@@ -1375,7 +1377,7 @@ func enforceMinSceneLen(ts []SceneTransition, minLen int) []SceneTransition {
 	out := ts[:1]
 	for _, t := range ts[1:] {
 		p := &out[len(out)-1]
-		if t.blendStart()-p.EndFrame >= minLen {
+		if t.blendStart()-p.EndFrame >= minLen || (p.Type == TransitionHardCut && t.Type == TransitionHardCut) {
 			out = append(out, t)
 			continue
 		}

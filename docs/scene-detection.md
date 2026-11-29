@@ -398,7 +398,8 @@ resolution, so roughly 750 MB per hour of 30 fps video.
 | Fade to / from black or white | `fade_out` / `fade_in` |
 | Wipe | `dissolve` from the last clean frame of the old scene to the first clean frame of the new one |
 | Graphic "stinger": wipe to a full-screen graphic, hold, wipe to the new scene | two `dissolve` spans, into the graphic and out of it: the held graphic is a scene. If it is held for less than `min_scene_len` the two merge into one span |
-| Cut into a burst of flash frames or a short graphic that ends with another cut | one `dissolve` span from the first cut to the last |
+| Two hard cuts with a short shot between them | two `hard_cut` events, however short the shot |
+| Burst of flash frames between two scenes, where neither end stands as a cut by itself | one `dissolve` span from the first changed frame to the last |
 | Long dissolves (seconds) with frame-accurate edges | `dissolve` — requires the [staged analysis](#staged-long-dissolve-analysis) |
 
 Not detected: a cut or dissolve between two pictures so alike that the
@@ -448,7 +449,7 @@ carries `start_frame` (the first frame after the run) and no `end_frame`.
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `min_scene_len` | int/float64/string | `15` | Minimum scene length in frames or as a duration (`"0.5s"`). Transitions closer together than this merge into **one span**, from the last clean frame before the first one to the first clean frame after the last one — the material between them is treated as part of the transition, not as a scene. |
+| `min_scene_len` | int/float64/string | `15` | Minimum scene length in frames or as a duration (`"0.5s"`). A dissolve, fade or wipe closer than this to another transition merges with it into **one span**, from the last clean frame before the first one to the first clean frame after the last one — the material between them is treated as part of the transition, not as a scene. Two hard cuts are never merged: each is reported, however short the shot between them. |
 | `dissolve_max_len` | int | `0` | Longest dissolve/fade searched, in frames. `0` = auto: 64 frames for the default analysis, half the longest prediction distance for the staged analysis. A value you set applies to both. |
 | `fade_min_len` | int | `3` | Minimum ramp length for a fade to digital black/white. |
 | `frame_rate` | float64 | `25.0` | Stream frame rate, for timecode generation. |

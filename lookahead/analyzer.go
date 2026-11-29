@@ -104,7 +104,8 @@ type LookaheadAnalyzer struct {
 	AggWindow int
 
 	// MinSceneLen is the minimum number of frames between two consecutive
-	// emitted scene boundaries.
+	// emitted scene boundaries. With the short-transition analysis it applies
+	// to gradual transitions; two hard cuts are both emitted.
 	// Default: 15.
 	MinSceneLen int
 

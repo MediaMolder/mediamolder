@@ -74,8 +74,9 @@ import (
 //	"threshold":        float64 — staged analysis: score surface peak threshold for seeding; default 0.50
 //	"excess_threshold": float64 — staged analysis: excess E[j][k] threshold for transition typing; default 0.15
 //	"dissolve_min_len": int     — staged analysis: min measured blend duration to call a dissolve; default 2
-//	"min_scene_len":    int/float64/string — min frames or duration like "0.5s" (default 15); transitions
-//	                              closer than this merge into one span
+//	"min_scene_len":    int/float64/string — min frames or duration like "0.5s" (default 15); a gradual
+//	                              transition closer than this to another transition merges with it into
+//	                              one span; two hard cuts are both reported
 //	"fade_threshold":   float64 — normalised luma [0–1] below which a frame is dark; default 0.10 (valley fallback; new digital+linear path uses ~0/255 anchors)
 //	"fade_white_threshold": float64 — normalised luma [0–1] above which a frame is bright; default 0.90; >1.0 disables
 //	"fade_min_len":     int     — min dark/bright frames for a valid fade; default 3 (also min ramp frames to digital b/w)

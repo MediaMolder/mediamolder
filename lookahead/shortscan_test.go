@@ -774,23 +774,52 @@ func TestAttachWeakWipes_OverlappingPieces(t *testing.T) {
 	}
 }
 
-// Cuts closer than MinSceneLen merge into one span: the material between
-// them is transition, not a scene.
-func TestEnforceMinSceneLen_MergesCloseCuts(t *testing.T) {
+// Two hard cuts closer than MinSceneLen are both kept: each is a complete
+// change on one frame, however short the shot between them.
+func TestEnforceMinSceneLen_KeepsCloseCuts(t *testing.T) {
 	in := []SceneTransition{
 		{Type: TransitionHardCut, StartFrame: 100, EndFrame: 100, Score: 0.6},
 		{Type: TransitionHardCut, StartFrame: 108, EndFrame: 108, Score: 0.7},
 		{Type: TransitionHardCut, StartFrame: 300, EndFrame: 300, Score: 0.5},
 	}
 	got := enforceMinSceneLen(in, 15)
-	if len(got) != 2 {
-		t.Fatalf("want 2 transitions, got %+v", got)
+	if len(got) != 3 {
+		t.Fatalf("want 3 transitions, got %+v", got)
 	}
-	if got[0].Type != TransitionDissolve || got[0].StartFrame != 99 || got[0].EndFrame != 108 {
-		t.Fatalf("merged span: got %+v", got[0])
+	for i, g := range got {
+		if g != in[i] {
+			t.Errorf("transition %d changed: got %+v, want %+v", i, g, in[i])
+		}
 	}
-	if got[1].Type != TransitionHardCut || got[1].StartFrame != 300 {
-		t.Fatalf("isolated cut changed: %+v", got[1])
+}
+
+// A gradual transition closer than MinSceneLen to a cut, or to another
+// gradual transition, still merges with it into one span: the material
+// between them is transition, not a scene.
+func TestEnforceMinSceneLen_MergesAroundGradualTransitions(t *testing.T) {
+	cases := []struct {
+		name       string
+		in         []SceneTransition
+		start, end int
+	}{
+		{"cut then dissolve", []SceneTransition{
+			{Type: TransitionHardCut, StartFrame: 100, EndFrame: 100, Score: 0.6},
+			{Type: TransitionDissolve, StartFrame: 107, EndFrame: 120, Score: 0.9},
+		}, 99, 120},
+		{"dissolve then cut", []SceneTransition{
+			{Type: TransitionDissolve, StartFrame: 80, EndFrame: 95, Score: 0.9},
+			{Type: TransitionHardCut, StartFrame: 104, EndFrame: 104, Score: 0.6},
+		}, 80, 104},
+		{"two dissolves", []SceneTransition{
+			{Type: TransitionDissolve, StartFrame: 80, EndFrame: 95, Score: 0.9},
+			{Type: TransitionDissolve, StartFrame: 100, EndFrame: 112, Score: 0.8},
+		}, 80, 112},
+	}
+	for _, c := range cases {
+		got := enforceMinSceneLen(c.in, 15)
+		if len(got) != 1 || got[0].Type != TransitionDissolve || got[0].StartFrame != c.start || got[0].EndFrame != c.end {
+			t.Errorf("%s: got %+v, want one dissolve %d–%d", c.name, got, c.start, c.end)
+		}
 	}
 }
 
