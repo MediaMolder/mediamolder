@@ -753,6 +753,29 @@ func TestMergeShortAndLegacy(t *testing.T) {
 	}
 }
 
+// A fade-in measured on the luma ramp passes its type to the blend that
+// covers it; a one-frame marker does not.
+func TestMergeShortAndLegacy_FadeInType(t *testing.T) {
+	short := []SceneTransition{
+		{Type: TransitionDissolve, StartFrame: 34, EndFrame: 57},
+		{Type: TransitionDissolve, StartFrame: 200, EndFrame: 220},
+	}
+	legacy := []SceneTransition{
+		{Type: TransitionFadeIn, StartFrame: 35, EndFrame: 46},
+		{Type: TransitionFadeIn, StartFrame: 201, EndFrame: 201},
+	}
+	got := mergeShortAndLegacy(short, legacy)
+	if len(got) != 2 {
+		t.Fatalf("want 2 transitions, got %+v", got)
+	}
+	if got[0].Type != TransitionFadeIn || got[0].StartFrame != 34 || got[0].EndFrame != 57 {
+		t.Errorf("got[0] = %+v, want a fade-in 34–57", got[0])
+	}
+	if got[1].Type != TransitionDissolve {
+		t.Errorf("got[1] = %+v, want the dissolve unchanged", got[1])
+	}
+}
+
 func TestLumaThumb_CellMeans(t *testing.T) {
 	const w, h = 64, 36
 	luma := make([]byte, w*h)

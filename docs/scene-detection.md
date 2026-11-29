@@ -435,9 +435,14 @@ is the timecode of `frame_index`.
 | `hard_cut` | first frame of the new scene | same frame | `start_frame` |
 | `dissolve`, `fade_out`, `fade_in` | first frame of the transition | first clean frame of the new scene | `start_frame − 1` |
 
-A `fade_in` found only as the end of a black or white run has no measured
-end: it carries `start_frame` (the first frame after the run) and no
-`end_frame`.
+A fade-in is the ramp out of a black or white run, however the run was
+entered: by a fade-out, by a cut to black, or by the start of the stream.
+When no dissolve covers the ramp, the `fade_in` event bounds only its dark
+part: `end_frame` is the first frame brighter than 32 (darker than 224 after
+white). A stream that opens on a black run shorter than `min_scene_len`
+starts inside the fade, and that run reports no fade-in. A run that was faded
+into and is left without a ramp reports a `fade_in` with no measured end: it
+carries `start_frame` (the first frame after the run) and no `end_frame`.
 
 ### Parameters
 

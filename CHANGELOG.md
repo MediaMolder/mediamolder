@@ -164,6 +164,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   three, and no shift of the previous picture removes more than 40 % of
   the jump. A pan or other motion that starts or stops within a shot fails
   the thumbnail tests.
+- **`scene_change_mc` reports a fade-in after any black or white run.** A
+  fade-in was typed only when the run before it had been faded into, and
+  then only as a one-frame marker, so a fade-in after a cut to black or at
+  the start of the stream was reported as a `dissolve`. The ramp out of
+  every run is now measured the way the ramp into it is, and passes
+  `fade_in` to the transition that covers it. Where no transition covers
+  it, the event runs from the last black frame to the first frame brighter
+  than 32 (darker than 224 after white). A stream that opens on a black
+  run shorter than `min_scene_len` starts inside the fade and reports no
+  fade-in from that run.
 - **A graph ending in a `filter_sink` no longer holds every frame in
   memory.** Frames sent to a sink-only filter graph (`nullsink`,
   `anullsink`) were queued and never processed, about 3 MB per 1080p

@@ -328,6 +328,7 @@ func (cfg LookaheadAnalyzer) detectBatchDigitalLumaFades(m *CostMatrix) []SceneT
 		return nil
 	}
 	var out []SceneTransition
+	fadedOut := map[int]float64{} // last frame of a faded-into digital run → score
 	// Use same relaxed near-digital threshold as the (now removed) streaming
 	// fade logic (lowres hpel mean can read 0.000x-0.13 on solid black).
 	const digitalEps = 1.0
@@ -458,23 +459,94 @@ func (cfg LookaheadAnalyzer) detectBatchDigitalLumaFades(m *CostMatrix) []SceneT
 						break
 					}
 				}
-				// A black/white run that lasts to the end of the stream has
-				// no fade-in to report.
-				if plateauEnd < m.N-1 {
-					out = append(out, SceneTransition{
-						Type:       TransitionFadeIn,
-						StartFrame: plateauEnd,
-						EndFrame:   plateauEnd,
-						Score:      score,
-					})
-				}
+				fadedOut[plateauEnd] = score
 				i = plateauEnd + 1
 				continue
 			}
 		}
 		i++
 	}
+
+	// Fade-ins: the ramp out of every digital run, however the run was
+	// entered (a fade-out, a cut to black, the start of the stream). A run
+	// that was faded into and is left without a ramp keeps a one-frame
+	// marker at its last frame. A run that lasts to the end of the stream
+	// has no fade-in to report, and neither has one that opens the stream
+	// and is shorter than a scene: the stream then starts inside the fade.
+	for i := 0; i < m.N; {
+		l := m.AvgLuma[i]
+		toWhite := l >= 255.0-digitalEps
+		if !toWhite && l > digitalEps {
+			i++
+			continue
+		}
+		digital := func(v float32) bool {
+			if toWhite {
+				return v >= 255.0-digitalEps
+			}
+			return v <= digitalEps
+		}
+		first, last := i, i
+		for last+1 < m.N && digital(m.AvgLuma[last+1]) {
+			last++
+		}
+		i = last + 1
+		if last >= m.N-1 {
+			break
+		}
+		if first == 0 && last+1 < cfg.MinSceneLen {
+			continue
+		}
+		score, wasFaded := fadedOut[last]
+		if end, ok := fadeInRamp(m.AvgLuma, last, toWhite, minL, minR2); ok {
+			if !wasFaded {
+				score = 1.0 - float64(m.AvgLuma[last])/255.0
+				if toWhite {
+					score = float64(m.AvgLuma[last]) / 255.0
+				}
+			}
+			out = append(out, SceneTransition{Type: TransitionFadeIn, StartFrame: last, EndFrame: end, Score: score})
+		} else if wasFaded {
+			out = append(out, SceneTransition{Type: TransitionFadeIn, StartFrame: last, EndFrame: last, Score: score})
+		}
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].StartFrame < out[b].StartFrame })
 	return out
+}
+
+// fadeInRamp measures the ramp out of a digital black (white) run whose last
+// frame is `last`: the frames after it that stay on the dark (bright) side of
+// 32 (224) and keep moving away from the digital level, with a tolerance of 2
+// levels, at most 200 of them. The ramp is a fade-in when it has at least
+// minLen frames, leaves the digital level by more than 3 levels and is
+// straight (linear regression, R² ≥ minR2). end is the frame after the ramp:
+// like a fade-out's start, it bounds the dark part of the fade only.
+func fadeInRamp(luma []float32, last int, toWhite bool, minLen int, minR2 float64) (end int, ok bool) {
+	seqF := []float64{float64(last)}
+	seqL := []float64{float64(luma[last])}
+	prev := seqL[0]
+	j := last + 1
+	for ; j < len(luma) && len(seqL) <= 200; j++ {
+		ll := float64(luma[j])
+		if toWhite {
+			if ll < 224.0 || ll > prev+2 {
+				break
+			}
+		} else if ll > 32.0 || ll < prev-2 {
+			break
+		}
+		seqF = append(seqF, float64(j))
+		seqL = append(seqL, ll)
+		prev = ll
+	}
+	if len(seqL)-1 < minLen || math.Abs(prev-seqL[0]) <= 3.0 {
+		return 0, false
+	}
+	slope, _, r2 := linReg(seqF, seqL)
+	if r2 < minR2 || (slope > 0) == toWhite {
+		return 0, false
+	}
+	return min(j, len(luma)-1), true
 }
 
 // normalizeMatrix clamps all Ratio values to [0, 1].
