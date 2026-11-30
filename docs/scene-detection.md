@@ -398,7 +398,10 @@ resolution, so roughly 750 MB per hour of 30 fps video.
 | Fade to / from black or white | `fade_out` / `fade_in` |
 | Wipe | `dissolve` from the last clean frame of the old scene to the first clean frame of the new one |
 | Graphic "stinger": wipe to a full-screen graphic, hold, wipe to the new scene | two `dissolve` spans, into the graphic and out of it: the held graphic is a scene. If it is held for less than `min_scene_len` the two merge into one span |
-| Cut into a burst of flash frames or a short graphic that ends with another cut | one `dissolve` span from the first cut to the last |
+| Two hard cuts with a short shot between them | two `hard_cut` events, however short the shot |
+| Hard cut a few frames after a dissolve, fade or wipe has ended | the gradual transition with its own end, then a `hard_cut` |
+| Hard cut to a graphic or a dark frame, with a dissolve or fade starting a few frames later | one span that starts on the cut, typed as the gradual transition |
+| Burst of flash frames between two scenes, where neither end stands as a cut by itself | one `dissolve` span from the first changed frame to the last |
 | Long dissolves (seconds) with frame-accurate edges | `dissolve` — requires the [staged analysis](#staged-long-dissolve-analysis) |
 
 Not detected: a cut or dissolve between two pictures so alike that the
@@ -435,15 +438,31 @@ is the timecode of `frame_index`.
 | `hard_cut` | first frame of the new scene | same frame | `start_frame` |
 | `dissolve`, `fade_out`, `fade_in` | first frame of the transition | first clean frame of the new scene | `start_frame − 1` |
 
-A `fade_in` found only as the end of a black or white run has no measured
-end: it carries `start_frame` (the first frame after the run) and no
-`end_frame`.
+`score` is between 0 and 1. Every reported event has already passed the
+detector's tests, so the score is not needed to accept one. For a hard cut
+it is how far the frame stands out from the three frames on each side of
+it: the rise of the lag-1 ratio above them. Between two shots that both
+predict poorly the ratio does not rise, and the score is then the share of
+the thumbnail step above the largest step among those frames, when that is
+the larger of the two. For a dissolve found by the blend search it is one
+minus the largest distance of a frame from the straight line, as a share of
+the distance travelled; for a wipe it is the η defined under *Wipes and
+stingers* below.
+
+A fade-in is the ramp out of a black or white run, however the run was
+entered: by a fade-out, by a cut to black, or by the start of the stream.
+When no dissolve covers the ramp, the `fade_in` event bounds only its dark
+part: `end_frame` is the first frame brighter than 32 (darker than 224 after
+white). A stream that opens on a black run shorter than `min_scene_len`
+starts inside the fade, and that run reports no fade-in. A run that was faded
+into and is left without a ramp reports a `fade_in` with no measured end: it
+carries `start_frame` (the first frame after the run) and no `end_frame`.
 
 ### Parameters
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `min_scene_len` | int/float64/string | `15` | Minimum scene length in frames or as a duration (`"0.5s"`). Transitions closer together than this merge into **one span**, from the last clean frame before the first one to the first clean frame after the last one — the material between them is treated as part of the transition, not as a scene. |
+| `min_scene_len` | int/float64/string | `15` | Minimum scene length in frames or as a duration (`"0.5s"`). A dissolve, fade or wipe closer than this to another transition merges with it into **one span**, from the last clean frame before the first one to the first clean frame after the last one — the material between them is treated as part of the transition, not as a scene. A hard cut is merged only with a gradual transition that follows it or contains it; the span then starts on the cut. Two hard cuts are both reported, however short the shot between them, and so is a hard cut that comes after a gradual transition has ended. |
 | `dissolve_max_len` | int | `0` | Longest dissolve/fade searched, in frames. `0` = auto: 64 frames for the default analysis, half the longest prediction distance for the staged analysis. A value you set applies to both. |
 | `fade_min_len` | int | `3` | Minimum ramp length for a fade to digital black/white. |
 | `frame_rate` | float64 | `25.0` | Stream frame rate, for timecode generation. |
@@ -514,6 +533,9 @@ motion estimation and intra cost); the `lookahead/` package is the engine and
 half-size picture and the frame costs are computed on all CPU cores, so each
 core holds one full-size picture while it works: expect a graph that feeds it
 1080p to peak at roughly 500–700 MB on ten cores.
+As in x264, each block's motion search starts from the best of the median of
+its neighbours' vectors, each neighbour's own vector and the zero vector, so
+one wrong vector does not spread across the frame.
 
 **Why not a threshold on the ratio.** On sports footage the lag-1 ratio sits
 anywhere from 0.05 to 0.6 in ordinary play and reaches 0.95 in a fast pan,
@@ -524,10 +546,25 @@ its own neighbourhood.
 **Hard cuts.** A cut is one frame the previous frame cannot predict, between
 frames that predict each other: the ratio at the cut is at least 0.75 and at
 least 0.30 above every frame within three frames on both sides. Repeated
-frames (every other ratio near zero) do not disturb this. Variants cover a
-cut with one mixed frame (the spike is two frames wide) and a cut into a shot
-that is itself in fast motion (isolated on the old-scene side only, confirmed
-by an isolated jump of the thumbnail).
+frames (every other ratio near zero) do not disturb this. The thumbnail must
+also move at that frame, at least 0.8 times as far as on any frame within
+three: at a keyframe the encoder renews the fine detail of a dark shot, and
+prediction fails although the picture has not changed. Variants cover a
+cut with one mixed frame (the spike is two frames wide; a mixed frame that is
+mostly the old scene may stay under 0.75 when its thumbnail lies between its
+neighbours') and a cut into or out of a shot that is itself in fast motion.
+There the ratio is isolated on the calm side only, which is also what motion
+starting or stopping looks like. So the ratio must reach 0.90, the thumbnail
+must jump at least 1.5 times as far as on any frame within three, and the
+jump must not be a shift of the previous picture. A cut between two shots
+that both predict poorly (dark, grainy or hand-held material holds the ratio
+at 0.5 to 0.95) is isolated on neither side; it is reported when the ratio
+reaches 0.95 and the thumbnail jumps twice as far as on any frame within
+three. A jump of 1.3 times is enough when the picture's edges move with it:
+the correlation between the thumbnail's luma gradients before and after the
+frame must be 0.30 or less. Light flashing over a shot jumps as far as a
+weak cut does, but it leaves the edges where they were (0.58 to 0.98 measured
+on emergency lights, against 0.13 or less on cuts).
 
 **Dissolves and fades.** Wherever the ratio rises above its local floor, the
 detector searches for a pair of frames *A*, *B* between which the thumbnails
@@ -539,7 +576,9 @@ also show that the endpoints differ, that the thumbnail moves faster and
 prediction is worse inside than on the flanks, that the change covers the
 frame (an overlay graphic fading in is a perfect blend of a small area), and
 that the steps are not global translations (a pan test at whole-cell and
-sub-cell shifts). The first frame whose α is distinguishable from 0 and the
+sub-cell shifts). The flanks are up to 12 frames on each side and stop at a
+hard cut: the frames beyond a cut belong to another shot and are no measure
+of this one. The first frame whose α is distinguishable from 0 and the
 first indistinguishable from 1 give the reported bounds, where
 "distinguishable" is half the blend's own per-frame step. When both shots
 are moving only part of a blend is straight enough to pass; its ends are
@@ -573,6 +612,24 @@ action — is kept only when it adjoins a transition that stands on its own,
 and is merged into it. A stinger whose graphic is held is two transitions,
 the wipe onto the graphic and the wipe off it, with the graphic as the scene
 between them; one whose graphic never stops moving is a single transition.
+
+**Changes inside one shot.** A door opening onto daylight, a torch sweeping
+the lens or a figure crossing the frame can pass every gate above: the
+thumbnail moves in a straight line, or cell by cell, faster than in the
+frames around it. Such a change ends on the picture it started from, and a
+transition does not. So the detector compares the clean frame before a
+dissolve or wipe with the clean frame after it, by the same correlation of
+luma gradients it uses for weak cuts, and drops the span at 0.50 or more.
+The spans this removes measured 0.55 or more, real dissolves and wipes 0.44
+or less. A change that also moves the edges, such as a camera move or a
+flare across the lens, measures like a transition and is not caught. A
+transition found in pieces is compared as one span, from the
+first piece's start to the last one's end, because an early piece runs
+between two frames that are both mostly the old scene. A fade is not
+compared: black has no edges, so the test applies only when the frame with
+less edge energy has at least a tenth of the other's. A dissolve between
+two shots with the same framing, such as a locked-off time lapse, is
+dropped by this test and not reported.
 
 **Staged long-dissolve analysis.** When enabled: multi-scale coarse plateau
 detection → region seeding → reference-distance ladder refinement →

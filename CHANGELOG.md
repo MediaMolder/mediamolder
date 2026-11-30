@@ -90,6 +90,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`scene_change_mc` reports two hard cuts closer than `min_scene_len` as
+  two hard cuts.** They were merged into one `dissolve` span from the
+  first cut to the second, which hid that both are cuts and where the
+  second scene starts. A dissolve, fade or wipe closer than
+  `min_scene_len` to another transition still merges with it.
+- **`scene_change_mc` scores a hard cut between busy shots by its
+  thumbnail step.** A hard cut's score was the rise of the lag-1 ratio
+  above the frames around it. Between two shots that both predict poorly
+  the ratio does not rise, so real cuts scored as low as 0.03, and a
+  reader that filters on score would drop them. Such a cut now scores
+  the share of its thumbnail step above the largest step within three
+  frames, when that is the larger of the two. On a 42-minute drama episode
+  15 hard cuts change score, the lowest hard-cut score rises from 0.03 to
+  0.30, and no event is added or removed.
+- **`scene_change_mc` keeps a hard cut that follows a gradual transition.**
+  A hard cut fewer than `min_scene_len` frames after the end of a
+  dissolve, fade or wipe was merged into it, so the span ran on to the cut
+  and the scene the cut starts was not reported. The cut is now its own
+  event and the gradual transition keeps its own end. A gradual transition
+  that follows a hard cut still merges with it, into a span that starts on
+  the cut. On a 42-minute drama episode four hard cuts become scene starts
+  again; a 28-clip labelled set is unchanged.
 - **`scene_change_mc` detects cuts and dissolves with a new default
   analysis.** Hard cuts are isolated spikes of the lag-1 inter/intra cost
   ratio, and dissolves and fades are runs in which a 32×18 thumbnail of
@@ -156,6 +178,99 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `SecurityConfig.MaxThreads` still caps the count. Hardware decoders and
   `av.OpenDecoder` are unchanged; `av.DecoderOptions.ThreadCount` takes
   the new `av.ThreadsAuto`.
+- **`scene_change_mc` motion search no longer inherits a wrong vector.**
+  Each block's search started only from the median of its neighbours'
+  vectors. One wrong vector then spread across the frame, because every
+  later block started from it and counted vector bits from it. The search
+  now also tries each neighbour's own vector and the zero vector, as
+  x264's does. In one still aerial shot 4,853 of 7,788 blocks took vectors
+  over 4 pixels on a single frame, and the frame was reported as a hard
+  cut; it no longer is. Lag-1 ratios fall wherever the search had gone
+  wrong (by more than 0.05 on 18 % of the frames of a 27-clip set, and
+  never rising by more than 0.012), so the values in `cost_matrix_csv`
+  and the scores of hard cuts change. Two
+  thresholds that compare the ratio inside a transition with the ratio
+  around it follow the new values: 0.10 instead of 0.14 for a wipe, and
+  0.04 instead of 0.07 when a dissolve's ends are extended. A cut with one
+  mixed frame is still found when that frame is mostly the old scene and
+  its own ratio is under 0.75, provided its thumbnail lies between its
+  neighbours'. On that labelled set the detections are unchanged apart
+  from one dissolve whose end is two frames later.
+- **`scene_change_mc` no longer measures a shot against the shot before a
+  cut.** A dissolve or wipe has to stand out from the frames on either side
+  of it: the thumbnail moves faster and prediction is worse inside. Those
+  frames were taken 12 on each side, across a hard cut when one fell among
+  them. A still shot before a cut then made animation in the new shot look
+  like a wipe, and the cut and the wipe merged into one dissolve span. The
+  flanks now stop at a cut, and a hypothesis that fills a shot from cut to
+  cut is rejected. On a 42-minute drama episode a cut to an animated logo
+  is a hard cut again, and a 24-frame shot between two cuts is two hard
+  cuts where it was one dissolve. One cut there is followed two frames
+  later by a fade up from a dark frame; the fade is now found, so the event
+  is a dissolve from the same start frame. A 28-clip labelled set is
+  unchanged.
+- **`scene_change_mc` no longer reports a change inside one shot as a
+  dissolve.** A door opening onto daylight or a figure crossing the lens
+  moves the thumbnail the way a dissolve or wipe does, and passed every
+  gate. It ends on the picture it started from, so a dissolve or wipe is
+  now dropped when the picture's edges before it and after it line up: a
+  correlation of 0.50 or more between the luma gradients of the two clean
+  frames. Pieces of one transition are compared as one span, and a fade is
+  not compared, since black has no edges. On a 42-minute drama episode
+  three dissolves reported inside one shot are gone, two hard cuts that
+  were followed by such a change are hard cuts where they were dissolve
+  spans, and a dissolve that ran from a white flash through the next 25
+  frames of the shot ends with the flash. A 28-clip labelled set is
+  unchanged. A dissolve between two shots with the same framing, such as a
+  locked-off time lapse, is no longer reported.
+- **`scene_change_mc` no longer reports a hard cut on a keyframe.** At a
+  keyframe the encoder renews the fine detail of a dark or soft shot, and
+  the previous frame predicts the new one as badly as at a cut although
+  the picture has not changed. A hard cut now also needs the thumbnail to
+  move at least 0.8 times as far as on any frame within three of it. On a
+  42-minute drama episode this removes two false cuts, both on a multiple
+  of the 48-frame keyframe interval, and no real one: the weakest of the
+  other 889 reported cuts measures 1.28.
+- **`scene_change_mc` finds hard cuts between two shots that both predict
+  poorly.** Dark, grainy and hand-held shots hold the lag-1 ratio at 0.5
+  to 0.95 throughout, so a cut between two of them is not 0.30 above the
+  frames on either side and was missed. Such a cut is now reported when
+  the ratio reaches 0.95 and the thumbnail jumps twice as far as on any
+  frame within three of it. On a 42-minute drama episode this finds nine
+  more cuts, all real, and nothing in a 28-clip sports and studio set.
+- **`scene_change_mc` finds weaker hard cuts between busy shots.** A cut
+  between two shots that both move a good deal jumps the thumbnail less
+  than twice as far as the frames around it. Light flashing over one shot
+  jumps as far, so such a cut was not reported. The two differ in the
+  picture's edges: a flash leaves them in place and a cut moves them all.
+  A hard cut is now also reported at a ratio of 0.95 with a jump of 1.3
+  times the neighbouring steps, when the correlation between the
+  thumbnail's luma gradients before and after is 0.30 or less. On a
+  42-minute drama episode this finds eleven more cuts, all real, with a
+  correlation of 0.13 or less; flashing emergency lights in the same
+  episode measure 0.58 to 0.98. Ten are reported as hard cuts and one as
+  the start of the dissolve that follows it. A 28-clip labelled set is
+  unchanged.
+- **`scene_change_mc` finds hard cuts next to a shot in fast motion.** A
+  cut out of a fast-moving shot was never reported, because the frames
+  before it predict as badly as the cut does. A cut into one was reported
+  only when the thumbnail jumped 2.5 times as far as on any frame within
+  three of it, which a hand-held or panning shot does not allow. Both are
+  now reported when the lag-1 ratio is at least 0.90 and 0.30 above the
+  calm side, the thumbnail jumps 1.5 times as far as on any frame within
+  three, and no shift of the previous picture removes more than 55 % of
+  the jump. A pan or other motion that starts or stops within a shot fails
+  the thumbnail tests.
+- **`scene_change_mc` reports a fade-in after any black or white run.** A
+  fade-in was typed only when the run before it had been faded into, and
+  then only as a one-frame marker, so a fade-in after a cut to black or at
+  the start of the stream was reported as a `dissolve`. The ramp out of
+  every run is now measured the way the ramp into it is, and passes
+  `fade_in` to the transition that covers it. Where no transition covers
+  it, the event runs from the last black frame to the first frame brighter
+  than 32 (darker than 224 after white). A stream that opens on a black
+  run shorter than `min_scene_len` starts inside the fade and reports no
+  fade-in from that run.
 - **A graph ending in a `filter_sink` no longer holds every frame in
   memory.** Frames sent to a sink-only filter graph (`nullsink`,
   `anullsink`) were queued and never processed, about 3 MB per 1080p

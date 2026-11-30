@@ -51,29 +51,23 @@ func medianInt(a, b, c int) int {
 	return b
 }
 
-// computeSpatialMVP returns the spatial MV predictor for the macroblock at
-// (mbx, mby) when scanning in reverse order (right-to-left, bottom-to-top).
+// spatialMVCandidates returns the motion vectors of the already-searched
+// neighbours of the macroblock at (mbx, mby), in x264's order. The scan runs
+// right-to-left, bottom-to-top, so the searched neighbours are:
 //
-// Candidate neighbours (already computed in reverse scan order):
 //   - right:       (mbx+1, mby)
-//   - below:       (mbx, mby+1)
+//   - below:       (mbx,   mby+1)
 //   - below-left:  (mbx-1, mby+1)
 //   - below-right: (mbx+1, mby+1)
 //
-// If 0 candidates are available: MVP = (0,0).
-// If 1 candidate: MVP = that candidate.
-// If ≥ 2: component-wise median of the first three (uninit candidates
-// contribute (0,0), matching x264's mvc array initialisation).
+// Neighbours outside the frame or not yet searched are left out.
 //
-// Mirrors the MVC / x264_median_mv logic in slicetype_mb_cost (slicetype.c).
-func computeSpatialMVP(f *LowresFrame, mvCache [][2]int16, mbx, mby int) (pmvx, pmvy int) {
+// Mirrors the MVC collection in slicetype_mb_cost (slicetype.c).
+func spatialMVCandidates(f *LowresFrame, mvCache [][2]int16, mbx, mby int) (mvc [4][2]int16, n int) {
 	if mvCache == nil {
-		return 0, 0
+		return mvc, 0
 	}
-	var mvc [3][2]int16 // up to 3 candidates; extras stay (0,0)
-	n := 0
 	mbw := f.MBW
-
 	add := func(nbx, nby int) {
 		if nbx < 0 || nbx >= mbw || nby < 0 || nby >= f.MBH {
 			return
@@ -82,27 +76,39 @@ func computeSpatialMVP(f *LowresFrame, mvCache [][2]int16, mbx, mby int) (pmvx, 
 		if mvCache[nb][0] == uninitMVX {
 			return
 		}
-		if n < 3 {
-			mvc[n] = mvCache[nb]
-			n++
-		}
+		mvc[n] = mvCache[nb]
+		n++
 	}
+	add(mbx+1, mby)
+	add(mbx, mby+1)
+	add(mbx-1, mby+1)
+	add(mbx+1, mby+1)
+	return mvc, n
+}
 
-	add(mbx+1, mby)   // right
-	add(mbx, mby+1)   // below
-	add(mbx-1, mby+1) // below-left
-	add(mbx+1, mby+1) // below-right (4th; used if n<3 after first 3)
+// computeSpatialMVP returns the spatial MV predictor for the macroblock at
+// (mbx, mby): with no candidate (see spatialMVCandidates) it is (0,0), with
+// one it is that candidate, and with two or more it is the component-wise
+// median of the first three, a missing third counting as (0,0) as in x264's
+// mvc array initialisation.
+//
+// Mirrors the x264_median_mv logic in slicetype_mb_cost (slicetype.c).
+func computeSpatialMVP(f *LowresFrame, mvCache [][2]int16, mbx, mby int) (pmvx, pmvy int) {
+	mvc, n := spatialMVCandidates(f, mvCache, mbx, mby)
+	return medianMVP(mvc, n)
+}
 
+func medianMVP(mvc [4][2]int16, n int) (pmvx, pmvy int) {
 	switch n {
 	case 0:
 		return 0, 0
 	case 1:
 		return int(mvc[0][0]), int(mvc[0][1])
-	default:
-		// Component-wise median; mvc[2] is (0,0) when n == 2.
-		return medianInt(int(mvc[0][0]), int(mvc[1][0]), int(mvc[2][0])),
-			medianInt(int(mvc[0][1]), int(mvc[1][1]), int(mvc[2][1]))
+	case 2:
+		mvc[2] = [2]int16{}
 	}
+	return medianInt(int(mvc[0][0]), int(mvc[1][0]), int(mvc[2][0])),
+		medianInt(int(mvc[0][1]), int(mvc[1][1]), int(mvc[2][1]))
 }
 
 // DiamondME performs an integer-pixel diamond motion search for the 8×8
@@ -124,7 +130,7 @@ func computeSpatialMVP(f *LowresFrame, mvCache [][2]int16, mbx, mby int) (pmvx, 
 // Returns (mvx, mvy, cost) in integer lowres pixels.
 //
 // Mirrors x264_me_search_ref, DIA case (me.c).
-func DiamondME(fenc, ref *LowresFrame, mbx, mby, pmvx, pmvy int) (mvx, mvy int, cost int32) {
+func DiamondME(fenc, ref *LowresFrame, mbx, mby, pmvx, pmvy int, mvc ...[2]int16) (mvx, mvy int, cost int32) {
 	// MV search bounds: keep the 8×8 reference window within the padded area.
 	// Mirrors mv_min_spel / mv_max_spel in slicetype_mb_cost (slicetype.c).
 	minX := -mbx*MBSize - LowresPadH
@@ -177,9 +183,29 @@ func DiamondME(fenc, ref *LowresFrame, mbx, mby, pmvx, pmvy int) (mvx, mvy int, 
 		}
 	}
 
-	// Initial cost at MVP: cost_mv[0]+cost_mv[0] (from x264 p_cost_mv table).
+	// Starting point. The predictor is costed without its vector bits, then
+	// every distinct neighbour vector and the zero vector compete with it.
+	// Without them one wrong predictor is inherited by each block searched
+	// after it: the search starts at the wrong vector and vector bits are
+	// counted from it, so it stays there.
+	// Mirrors the fullpel predictor stage of x264_me_search_ref (me.c).
 	bmx, bmy := pmvx, pmvy
-	bcost := satdAt(bmx, bmy) + mvCostLambda(0, 0)
+	bcost := satdAt(bmx, bmy)
+	costMV := func(mx, my int) {
+		if c := satdAt(mx, my) + mvCostLambda(mx-pmvx, my-pmvy); c < bcost {
+			bcost, bmx, bmy = c, mx, my
+		}
+	}
+	for _, c := range mvc {
+		mx, my := int(c[0]), int(c[1])
+		if (mx == 0 && my == 0) || (mx == pmvx && my == pmvy) {
+			continue
+		}
+		costMV(min(max(mx, minX), maxX), min(max(my, minY), maxY))
+	}
+	if pmvx != 0 || pmvy != 0 {
+		costMV(0, 0)
+	}
 
 	// Diamond search: try the 4 neighbours of the current best position.
 	// MV-bit costs are relative to the MVP (fixed throughout the search).
@@ -249,8 +275,9 @@ func lowresMBInterCostDir(fenc, ref *LowresFrame, mbx, mby, lag int, rev bool) i
 		return costCache[mbxy]
 	}
 
-	pmvx, pmvy := computeSpatialMVP(fenc, mvCache, mbx, mby)
-	bmx, bmy, rawCost := DiamondME(fenc, ref, mbx, mby, pmvx, pmvy)
+	mvc, n := spatialMVCandidates(fenc, mvCache, mbx, mby)
+	pmvx, pmvy := medianMVP(mvc, n)
+	bmx, bmy, rawCost := DiamondME(fenc, ref, mbx, mby, pmvx, pmvy, mvc[:n]...)
 	cost := rawCost + LowresPenalty // BIT_DEPTH=8 → no >>8 shift
 
 	// Store the actual MV so that spatial neighbours can use it as a predictor.

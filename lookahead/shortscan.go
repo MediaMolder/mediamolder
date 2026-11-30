@@ -38,8 +38,15 @@ const (
 	cutMinRatio   = 0.75 // r1 at the cut frame
 	cutMinIso     = 0.30 // r1 above every neighbour within ±cutIsoRadius
 	cutIsoRadius  = 3
+	cutMinThumb   = 0.8  // thumbnail step vs its neighbours, any hard cut
 	cutOnsetRatio = 0.90 // one-sided (onset/offset) spikes need near-saturation
-	cutThumbIso   = 2.5  // thumbnail jump vs its neighbours, one-sided cut
+	cutThumbIso   = 1.5  // thumbnail jump vs its neighbours, one-sided cut
+	cutMinRho     = 0.45 // one-sided cut: share of the jump no shift explains
+	cutMixRatio   = 0.60 // r1 at the mixed frame of a two-frame cut
+	cutBusyRatio  = 0.95 // r1 at a cut between two shots that both predict poorly
+	cutBusyThumb  = 2.0  // thumbnail jump vs its neighbours at such a cut
+	cutEdgeThumb  = 1.3  // the same, when the picture's edges also move
+	cutMaxEdge    = 0.30 // edge match across such a cut (edgeMatch)
 
 	// Candidate activity runs on r1.
 	candFloorRadius = 30
@@ -51,6 +58,7 @@ const (
 	linMinTravel    = 9.0  // rms thumbnail distance between the endpoints
 	linMinSpeedGain = 1.5  // in-transition thumbnail speed vs the flanks
 	linMinRatioGain = 0.14 // r1 inside (p75) above the flank median
+	linFailMargin   = 0.04 // r1 above the flank median: prediction failed (bound walk)
 	linMinCoverage  = 0.42 // participation ratio of the per-cell change
 	linMidLo        = 0.12 // an intermediate frame has mix in (lo, 1−lo)
 	linMinMids      = 2
@@ -61,15 +69,18 @@ const (
 	linEndProbe     = 3    // frames beyond each endpoint checked for continued travel
 	linDefaultMax   = 64   // longest blend searched when DissolveMaxLen unset
 	linMaxSearch    = 240  // hard cap on the searched blend length
+	linMaxEndEdge   = 0.50 // edge match between a span's two clean ends (dropSameShot)
+	linMinEdgeBal   = 0.10 // edge energy of the weaker end / the stronger, to compare them
 
 	// Wipe hypotheses (see bestWipe).
-	wipeMinEta    = 0.68 // per-cell net change / per-cell total variation
-	wipeWeakEta   = 0.50 // accepted only next to a transition that stands alone
-	wipeAttachGap = 15   // frames between a weak wipe and the transition it joins
-	wipeMinTravel = 15.0 // rms thumbnail distance between the endpoints
-	wipeMinSteps  = 3    // significant thumbnail steps inside
-	wipeEdge      = 0.02 // cumulative-movement fraction marking each bound
-	wipeEdgeSpan  = 0.35 // largest share of the picture a wipe's first or last step moves
+	wipeMinEta       = 0.68 // per-cell net change / per-cell total variation
+	wipeWeakEta      = 0.50 // accepted only next to a transition that stands alone
+	wipeAttachGap    = 15   // frames between a weak wipe and the transition it joins
+	wipeMinTravel    = 15.0 // rms thumbnail distance between the endpoints
+	wipeMinSteps     = 3    // significant thumbnail steps inside
+	wipeEdge         = 0.02 // cumulative-movement fraction marking each bound
+	wipeEdgeSpan     = 0.35 // largest share of the picture a wipe's first or last step moves
+	wipeMinRatioGain = 0.10 // r1 inside (p75) above the flank median
 
 	// Pan rejection (global thumbnail shift).
 	panMinRho    = 0.85 // residual after the best shift / unshifted residual
@@ -307,6 +318,7 @@ func (cfg LookaheadAnalyzer) detectShortTransitions(m *CostMatrix, maxBlend int)
 		}
 		// A blend of D frames spans D+1 steps between its clean endpoints.
 		maxLen++
+		var lin []SceneTransition
 		for _, t := range s.findLinear(cuts, maxLen) {
 			dup := false
 			for _, c := range cuts {
@@ -316,9 +328,11 @@ func (cfg LookaheadAnalyzer) detectShortTransitions(m *CostMatrix, maxBlend int)
 				}
 			}
 			if !dup {
-				out = append(out, t)
+				lin = append(lin, t)
 			}
 		}
+		sort.SliceStable(lin, func(i, j int) bool { return lin[i].StartFrame < lin[j].StartFrame })
+		out = append(out, s.dropSameShot(lin)...)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StartFrame < out[j].StartFrame })
 	return attachWeakWipes(out)
@@ -338,15 +352,26 @@ func (t SceneTransition) blendStart() int {
 // A hard cut is one frame the previous frame cannot predict, between frames
 // that predict each other: an isolated r1 spike. "Isolated" is measured
 // against the neighbours' own level, so the rule holds on calm and on busy
-// content alike, and periodic low spikes (e.g. keyframe quality pulses) are
-// rejected by the minimum level.
+// content alike. Periodic spikes at keyframes are rejected by the minimum
+// level when they are low, and otherwise because the thumbnail does not
+// move (thumbStep).
 //
 // Variants:
 //   - two-frame cut: one mixed frame between the scenes (frame-rate
 //     converted or field-blended sources); the spike is two frames wide.
-//   - one-sided cut: the new scene is in fast motion, so the frames after
-//     the cut are not calm. The spike must then be near-saturated, isolated
-//     against the old scene, and coincide with an isolated thumbnail jump.
+//     The mixed frame is half predictable, so its own r1 may stay under
+//     the cut minimum; it must then sit between its neighbours' thumbnails.
+//   - one-sided cut: the new scene, or the old one, is in fast motion, so
+//     the frames on that side of the cut are not calm. The spike must then
+//     be near-saturated, isolated against the other side, and coincide with
+//     a thumbnail jump of its own (thumbJump).
+//   - busy cut: neither side is calm. Dark, grainy or hand-held shots
+//     predict poorly throughout (r1 of 0.5 to 0.95), so a cut between two
+//     of them is not isolated on either side. The spike must then be
+//     saturated and the thumbnail jump twice its neighbours' steps. A
+//     smaller jump counts when the picture's edges move with it
+//     (edgeMatch): light flashing over a shot jumps as far, and leaves
+//     the edges where they were.
 //   - burst: a cut into rapidly changing material (flash frames, a graphic
 //     stinger) that ends with a cut out of it; reported as one span.
 func (s *shortScan) findCuts() []SceneTransition {
@@ -372,16 +397,32 @@ func (s *shortScan) findCuts() []SceneTransition {
 		}
 		iso := v - math.Max(pre, post)
 		switch {
-		case v >= cutMinRatio && iso >= cutMinIso:
+		case v >= cutMinRatio && iso >= cutMinIso && s.thumbStep(j) >= cutMinThumb:
 			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: iso})
 			last = j
-		case s.sp != nil && v >= cutOnsetRatio && v-pre >= cutMinIso &&
-			s.sp[j]/(math.Max(maxOf(s.sp[j-r:j]), maxOf(s.sp[j+1:j+1+r]))+0.5) >= cutThumbIso:
-			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: v - pre})
+		case s.sp != nil && v >= cutOnsetRatio && v-math.Min(pre, post) >= cutMinIso && s.thumbJump(j, cutThumbIso):
+			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: v - math.Min(pre, post)})
 			last = j
-		case v >= cutMinRatio && j+r+2 <= n:
-			v2 := math.Min(v, s.r1[j+1])
-			iso2 := v2 - math.Max(pre, maxOf(s.r1[j+2:j+2+r]))
+		case s.sp != nil && v >= cutBusyRatio &&
+			(s.thumbJump(j, cutBusyThumb) || s.thumbJump(j, cutEdgeThumb) && s.edgeMatch(j) <= cutMaxEdge):
+			// The ratio stands out on neither side here, so it is no
+			// measure of this cut. The thumbnail step is what the rule
+			// went by: score its share above the steps around it.
+			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: math.Max(v-math.Min(pre, post), 1-1/s.thumbStep(j))})
+			last = j
+		case j+r+2 <= n && math.Max(v, s.r1[j+1]) >= cutMinRatio:
+			next := s.r1[j+1]
+			post2 := maxOf(s.r1[j+2 : j+2+r])
+			iso2 := math.Min(v, next) - math.Max(pre, post2)
+			if v < cutMinRatio {
+				// A mixed frame that is mostly the old scene is half
+				// predictable. Its thumbnail must show the mix, and each
+				// frame is measured against its own side.
+				iso2 = 0
+				if v >= cutMixRatio && s.mixedFrame(j) {
+					iso2 = math.Min(v-pre, next-post2)
+				}
+			}
 			if iso2 >= cutMinIso {
 				// One mixed frame j between the scenes.
 				out = append(out, SceneTransition{Type: TransitionDissolve, StartFrame: j - 1, EndFrame: j + 1, Score: iso2})
@@ -427,6 +468,147 @@ func (s *shortScan) findCuts() []SceneTransition {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].StartFrame < out[j].StartFrame })
 	}
 	return out
+}
+
+// thumbStep returns the thumbnail step into frame j relative to the largest
+// step within ±cutIsoRadius (plus half a level, so that noise on a still
+// picture does not count). Without thumbnails it returns +Inf.
+//
+// Every hard cut needs a step of at least cutMinThumb. Prediction can fail
+// on one frame while the picture stays put: at a keyframe the encoder
+// renews the fine detail of a dark or soft shot, and r1 spikes as it does
+// at a cut.
+func (s *shortScan) thumbStep(j int) float64 {
+	if s.sp == nil {
+		return math.Inf(1)
+	}
+	const r = cutIsoRadius
+	return s.sp[j] / (math.Max(maxOf(s.sp[j-r:j]), maxOf(s.sp[j+1:j+1+r])) + 0.5)
+}
+
+// thumbJump reports whether the thumbnail step into frame j is a jump of its
+// own rather than part of the motion around it: at least minStep times the
+// largest step within ±cutIsoRadius, and not a shift of the previous
+// picture. It is the thumbnail half of the one-sided cut rule, where the
+// frames on one side of the cut are in motion and r1 cannot show isolation.
+// A pan that starts or stops, a flash and its return, and an object crossing
+// the lens all move the thumbnail by about as much on the next (previous)
+// frame as on this one.
+func (s *shortScan) thumbJump(j int, minStep float64) bool {
+	return s.thumbStep(j) >= minStep &&
+		thumbShiftRho(s.th[j], s.th[j-1], s.tc) >= cutMinRho
+}
+
+// edgeMatch is the correlation between the luma thumbnail's spatial
+// gradients in frames j−1 and j: how much of the picture's structure stays
+// where it was. Light that flashes over a shot changes the levels and leaves
+// the edges in place; a change of shot puts new edges everywhere. 1 when
+// either frame is flat.
+func (s *shortScan) edgeMatch(j int) float64 {
+	m, _ := s.edgeMatchOf(j-1, j)
+	return m
+}
+
+// edgeMatchOf is edgeMatch for any two frames. bal is the edge energy of the
+// frame with less of it over that of the frame with more: near 0 when one of
+// them is black or flat, and the match then says little.
+func (s *shortScan) edgeMatchOf(fa, fb int) (match, bal float64) {
+	a, b := s.th[fa], s.th[fb]
+	var ab, aa, bb float64
+	add := func(i, k int) {
+		ga := float64(a[k*s.tc]) - float64(a[i*s.tc])
+		gb := float64(b[k*s.tc]) - float64(b[i*s.tc])
+		ab += ga * gb
+		aa += ga * ga
+		bb += gb * gb
+	}
+	for y := 0; y < ThumbH; y++ {
+		for x := 0; x < ThumbW; x++ {
+			i := y*ThumbW + x
+			if x+1 < ThumbW {
+				add(i, i+1)
+			}
+			if y+1 < ThumbH {
+				add(i, i+ThumbW)
+			}
+		}
+	}
+	if aa <= 0 || bb <= 0 {
+		return 1, 0
+	}
+	return ab / math.Sqrt(aa*bb), math.Min(aa, bb) / math.Max(aa, bb)
+}
+
+// dropSameShot removes the gradual spans of ts (sorted by start) that begin
+// and end on the same picture.
+//
+// A transition replaces one picture with another, so the clean frame before
+// it and the clean frame after it share no structure. Changes inside one
+// shot can pass every other gate: a door opening onto light, a torch
+// sweeping the lens, a figure crossing the frame all move the thumbnail
+// along a straight line or cell by cell, faster than the frames around
+// them. They leave most of the picture's edges where they were, and the
+// edge match between the two clean ends (edgeMatchOf) shows it.
+//
+// A transition between two moving shots can be found in pieces, and an
+// early piece runs between two frames that are both mostly the old scene.
+// So pieces that share a clean frame are judged together, by the first
+// one's start and the last one's end. A fade is not judged: black has no
+// edges to compare. Weak wipes pass through; attachWeakWipes then finds no
+// transition to join where one was removed.
+func (s *shortScan) dropSameShot(ts []SceneTransition) []SceneTransition {
+	out := make([]SceneTransition, 0, len(ts))
+	for i := 0; i < len(ts); {
+		if ts[i].weak {
+			out = append(out, ts[i])
+			i++
+			continue
+		}
+		end, k := ts[i].EndFrame, i+1
+		for ; k < len(ts) && (ts[k].weak || ts[k].StartFrame <= end); k++ {
+			if !ts[k].weak && ts[k].EndFrame > end {
+				end = ts[k].EndFrame
+			}
+		}
+		match, bal := s.edgeMatchOf(ts[i].StartFrame, end)
+		same := match >= linMaxEndEdge && bal >= linMinEdgeBal
+		for ; i < k; i++ {
+			if ts[i].weak || !same {
+				out = append(out, ts[i])
+			}
+		}
+	}
+	return out
+}
+
+// mixedFrame reports whether frame j looks like a mix of frames j−1 and j+1:
+// its thumbnail lies on the line between theirs (within linMaxResid of it),
+// a share linMidLo … 1−linMidLo of the way along. The frame before a cut
+// that merely predicts poorly stays at j−1's thumbnail.
+func (s *shortScan) mixedFrame(j int) bool {
+	if s.th == nil || j < 1 || j+1 >= s.n {
+		return false
+	}
+	a, m, b := s.th[j-1], s.th[j], s.th[j+1]
+	var dd, xd float64
+	for i := range a {
+		d := float64(b[i]) - float64(a[i])
+		dd += d * d
+		xd += (float64(m[i]) - float64(a[i])) * d
+	}
+	if dd <= 0 {
+		return false
+	}
+	alpha := xd / dd
+	if alpha <= linMidLo || alpha >= 1-linMidLo {
+		return false
+	}
+	var xx float64
+	for i := range a {
+		x := float64(m[i]) - float64(a[i])
+		xx += x * x
+	}
+	return math.Sqrt(math.Max(xx-alpha*alpha*dd, 0)/dd) <= linMaxResid
 }
 
 // candidateRegions returns padded, merged frame ranges in which r1 rises
@@ -591,6 +773,32 @@ func speedGain(inside, flank []float64) float64 {
 	return quantileOf(inside, 0.75) / math.Max(quantileOf(flank, 0.75), 0.3)
 }
 
+// flankBounds returns the flanks of a hypothesis between clean frames a and
+// b: [fl0, a] and (b, fl1), up to linFlank frames each and stopping at a cut.
+// The frames beyond a cut belong to another shot. They say nothing about how
+// fast this shot moves or how well it predicts, and a still shot before a cut
+// would otherwise make the new shot's own animation stand out as a
+// transition. fl0 is a+1 when a is itself a cut frame. A hypothesis that
+// fills a shot from cut to cut has no flank, and so nothing to stand out
+// from: the callers reject it.
+func (s *shortScan) flankBounds(a, b int, cutFrames []int) (fl0, fl1 int) {
+	fl0, fl1 = a-linFlank, b+1+linFlank
+	if fl0 < 0 {
+		fl0 = 0
+	}
+	if fl1 > s.n {
+		fl1 = s.n
+	}
+	ci := sort.SearchInts(cutFrames, a+1)
+	if ci > 0 && cutFrames[ci-1]+1 > fl0 {
+		fl0 = cutFrames[ci-1] + 1
+	}
+	if ci < len(cutFrames) && cutFrames[ci] < fl1 {
+		fl1 = cutFrames[ci]
+	}
+	return fl0, fl1
+}
+
 // oneSidedContrast is the flank test for a transition between a calm shot
 // and a shot that is itself in fast motion. The thumbnail of the moving shot
 // changes as fast as the transition does, so the pooled speed comparison
@@ -654,23 +862,17 @@ func (s *shortScan) bestLinear(lo, hi, maxLen int, cutFrames []int) (linearHyp, 
 			}
 
 			// Flank contrasts.
-			fl0, fl1 := a-linFlank, b+1+linFlank
-			if fl0 < 0 {
-				fl0 = 0
-			}
-			if fl1 > s.n {
-				fl1 = s.n
-			}
+			fl0, fl1 := s.flankBounds(a, b, cutFrames)
 			flankS = append(flankS[:0], s.sp[fl0:a+1]...)
 			flankS = append(flankS, s.sp[b+1:fl1]...)
 			if travel/float64(b-a)/math.Max(medianOf(flankS), 0.3) < linMinSpeedGain {
 				continue
 			}
-			flankR = append(flankR[:0], s.r1[fl0:a]...)
+			flankR = append(flankR[:0], s.r1[min(fl0, a):a]...)
 			flankR = append(flankR, s.r1[b+1:fl1]...)
 			inR = append(inR[:0], s.r1[a+1:b+1]...)
 			flankMed := medianOf(flankR)
-			if quantileOf(inR, 0.75)-flankMed < linMinRatioGain {
+			if len(flankR) == 0 || quantileOf(inR, 0.75)-flankMed < linMinRatioGain {
 				continue
 			}
 
@@ -857,20 +1059,14 @@ func (s *shortScan) bestWipe(lo, hi, maxLen int, cutFrames []int, minEta float64
 			if sumNet*sumNet/(float64(cells)*sumNet2) < linMinCoverage {
 				continue
 			}
-			fl0, fl1 := a-linFlank, b+1+linFlank
-			if fl0 < 0 {
-				fl0 = 0
-			}
-			if fl1 > s.n {
-				fl1 = s.n
-			}
+			fl0, fl1 := s.flankBounds(a, b, cutFrames)
 			flankS = append(flankS[:0], s.sp[fl0:a+1]...)
 			flankS = append(flankS, s.sp[b+1:fl1]...)
-			flankR = append(flankR[:0], s.r1[fl0:a]...)
+			flankR = append(flankR[:0], s.r1[min(fl0, a):a]...)
 			flankR = append(flankR, s.r1[b+1:fl1]...)
 			inR = append(inR[:0], s.r1[a+1:b+1]...)
 			inQ := quantileOf(inR, 0.75)
-			if inQ-medianOf(flankR) < linMinRatioGain {
+			if len(flankR) == 0 || inQ-medianOf(flankR) < wipeMinRatioGain {
 				continue
 			}
 			if speedGain(s.sp[a+1:b+1], flankS) < linMinSpeedGain && !s.oneSidedContrast(a, b, fl0, fl1, inQ) {
@@ -1111,7 +1307,7 @@ func (s *shortScan) extendAlongLine(a, b, start, end int, d []float64, dn float6
 	// ordinary motion in the flanking shot projects onto the line too.
 	failed := func(from, to int) bool {
 		for q := from + 1; q <= to; q++ {
-			if s.r1[q] >= flankRatio+0.5*linMinRatioGain {
+			if s.r1[q] >= flankRatio+linFailMargin {
 				return true
 			}
 		}
@@ -1281,7 +1477,14 @@ func mergeShortAndLegacy(short, legacy []SceneTransition) []SceneTransition {
 // enforceMinSceneLen merges transitions separated by fewer than minLen
 // frames into one span from the first one's start to the last one's end: a
 // "scene" shorter than the minimum is transition material (flash frames, a
-// graphic between two cuts), not a scene. The input must be sorted by start.
+// graphic between two wipes), not a scene.
+//
+// A hard cut is a complete change on one frame, and a merge must not hide
+// the frame a scene starts on. So two hard cuts are both kept, however
+// short the shot between them, and so is a hard cut that comes after a
+// gradual transition has ended. A gradual transition that follows a hard
+// cut still merges with it: the span then starts on the cut. The input must
+// be sorted by start.
 func enforceMinSceneLen(ts []SceneTransition, minLen int) []SceneTransition {
 	if minLen <= 1 || len(ts) < 2 {
 		return ts
@@ -1289,7 +1492,7 @@ func enforceMinSceneLen(ts []SceneTransition, minLen int) []SceneTransition {
 	out := ts[:1]
 	for _, t := range ts[1:] {
 		p := &out[len(out)-1]
-		if t.blendStart()-p.EndFrame >= minLen {
+		if t.blendStart()-p.EndFrame >= minLen || (t.Type == TransitionHardCut && (p.Type == TransitionHardCut || t.StartFrame > p.EndFrame)) {
 			out = append(out, t)
 			continue
 		}
