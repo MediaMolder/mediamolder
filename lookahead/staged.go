@@ -242,7 +242,9 @@ type StagedProgress struct {
 // retained frames only the luma-fade detector runs alongside the short
 // detector.
 //
-// Transitions closer together than MinSceneLen are merged into one span.
+// Transitions closer together than MinSceneLen are merged into one span,
+// except two hard cuts, and a hard cut after a gradual transition has
+// ended, which are kept.
 //
 // report, when non-nil, is invoked synchronously at each stage so the caller
 // can emit progress / log updates.

@@ -511,3 +511,74 @@ func TestUniformCrossBrightnessRatio(t *testing.T) {
 	p2, i2 := LowresFrameCost(fd, fd, 0)
 	t.Logf("same dark p=%d i=%d ratio=%f", p2, i2, float64(p2)/float64(i2))
 }
+
+// makeNoiseFrame returns a w×h picture of repeatable noise: no position
+// near a wrong vector matches better than the wrong vector itself, so a
+// search step never leads back to the right one.
+func makeNoiseFrame(w, h int) []byte {
+	src := make([]byte, w*h)
+	x := uint32(2463534242)
+	for i := range src {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		src[i] = byte(x >> 24)
+	}
+	return src
+}
+
+func TestDiamondME_ZeroVectorBeatsWrongPredictor(t *testing.T) {
+	// A still picture whose neighbours handed down a wrong vector: the search
+	// must still find that nothing moved.
+	src := makeNoiseFrame(128, 128)
+	fenc, _ := InitLowres(src, 128, 128, 128)
+	ref, _ := InitLowres(src, 128, 128, 128)
+	mvx, mvy, cost := DiamondME(fenc, ref, 3, 3, 9, -4)
+	if mvx != 0 || mvy != 0 {
+		t.Errorf("still picture, predictor (9,-4): MV=(%d,%d), want (0,0)", mvx, mvy)
+	}
+	if intra := LowresMBIntraCost(fenc, 3, 3); cost >= intra {
+		t.Errorf("still picture, predictor (9,-4): inter cost %d not below intra cost %d", cost, intra)
+	}
+}
+
+func TestDiamondME_TriesNeighbourVectors(t *testing.T) {
+	// The picture moved by 6 lowres pixels and the median predictor is zero.
+	// A neighbour that found the motion must hand it over.
+	const shift = 6
+	srcW, srcH := 128, 128
+	src := makeNoiseFrame(srcW, srcH)
+	moved := make([]byte, srcW*srcH)
+	for y := 0; y < srcH; y++ {
+		for x := 0; x < srcW; x++ {
+			moved[y*srcW+x] = src[y*srcW+min(x+2*shift, srcW-1)]
+		}
+	}
+	fenc, _ := InitLowres(src, srcW, srcH, srcW)
+	ref, _ := InitLowres(moved, srcW, srcH, srcW)
+	if mvx, mvy, _ := DiamondME(fenc, ref, 3, 3, 0, 0, [2]int16{-shift, 0}); mvx != -shift || mvy != 0 {
+		t.Errorf("neighbour vector (%d,0) offered: MV=(%d,%d), want (%d,0)", -shift, mvx, mvy, -shift)
+	}
+}
+
+func TestSpatialMVCandidates_AllFourNeighbours(t *testing.T) {
+	// 64×64 source → 4×4 MB grid. MB (2,1): right (3,1), below (2,2),
+	// below-left (1,2), below-right (3,2).
+	src := makeTestFrame(64, 64)
+	f, _ := InitLowres(src, 64, 64, 64)
+	f.ensureMVCache(0)
+	mbw := f.MBW
+	f.mvCache[0][1*mbw+3] = [2]int16{4, 0}
+	f.mvCache[0][2*mbw+2] = [2]int16{2, 0}
+	f.mvCache[0][2*mbw+1] = [2]int16{6, 0}
+	f.mvCache[0][2*mbw+3] = [2]int16{-5, 7}
+	mvc, n := spatialMVCandidates(f, f.mvCache[0], 2, 1)
+	want := [4][2]int16{{4, 0}, {2, 0}, {6, 0}, {-5, 7}}
+	if n != 4 || mvc != want {
+		t.Errorf("candidates = %v (n=%d), want %v", mvc, n, want)
+	}
+	// The median still uses the first three only.
+	if pmvx, pmvy := computeSpatialMVP(f, f.mvCache[0], 2, 1); pmvx != 4 || pmvy != 0 {
+		t.Errorf("MVP=(%d,%d), want (4,0)", pmvx, pmvy)
+	}
+}

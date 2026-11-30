@@ -1149,3 +1149,106 @@ func TestDigitalLumaFades_RampFitUsesRSquared(t *testing.T) {
 	}
 	t.Fatalf("fade to white ending at frame %d not reported", firstWhite)
 }
+
+// lumaMatrix builds a lag-1 matrix that carries only the given frame means.
+func lumaMatrix(luma []float32) *CostMatrix {
+	m := &CostMatrix{N: len(luma), L: 1, Lags: []int{1}, AvgLuma: luma}
+	for range luma {
+		m.IntraCost = append(m.IntraCost, 1000)
+		m.Ratio = append(m.Ratio, []float32{0.2})
+		m.InterCost = append(m.InterCost, []float32{0})
+	}
+	return m
+}
+
+func fadeIns(m *CostMatrix) []SceneTransition {
+	var out []SceneTransition
+	cfg := (&LookaheadAnalyzer{}).withDefaults(m.L)
+	for _, tr := range cfg.detectBatchDigitalLumaFades(m) {
+		if tr.Type == TransitionFadeIn {
+			out = append(out, tr)
+		}
+	}
+	return out
+}
+
+// A fade-in is the ramp out of a black run, however the run was entered:
+// here by a cut to black, and by the start of the stream.
+func TestDigitalLumaFades_FadeInAfterAnyBlackRun(t *testing.T) {
+	ramp := func(luma []float32) []float32 {
+		for l := float32(3); l <= 99; l += 3 {
+			luma = append(luma, l)
+		}
+		for j := 0; j < 30; j++ {
+			luma = append(luma, 100)
+		}
+		return luma
+	}
+	var cut []float32
+	for j := 0; j < 30; j++ {
+		cut = append(cut, 100)
+	}
+	for j := 0; j < 20; j++ {
+		cut = append(cut, 0)
+	}
+	// Black to frame 49; the ramp passes luma 32 at frame 60.
+	got := fadeIns(lumaMatrix(ramp(cut)))
+	if len(got) != 1 || got[0].StartFrame != 49 || got[0].EndFrame != 60 {
+		t.Errorf("cut to black, then a ramp: got %+v, want one fade-in 49–60", got)
+	}
+
+	// Black to frame 19; the ramp passes luma 32 at frame 30.
+	got = fadeIns(lumaMatrix(ramp(make([]float32, 20))))
+	if len(got) != 1 || got[0].StartFrame != 19 || got[0].EndFrame != 30 {
+		t.Errorf("stream starts in black: got %+v, want one fade-in 19–30", got)
+	}
+}
+
+// No fade-in where the picture cuts in from black, or where the stream
+// starts inside the fade on a black run shorter than a scene.
+func TestDigitalLumaFades_NoFadeInWithoutARampOrAScene(t *testing.T) {
+	var cutIn []float32
+	for j := 0; j < 30; j++ {
+		cutIn = append(cutIn, 100)
+	}
+	for j := 0; j < 20; j++ {
+		cutIn = append(cutIn, 0)
+	}
+	for j := 0; j < 40; j++ {
+		cutIn = append(cutIn, 20)
+	}
+	if got := fadeIns(lumaMatrix(cutIn)); len(got) != 0 {
+		t.Errorf("cut from black to a dark shot: got %+v, want no fade-in", got)
+	}
+
+	inside := []float32{0}
+	for l := float32(2); l <= 100; l += 2 {
+		inside = append(inside, l)
+	}
+	if got := fadeIns(lumaMatrix(inside)); len(got) != 0 {
+		t.Errorf("stream starts inside a fade: got %+v, want no fade-in", got)
+	}
+}
+
+// A run that was faded into and is left by a cut keeps its one-frame
+// fade-in marker.
+func TestDigitalLumaFades_MarkerAfterFadeOutAndCut(t *testing.T) {
+	var luma []float32
+	for j := 0; j < 30; j++ {
+		luma = append(luma, 30)
+	}
+	for l := float32(27); l > 0; l -= 3 {
+		luma = append(luma, l)
+	}
+	for j := 0; j < 20; j++ {
+		luma = append(luma, 0)
+	}
+	last := len(luma) - 1
+	for j := 0; j < 30; j++ {
+		luma = append(luma, 120)
+	}
+	got := fadeIns(lumaMatrix(luma))
+	if len(got) != 1 || got[0].StartFrame != last || got[0].EndFrame != last {
+		t.Errorf("got %+v, want a one-frame fade-in at %d", got, last)
+	}
+}
