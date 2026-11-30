@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -449,6 +450,21 @@ func (r *graphRunner) resolveThreadCount(node *graph.Node) int {
 		threads = r.pipe.maxThreads
 	}
 	return threads
+}
+
+// decoderThreads turns a resolved thread count into the count a software
+// decoder is opened with. With none configured the decoder gets libavcodec's
+// automatic count, as fftools/ffmpeg_dec.c does (a decoder with no "threads"
+// option gets "threads=auto"); a cap below that automatic count, which is at
+// most CPUs+1 and 16, is applied by using the cap as the count.
+func decoderThreads(threads, maxThreads int) int {
+	if threads > 0 {
+		return threads
+	}
+	if maxThreads > 0 && maxThreads < min(runtime.NumCPU()+1, 16) {
+		return maxThreads
+	}
+	return av.ThreadsAuto
 }
 
 // resolveThreadType returns the thread type for a node using the hierarchy:

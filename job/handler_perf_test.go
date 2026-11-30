@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -157,4 +158,62 @@ func TestPipelinePerfMetrics_EncoderThreadInfo(t *testing.T) {
 	t.Logf("enc: threads=%d mode=%q busy=%d latency=%v fps=%.2f",
 		encSnap.ThreadsConfigured, encSnap.ThreadMode, encSnap.ThreadsBusy,
 		encSnap.FrameLatencyMean, encSnap.FPS)
+}
+
+// TestPipelinePerfMetrics_DecoderThreadsDefaultToAuto verifies that a source
+// with no "threads" setting decodes on libavcodec's automatic thread count,
+// as the ffmpeg CLI does, and on one thread when told to.
+func TestPipelinePerfMetrics_DecoderThreadsDefaultToAuto(t *testing.T) {
+	if runtime.NumCPU() < 2 {
+		t.Skip("needs more than one CPU")
+	}
+	dir := t.TempDir()
+	input := synthInput(t, dir)
+	codec := pickTestEncoder(t)
+
+	srcThreads := func(global string) int {
+		rawCfg := fmt.Sprintf(`{
+			"schema_version": "1.0",
+			"inputs": [{
+				"id": "src",
+				"url": %q,
+				"streams": [{"input_index": 0, "type": "video", "track": 0}]
+			}],
+			"graph": {
+				"nodes": [
+					{"id": "enc", "type": "encoder",
+					 "params": {"codec": %q, "preset": "ultrafast", "crf": "30"}}
+				],
+				"edges": [
+					{"from": "src", "to": "enc", "type": "video"},
+					{"from": "enc", "to": "out0", "type": "video"}
+				]
+			},
+			"outputs": [{"id": "out0", "url": %q, "format": "mp4"}]%s
+		}`, input, codec, filepath.Join(dir, "out.mp4"), global)
+		cfg, err := ParseConfig([]byte(rawCfg))
+		if err != nil {
+			t.Fatalf("ParseConfig: %v", err)
+		}
+		eng, err := NewPipeline(cfg)
+		if err != nil {
+			t.Fatalf("NewPipeline: %v", err)
+		}
+		if err := eng.Run(context.Background()); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		for _, s := range eng.GetMetrics().Perf {
+			if s.NodeID == "src" {
+				return s.ThreadsConfigured
+			}
+		}
+		t.Fatal("no NodePerfSnapshot for node \"src\"")
+		return 0
+	}
+	if got := srcThreads(""); got < 2 {
+		t.Errorf("decoder threads with none configured = %d, want libavcodec's automatic count (> 1)", got)
+	}
+	if got := srcThreads(`, "global_options": {"threads": 1}`); got != 1 {
+		t.Errorf("decoder threads with threads=1 = %d, want 1", got)
+	}
 }

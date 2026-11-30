@@ -519,7 +519,7 @@ func (e *Pipeline) runLinear(ctx context.Context, g *errgroup.Group) error {
 	}
 
 	dec, err := av.OpenDecoderWithOptions(input, vidIdx, av.DecoderOptions{
-		ThreadCount: globalThreads,
+		ThreadCount: decoderThreads(globalThreads, e.maxThreads),
 		ThreadType:  globalThreadType,
 	})
 	if err != nil {
@@ -1254,10 +1254,10 @@ func (p *Pipeline) runGraph(ctx context.Context) (runErr error) {
 
 	for _, inp := range cfg.Inputs {
 		// Resolve decoder threading from the corresponding source node.
-		decOpts := av.DecoderOptions{}
+		decOpts := av.DecoderOptions{ThreadCount: decoderThreads(0, p.maxThreads)}
 		srcNode := dag.NodeByID(inp.ID)
 		if srcNode != nil {
-			decOpts.ThreadCount = runner.resolveThreadCount(srcNode)
+			decOpts.ThreadCount = decoderThreads(runner.resolveThreadCount(srcNode), p.maxThreads)
 			decOpts.ThreadType = runner.resolveThreadType(srcNode)
 		}
 		src, err := runner.openSource(inp, srcNode, decOpts)

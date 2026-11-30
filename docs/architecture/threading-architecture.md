@@ -39,7 +39,11 @@ FFmpeg auto (0 = let libavcodec decide)
 
 If a node's `params` contains a `"threads"` key, that value is used for that
 codec. Otherwise, if `global_options.threads` is set, that value is used.
-Otherwise, 0 is passed (FFmpeg auto-detect).
+Otherwise a software decoder is opened with `av.ThreadsAuto`, which sets
+`AVCodecContext.thread_count` to 0 so libavcodec picks the count from the CPU
+count. This is what the ffmpeg CLI does for a decoder with no `threads`
+option (`fftools/ffmpeg_dec.c`). A hardware decoder keeps libavcodec's
+default of one thread.
 
 ### Thread Type
 
@@ -60,7 +64,9 @@ count.
 
 When `SecurityConfig.MaxThreads > 0`, the resolved thread count for each codec
 is clamped: `min(resolved, maxThreads)`. This prevents resource exhaustion in
-multi-tenant deployments.
+multi-tenant deployments. A decoder with no configured count is opened with
+`maxThreads` threads when that is below libavcodec's automatic count (at most
+CPUs + 1, and 16).
 
 ### DecoderOptions
 
@@ -109,6 +115,7 @@ The engine resolves thread counts during resource pre-opening (step 3 of
 For each decoder:
     threads = node.Params["threads"] ?? cfg.GlobalOptions.Threads ?? 0
     threads = min(threads, securityConfig.MaxThreads) if MaxThreads > 0
+    threads = decoderThreads(threads, MaxThreads)   // 0 → av.ThreadsAuto, or the cap
     → pass to OpenDecoderWithOptions
 
 For each encoder:
@@ -167,7 +174,8 @@ per-codec level.
 ## Backward Compatibility
 
 - `OpenDecoder(input, streamIndex)` remains unchanged — all existing callers
-  continue to work with FFmpeg auto-threading.
+  continue to decode on libavcodec's default of one thread.
 - `EncoderOptions` with `ThreadCount=0` behaves identically to before.
-- JSON configs without `"threads"` are unaffected.
+- JSON configs without `"threads"` decode on libavcodec's automatic thread
+  count; set `"threads": 1` for a single-threaded decoder.
 - `SecurityConfig` with `MaxThreads=0` means no cap (existing default).

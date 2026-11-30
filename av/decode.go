@@ -47,9 +47,15 @@ type FrameDecoder interface {
 	ThreadsBusy() int
 }
 
+// ThreadsAuto, as a decoder ThreadCount, lets libavcodec choose the thread
+// count from the CPU count (AVCodecContext.thread_count = 0, the ffmpeg
+// CLI's "threads=auto").
+const ThreadsAuto = -1
+
 // DecoderOptions configures optional decoder parameters.
 type DecoderOptions struct {
-	// ThreadCount sets the number of codec threads. 0 = FFmpeg auto-detect.
+	// ThreadCount sets the number of codec threads. ThreadsAuto lets
+	// libavcodec choose; 0 keeps libavcodec's default of one thread.
 	ThreadCount int
 
 	// ThreadType selects the threading model: "frame", "slice", "frame+slice",
@@ -58,7 +64,7 @@ type DecoderOptions struct {
 }
 
 // OpenDecoder creates a decoder for the given stream index in the input format context.
-// Uses FFmpeg default threading (auto-detect).
+// Uses libavcodec's default threading (one thread).
 func OpenDecoder(input *InputFormatContext, streamIndex int) (*DecoderContext, error) {
 	return OpenDecoderWithOptions(input, streamIndex, DecoderOptions{})
 }
@@ -91,6 +97,8 @@ func OpenDecoderWithOptions(input *InputFormatContext, streamIndex int, opts Dec
 	// Apply threading configuration.
 	if opts.ThreadCount > 0 {
 		ctx.thread_count = C.int(opts.ThreadCount)
+	} else if opts.ThreadCount == ThreadsAuto {
+		ctx.thread_count = 0
 	}
 	if opts.ThreadType != "" {
 		ctx.thread_type = C.int(parseThreadType(opts.ThreadType))

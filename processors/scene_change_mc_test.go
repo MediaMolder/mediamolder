@@ -6,9 +6,14 @@ package processors
 import (
 	"bytes"
 	"encoding/csv"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/MediaMolder/MediaMolder/av"
 	"github.com/MediaMolder/MediaMolder/lookahead"
 )
 
@@ -275,5 +280,84 @@ func TestSceneChangeMC_StartAndEndFrame(t *testing.T) {
 		if got, ok := m["end_frame"]; (c.end == nil) == ok || (ok && got != c.end) {
 			t.Errorf("%s: end_frame %v (present %v), want %v", c.name, got, ok, c.end)
 		}
+	}
+}
+
+// Process hands each picture to the scanner's workers and returns, so the
+// caller may release the frame at once. The costs and thumbnails must equal
+// those of a scan that converts every frame before adding it, and the cut
+// must be reported.
+func TestSceneChangeMC_ProcessMeasuresReleasedFrames(t *testing.T) {
+	const w, h, n, cut = 128, 96, 40, 20
+	out := filepath.Join(t.TempDir(), "sc.jsonl")
+	p := &SceneChangeMC{}
+	if err := p.Init(map[string]any{"output_file": out, "frame_rate": 25.0}); err != nil {
+		t.Fatal(err)
+	}
+	want, err := lookahead.NewLookaheadScannerWithLags([]int{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.DisableThumbs()
+	var wantThumbs [][]float32
+	for i := 0; i < n; i++ {
+		f, err := av.NewVideoFrame(w, h, 0) // AV_PIX_FMT_YUV420P
+		if err != nil {
+			t.Fatal(err)
+		}
+		y, ls := f.Plane(0), f.Linesize(0)
+		for r := 0; r < h; r++ {
+			for c := 0; c < w; c++ {
+				u := c - i // the picture pans one pixel per frame
+				v := (u*u/7 + r*r/5 + u*r/3) & 0xFF
+				if i >= cut {
+					v = 255 - (u*3+r*11)&0xFF
+				}
+				y[r*ls+c] = byte(v)
+			}
+		}
+		for pl := 1; pl <= 2; pl++ {
+			chroma := f.Plane(pl)
+			for k := range chroma {
+				chroma[k] = byte(100 + 40*pl)
+			}
+		}
+		bgr, err := f.ToBGR24()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := want.AddFrame(lookahead.BGRToLuma(bgr, w, h), w, h, w); err != nil {
+			t.Fatal(err)
+		}
+		th, _, _ := bgrThumbYUV(bgr, w, h)
+		wantThumbs = append(wantThumbs, th)
+
+		if _, _, err := p.Process(f, ProcessorContext{PTS: int64(i), FrameIndex: uint64(i)}); err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+		f.Close()
+	}
+	if err := p.scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	got, wm := p.scanner.Matrix(), want.Matrix()
+	if !reflect.DeepEqual(got.Ratio, wm.Ratio) || !reflect.DeepEqual(got.IntraCost, wm.IntraCost) ||
+		!reflect.DeepEqual(got.AvgLuma, wm.AvgLuma) || !reflect.DeepEqual(got.Energy, wm.Energy) {
+		t.Fatal("costs differ from a scan that converts each frame before adding it")
+	}
+	for i, sig := range p.signals {
+		if !reflect.DeepEqual(sig.thumb, wantThumbs[i]) {
+			t.Fatalf("frame %d: thumbnail differs", i)
+		}
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(events), `"start_frame":20`) || !strings.Contains(string(events), "hard_cut") {
+		t.Fatalf("no hard cut at frame %d in the output:\n%s", cut, events)
 	}
 }

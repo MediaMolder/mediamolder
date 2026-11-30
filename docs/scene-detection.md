@@ -529,10 +529,13 @@ With the staged long-dissolve analysis:
 
 The cost engine is a Go port of the x264 lowres lookahead (half-res SATD
 motion estimation and intra cost); the `lookahead/` package is the engine and
-`processors/scene_change_mc.go` the detector. Frame costs are computed on all
-CPU cores. As in x264, each block's motion search starts from the best of the
-median of its neighbours' vectors, each neighbour's own vector and the zero
-vector, so one wrong vector does not spread across the frame.
+`processors/scene_change_mc.go` the detector. Colour conversion, the
+half-size picture and the frame costs are computed on all CPU cores, so each
+core holds one full-size picture while it works: expect a graph that feeds it
+1080p to peak at roughly 500–700 MB on ten cores.
+As in x264, each block's motion search starts from the best of the median of
+its neighbours' vectors, each neighbour's own vector and the zero vector, so
+one wrong vector does not spread across the frame.
 
 **Why not a threshold on the ratio.** On sports footage the lag-1 ratio sits
 anywhere from 0.05 to 0.6 in ordinary play and reaches 0.95 in a fast pan,

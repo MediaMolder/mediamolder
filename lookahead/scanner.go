@@ -124,11 +124,14 @@ func (m *CostMatrix) ensureRevCol(k int) int {
 // computes each frame's costs on a bounded pool of goroutines (a frame's costs
 // depend only on its own and its references' immutable lowres planes, and are
 // cached on the frame itself), so results are identical to a sequential scan.
+// AddFrameFunc also builds the frame's lowres planes on that pool; a job
+// waits for the planes of the frames it references before it reads them.
 // Matrix() waits for outstanding work before returning.
 type LookaheadScanner struct {
 	l         int                    // lookahead length (= matrix L)
 	lags      []int                  // configured lag schedule (fib or custom)
 	buf       []*imgmath.LowresFrame // ring buffer; capacity = l+1 (or maxL+1)
+	st        []*lowresState         // per ring slot: whether buf's frame is built
 	n         int                    // total frames added
 	m         *CostMatrix
 	retainAll bool                   // when true, every downscaled frame is also kept in all[]
@@ -139,7 +142,26 @@ type LookaheadScanner struct {
 	sem     chan struct{}  // bounds concurrent per-frame cost jobs
 	wg      sync.WaitGroup // outstanding per-frame cost jobs
 	pending []*scanJob     // jobs whose scalar results are not yet committed to m
+	err     error          // first failure of a frame built by AddFrameFunc
 }
+
+// lowresState signals that a frame's lowres planes are built. failed is
+// valid once done is closed.
+type lowresState struct {
+	done   chan struct{}
+	failed bool
+}
+
+// builtLowres is the state of a frame whose planes were built by the caller.
+var builtLowres = func() *lowresState {
+	st := &lowresState{done: make(chan struct{})}
+	close(st.done)
+	return st
+}()
+
+// FramePrep produces a frame's packed 8-bit luma plane (see AddFrame for the
+// layout). It runs once, on one of the scanner's worker goroutines.
+type FramePrep func() (luma []byte, width, height, stride int, err error)
 
 // scanJob carries one frame's cost computation. The row slices are the ones
 // already appended to the matrix; intra/energy are committed by flush.
@@ -147,11 +169,34 @@ type scanJob struct {
 	j           int
 	cur         *imgmath.LowresFrame
 	refs        []*imgmath.LowresFrame // per lag index; nil when no history
+	refSt       []*lowresState         // per lag index, parallel to refs
 	row, inter  []float32
 	intra       float32
 	energy      float32
+	avgLuma     float32
+	thumb       []float32 // luma thumbnail, when the scanner computes them
 	lagSlotBase []int
 	done        atomic.Bool
+
+	// prep, when set, supplies the luma that cur is built from; st is closed
+	// once cur is built (or prep failed, leaving err set).
+	prep      FramePrep
+	st        *lowresState
+	wantThumb bool
+	err       error
+}
+
+// commit writes a finished job's scalar results into the matrix.
+func (s *LookaheadScanner) commit(jb *scanJob) {
+	s.m.IntraCost[jb.j] = jb.intra
+	s.m.Energy[jb.j] = jb.energy
+	s.m.AvgLuma[jb.j] = jb.avgLuma
+	if jb.wantThumb {
+		s.m.Thumb[jb.j] = jb.thumb
+	}
+	if jb.err != nil && s.err == nil {
+		s.err = fmt.Errorf("frame %d: %w", jb.j, jb.err)
+	}
 }
 
 // commitDone writes the scalar results of the finished jobs at the head of
@@ -160,9 +205,7 @@ type scanJob struct {
 func (s *LookaheadScanner) commitDone() {
 	i := 0
 	for i < len(s.pending) && s.pending[i].done.Load() {
-		jb := s.pending[i]
-		s.m.IntraCost[jb.j] = jb.intra
-		s.m.Energy[jb.j] = jb.energy
+		s.commit(s.pending[i])
 		s.pending[i] = nil
 		i++
 	}
@@ -178,18 +221,50 @@ func (s *LookaheadScanner) flush() {
 		return
 	}
 	s.wg.Wait()
-	for _, jb := range s.pending {
-		s.m.IntraCost[jb.j] = jb.intra
-		s.m.Energy[jb.j] = jb.energy
+	for i, jb := range s.pending {
+		s.commit(jb)
+		s.pending[i] = nil
 	}
 	s.pending = s.pending[:0]
 }
 
+// build runs prep and fills cur's lowres planes from its luma, then releases
+// the jobs waiting on this frame. It reports whether cur is usable.
+func (jb *scanJob) build() bool {
+	defer close(jb.st.done)
+	luma, width, height, stride, err := jb.prep()
+	jb.prep = nil
+	var lr *imgmath.LowresFrame
+	if err == nil {
+		lr, err = imgmath.InitLowres(luma, width, height, stride)
+	}
+	if err != nil {
+		jb.err, jb.st.failed = err, true
+		return false
+	}
+	*jb.cur = *lr
+	jb.avgLuma = lr.AvgLuma
+	if jb.wantThumb {
+		jb.thumb = lumaThumb(luma, width, height, stride)
+	}
+	return true
+}
+
 func (jb *scanJob) run() {
+	defer jb.done.Store(true)
+	defer func() { jb.cur, jb.refs, jb.refSt = nil, nil, nil }()
+	if jb.prep != nil && !jb.build() {
+		return
+	}
 	// Intra cost: pass lag=-1 so LowresFrameCost skips all inter work.
 	_, iCost := imgmath.LowresFrameCost(jb.cur, nil, -1)
 	for i, ref := range jb.refs {
 		if ref == nil {
+			continue
+		}
+		// The reference's job started before this one, so its planes are
+		// built or being built; a frame that failed to build has none.
+		if <-jb.refSt[i].done; jb.refSt[i].failed {
 			continue
 		}
 		// lag-1 selects the MV-cache slot (0-based).
@@ -202,8 +277,6 @@ func (jb *scanJob) run() {
 	}
 	jb.intra = float32(iCost)
 	jb.energy = float32(imgmath.LowresFrameACEnergy(jb.cur))
-	jb.cur, jb.refs = nil, nil
-	jb.done.Store(true)
 }
 
 // NewLookaheadScanner returns a scanner with the given lookahead length.
@@ -217,6 +290,7 @@ func NewLookaheadScanner(l int) (*LookaheadScanner, error) {
 		l:         l,
 		lags:      lags,
 		buf:       make([]*imgmath.LowresFrame, l+1),
+		st:        make([]*lowresState, l+1),
 		m:         &CostMatrix{L: l, Lags: lags},
 		retainAll: false,
 	}, nil
@@ -234,15 +308,57 @@ func (s *LookaheadScanner) AddFrame(luma []byte, width, height, stride int) erro
 	if err != nil {
 		return err
 	}
-
-	j := s.n // 0-based index of this frame
+	jb := &scanJob{cur: lrFrame, st: builtLowres, avgLuma: lrFrame.AvgLuma}
 	if !s.noThumbs {
-		s.m.Thumb = append(s.m.Thumb, lumaThumb(luma, width, height, stride))
+		jb.thumb = lumaThumb(luma, width, height, stride)
+	}
+	s.enqueue(jb)
+	return nil
+}
+
+// AddFrameFunc adds one video frame whose luma plane is produced by prep on
+// the scanner's worker pool, together with the downscale and the costs, so
+// the caller's goroutine does no per-pixel work. The matrix is identical to
+// the one AddFrame builds from the same luma.
+//
+// prep is called exactly once unless AddFrameFunc returns an error, in which
+// case it is never called. A failure of prep, or of the downscale, is
+// reported by a later AddFrameFunc call or by Err; that frame's matrix row
+// stays zero.
+func (s *LookaheadScanner) AddFrameFunc(prep FramePrep) error {
+	s.commitDone()
+	if s.err != nil {
+		return s.err
+	}
+	s.enqueue(&scanJob{
+		cur:  &imgmath.LowresFrame{},
+		st:   &lowresState{done: make(chan struct{})},
+		prep: prep,
+	})
+	return nil
+}
+
+// Err waits for outstanding work and returns the first failure of a frame
+// added with AddFrameFunc, if any.
+func (s *LookaheadScanner) Err() error {
+	s.flush()
+	return s.err
+}
+
+// enqueue registers jb's frame as frame s.n and starts its cost job.
+func (s *LookaheadScanner) enqueue(jb *scanJob) {
+	lrFrame := jb.cur
+	j := s.n // 0-based index of this frame
+	jb.j = j
+	if !s.noThumbs {
+		jb.wantThumb = true
+		s.m.Thumb = append(s.m.Thumb, jb.thumb)
 		s.m.ThumbC = 1
 	}
 
 	// Store in ring buffer (overwrites the slot that is now l+1 frames old).
 	s.buf[j%(s.l+1)] = lrFrame
+	s.st[j%(s.l+1)] = jb.st
 	if s.retainAll {
 		s.all = append(s.all, lrFrame)
 	}
@@ -256,14 +372,11 @@ func (s *LookaheadScanner) AddFrame(luma []byte, width, height, stride int) erro
 	if numRefs > s.l {
 		numRefs = s.l
 	}
-	jb := &scanJob{
-		j:           j,
-		cur:         lrFrame,
-		refs:        make([]*imgmath.LowresFrame, len(s.lags)),
-		row:         make([]float32, len(s.lags)),
-		inter:       make([]float32, len(s.lags)),
-		lagSlotBase: s.lags,
-	}
+	jb.refs = make([]*imgmath.LowresFrame, len(s.lags))
+	jb.refSt = make([]*lowresState, len(s.lags))
+	jb.row = make([]float32, len(s.lags))
+	jb.inter = make([]float32, len(s.lags))
+	jb.lagSlotBase = s.lags
 	cap := s.l + 1
 	for i, lag := range s.lags {
 		if lag > numRefs {
@@ -274,11 +387,12 @@ func (s *LookaheadScanner) AddFrame(luma []byte, width, height, stride int) erro
 			refSlot += cap
 		}
 		jb.refs[i] = s.buf[refSlot]
+		jb.refSt[i] = s.st[refSlot]
 	}
 
 	s.m.IntraCost = append(s.m.IntraCost, 0)
 	s.m.InterCost = append(s.m.InterCost, jb.inter)
-	s.m.AvgLuma = append(s.m.AvgLuma, lrFrame.AvgLuma)
+	s.m.AvgLuma = append(s.m.AvgLuma, jb.avgLuma)
 	s.m.Energy = append(s.m.Energy, 0)
 	s.m.Ratio = append(s.m.Ratio, jb.row)
 	s.m.N = s.n
@@ -294,7 +408,6 @@ func (s *LookaheadScanner) AddFrame(luma []byte, width, height, stride int) erro
 		defer func() { <-s.sem; s.wg.Done() }()
 		jb.run()
 	}()
-	return nil
 }
 
 // NewLookaheadScannerWithLags creates a scanner that samples inter-frame
@@ -328,6 +441,7 @@ func NewLookaheadScannerWithLags(lags []int) (*LookaheadScanner, error) {
 		l:         maxL,
 		lags:      ls,
 		buf:       make([]*imgmath.LowresFrame, maxL+1),
+		st:        make([]*lowresState, maxL+1),
 		m:         &CostMatrix{L: maxL, Lags: ls},
 		retainAll: false,
 	}, nil
