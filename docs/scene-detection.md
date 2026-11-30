@@ -438,6 +438,17 @@ is the timecode of `frame_index`.
 | `hard_cut` | first frame of the new scene | same frame | `start_frame` |
 | `dissolve`, `fade_out`, `fade_in` | first frame of the transition | first clean frame of the new scene | `start_frame − 1` |
 
+`score` is between 0 and 1. Every reported event has already passed the
+detector's tests, so the score is not needed to accept one. For a hard cut
+it is how far the frame stands out from the three frames on each side of
+it: the rise of the lag-1 ratio above them. Between two shots that both
+predict poorly the ratio does not rise, and the score is then the share of
+the thumbnail step above the largest step among those frames, when that is
+the larger of the two. For a dissolve found by the blend search it is one
+minus the largest distance of a frame from the straight line, as a share of
+the distance travelled; for a wipe it is the η defined under *Wipes and
+stingers* below.
+
 A fade-in is the ramp out of a black or white run, however the run was
 entered: by a fade-out, by a cut to black, or by the start of the stream.
 When no dissolve covers the ramp, the `fade_in` event bounds only its dark

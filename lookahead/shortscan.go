@@ -405,7 +405,10 @@ func (s *shortScan) findCuts() []SceneTransition {
 			last = j
 		case s.sp != nil && v >= cutBusyRatio &&
 			(s.thumbJump(j, cutBusyThumb) || s.thumbJump(j, cutEdgeThumb) && s.edgeMatch(j) <= cutMaxEdge):
-			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: math.Max(v-math.Min(pre, post), 0)})
+			// The ratio stands out on neither side here, so it is no
+			// measure of this cut. The thumbnail step is what the rule
+			// went by: score its share above the steps around it.
+			out = append(out, SceneTransition{Type: TransitionHardCut, StartFrame: j, EndFrame: j, Score: math.Max(v-math.Min(pre, post), 1-1/s.thumbStep(j))})
 			last = j
 		case j+r+2 <= n && math.Max(v, s.r1[j+1]) >= cutMinRatio:
 			next := s.r1[j+1]

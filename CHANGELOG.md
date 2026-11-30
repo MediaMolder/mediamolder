@@ -95,6 +95,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   first cut to the second, which hid that both are cuts and where the
   second scene starts. A dissolve, fade or wipe closer than
   `min_scene_len` to another transition still merges with it.
+- **`scene_change_mc` scores a hard cut between busy shots by its
+  thumbnail step.** A hard cut's score was the rise of the lag-1 ratio
+  above the frames around it. Between two shots that both predict poorly
+  the ratio does not rise, so real cuts scored as low as 0.03, and a
+  reader that filters on score would drop them. Such a cut now scores
+  the share of its thumbnail step above the largest step within three
+  frames, when that is the larger of the two. On a 42-minute drama episode
+  15 hard cuts change score, the lowest hard-cut score rises from 0.03 to
+  0.30, and no event is added or removed.
 - **`scene_change_mc` keeps a hard cut that follows a gradual transition.**
   A hard cut fewer than `min_scene_len` frames after the end of a
   dissolve, fade or wipe was merged into it, so the span ran on to the cut

@@ -264,6 +264,31 @@ func TestShort_CutBetweenBusyShots(t *testing.T) {
 	wantOne(t, f.detect(), TransitionHardCut, 70, 70)
 }
 
+// A cut between two shots that predict as poorly as the cut itself. The
+// ratio does not stand out at all, so the score comes from the thumbnail
+// step: its share above the largest step around it.
+func TestShort_BusyCutScoredByThumbnailStep(t *testing.T) {
+	f := newShortFixture(140, 0.97)
+	a, b := scene(1), scene(2)
+	for j := 0; j < 140; j++ {
+		base := a
+		if j >= 70 {
+			base = b
+		}
+		f.m.Thumb[j] = mix(base, scene(uint32(900+j)), 0.3)
+	}
+	f.set(70, 1.0)
+	got := f.detect()
+	wantOne(t, got, TransitionHardCut, 70, 70)
+	want := 1 - 1/newShortScan(f.m).thumbStep(70)
+	if want < 0.5 {
+		t.Fatalf("fixture: thumbnail step gives a score of %.2f, want 0.5 or more", want)
+	}
+	if math.Abs(got[0].Score-want) > 1e-9 {
+		t.Fatalf("want score %.3f, got %.3f", want, got[0].Score)
+	}
+}
+
 // The same poor prediction with the picture changing half-way each frame:
 // no frame's thumbnail step is twice its neighbours', saturated or not.
 func TestShort_BusyShotWithoutAJumpNotACut(t *testing.T) {
