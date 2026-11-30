@@ -69,6 +69,8 @@ const (
 	linEndProbe     = 3    // frames beyond each endpoint checked for continued travel
 	linDefaultMax   = 64   // longest blend searched when DissolveMaxLen unset
 	linMaxSearch    = 240  // hard cap on the searched blend length
+	linMaxEndEdge   = 0.50 // edge match between a span's two clean ends (dropSameShot)
+	linMinEdgeBal   = 0.10 // edge energy of the weaker end / the stronger, to compare them
 
 	// Wipe hypotheses (see bestWipe).
 	wipeMinEta       = 0.68 // per-cell net change / per-cell total variation
@@ -316,6 +318,7 @@ func (cfg LookaheadAnalyzer) detectShortTransitions(m *CostMatrix, maxBlend int)
 		}
 		// A blend of D frames spans D+1 steps between its clean endpoints.
 		maxLen++
+		var lin []SceneTransition
 		for _, t := range s.findLinear(cuts, maxLen) {
 			dup := false
 			for _, c := range cuts {
@@ -325,9 +328,11 @@ func (cfg LookaheadAnalyzer) detectShortTransitions(m *CostMatrix, maxBlend int)
 				}
 			}
 			if !dup {
-				out = append(out, t)
+				lin = append(lin, t)
 			}
 		}
+		sort.SliceStable(lin, func(i, j int) bool { return lin[i].StartFrame < lin[j].StartFrame })
+		out = append(out, s.dropSameShot(lin)...)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StartFrame < out[j].StartFrame })
 	return attachWeakWipes(out)
@@ -497,7 +502,15 @@ func (s *shortScan) thumbJump(j int, minStep float64) bool {
 // the edges in place; a change of shot puts new edges everywhere. 1 when
 // either frame is flat.
 func (s *shortScan) edgeMatch(j int) float64 {
-	a, b := s.th[j-1], s.th[j]
+	m, _ := s.edgeMatchOf(j-1, j)
+	return m
+}
+
+// edgeMatchOf is edgeMatch for any two frames. bal is the edge energy of the
+// frame with less of it over that of the frame with more: near 0 when one of
+// them is black or flat, and the match then says little.
+func (s *shortScan) edgeMatchOf(fa, fb int) (match, bal float64) {
+	a, b := s.th[fa], s.th[fb]
 	var ab, aa, bb float64
 	add := func(i, k int) {
 		ga := float64(a[k*s.tc]) - float64(a[i*s.tc])
@@ -518,9 +531,51 @@ func (s *shortScan) edgeMatch(j int) float64 {
 		}
 	}
 	if aa <= 0 || bb <= 0 {
-		return 1
+		return 1, 0
 	}
-	return ab / math.Sqrt(aa*bb)
+	return ab / math.Sqrt(aa*bb), math.Min(aa, bb) / math.Max(aa, bb)
+}
+
+// dropSameShot removes the gradual spans of ts (sorted by start) that begin
+// and end on the same picture.
+//
+// A transition replaces one picture with another, so the clean frame before
+// it and the clean frame after it share no structure. Changes inside one
+// shot can pass every other gate: a door opening onto light, a torch
+// sweeping the lens, a figure crossing the frame all move the thumbnail
+// along a straight line or cell by cell, faster than the frames around
+// them. They leave most of the picture's edges where they were, and the
+// edge match between the two clean ends (edgeMatchOf) shows it.
+//
+// A transition between two moving shots can be found in pieces, and an
+// early piece runs between two frames that are both mostly the old scene.
+// So pieces that share a clean frame are judged together, by the first
+// one's start and the last one's end. A fade is not judged: black has no
+// edges to compare. Weak wipes pass through; attachWeakWipes then finds no
+// transition to join where one was removed.
+func (s *shortScan) dropSameShot(ts []SceneTransition) []SceneTransition {
+	out := make([]SceneTransition, 0, len(ts))
+	for i := 0; i < len(ts); {
+		if ts[i].weak {
+			out = append(out, ts[i])
+			i++
+			continue
+		}
+		end, k := ts[i].EndFrame, i+1
+		for ; k < len(ts) && (ts[k].weak || ts[k].StartFrame <= end); k++ {
+			if !ts[k].weak && ts[k].EndFrame > end {
+				end = ts[k].EndFrame
+			}
+		}
+		match, bal := s.edgeMatchOf(ts[i].StartFrame, end)
+		same := match >= linMaxEndEdge && bal >= linMinEdgeBal
+		for ; i < k; i++ {
+			if ts[i].weak || !same {
+				out = append(out, ts[i])
+			}
+		}
+	}
+	return out
 }
 
 // mixedFrame reports whether frame j looks like a mix of frames j−1 and j+1:

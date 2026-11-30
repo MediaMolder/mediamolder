@@ -599,6 +599,24 @@ and is merged into it. A stinger whose graphic is held is two transitions,
 the wipe onto the graphic and the wipe off it, with the graphic as the scene
 between them; one whose graphic never stops moving is a single transition.
 
+**Changes inside one shot.** A door opening onto daylight, a torch sweeping
+the lens or a figure crossing the frame can pass every gate above: the
+thumbnail moves in a straight line, or cell by cell, faster than in the
+frames around it. Such a change ends on the picture it started from, and a
+transition does not. So the detector compares the clean frame before a
+dissolve or wipe with the clean frame after it, by the same correlation of
+luma gradients it uses for weak cuts, and drops the span at 0.50 or more.
+The spans this removes measured 0.55 or more, real dissolves and wipes 0.44
+or less. A change that also moves the edges, such as a camera move or a
+flare across the lens, measures like a transition and is not caught. A
+transition found in pieces is compared as one span, from the
+first piece's start to the last one's end, because an early piece runs
+between two frames that are both mostly the old scene. A fade is not
+compared: black has no edges, so the test applies only when the frame with
+less edge energy has at least a tenth of the other's. A dissolve between
+two shots with the same framing, such as a locked-off time lapse, is
+dropped by this test and not reported.
+
 **Staged long-dissolve analysis.** When enabled: multi-scale coarse plateau
 detection → region seeding → reference-distance ladder refinement →
 ramp-foot cross-distance consensus → forward/reverse edge narrowing →

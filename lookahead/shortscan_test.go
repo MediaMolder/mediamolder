@@ -599,14 +599,19 @@ func movingBy(b []float32, j int, share float32) []float32 {
 }
 
 // A dissolve from a calm shot into one in fast motion, between two views of
-// similar content. The new shot's own movement bends the blend off the
-// straight line, and its thumbnail moves as fast as the transition does, so
-// the pooled flank speed shows no gain. The transition still stands out
-// from the calm shot in speed and from the moving shot in prediction.
+// similar content: the same levels, with different detail. The new shot's
+// own movement bends the blend off the straight line, and its thumbnail
+// moves as fast as the transition does, so the pooled flank speed shows no
+// gain. The transition still stands out from the calm shot in speed and
+// from the moving shot in prediction.
 func TestShort_DissolveIntoMovingShot(t *testing.T) {
 	f := newShortFixture(160, 0.30)
-	a := scene(8)
-	b := mix(a, scene(9), 0.15)
+	level := scene(7)
+	for i := range level {
+		level[i] = 100
+	}
+	a := mix(level, scene(8), 0.45)
+	b := mix(level, scene(9), 0.45)
 	f.fill(0, 60, a)
 	for j := 60; j < 160; j++ {
 		f.m.Thumb[j] = moving(b, j)
@@ -709,6 +714,68 @@ func TestShort_ObjectCrossingNotATransition(t *testing.T) {
 	}
 	if got := f.detect(); len(got) != 0 {
 		t.Fatalf("want no transitions for a crossing object, got %+v", got)
+	}
+}
+
+// relit returns picture a under different light: dimmer overall, with light
+// falling across it from the right. Every edge stays where it was.
+func relit(a []float32) []float32 {
+	t := make([]float32, len(a))
+	for i := range t {
+		t[i] = 0.5*a[i] + 3*float32(i%ThumbW)
+	}
+	return t
+}
+
+// The light changes inside one shot, as when a door opens onto daylight.
+// The thumbnail travels in a straight line over the whole picture, exactly
+// as it does in a dissolve, but it ends on the picture it started from.
+func TestShort_LightChangeInOneShotNotATransition(t *testing.T) {
+	f := newShortFixture(160, 0.25)
+	a := scene(4)
+	b := relit(a)
+	f.fill(0, 60, a)
+	for j := 60; j < 72; j++ {
+		f.m.Thumb[j] = mix(a, b, float32(j-59)/13)
+		f.set(j, 0.55)
+	}
+	f.fill(72, 160, b)
+	f.set(72, 0.55)
+	if got := f.detect(); len(got) != 0 {
+		t.Fatalf("want no transitions for a change of light, got %+v", got)
+	}
+}
+
+// dropSameShot judges pieces that share a clean frame as one span, and does
+// not judge a span with a black end.
+func TestDropSameShot(t *testing.T) {
+	f := newShortFixture(120, 0.25)
+	a, b := scene(4), scene(5)
+	black := make([]float32, ThumbW*ThumbH)
+	f.fill(0, 20, a)
+	f.fill(20, 40, mix(a, b, 0.15)) // still mostly the old scene
+	f.fill(40, 60, b)
+	f.fill(60, 80, relit(b))
+	f.fill(80, 120, black)
+	s := newShortScan(f.m)
+	span := func(start, end int) SceneTransition {
+		return SceneTransition{Type: TransitionDissolve, StartFrame: start, EndFrame: end}
+	}
+	for _, tc := range []struct {
+		name string
+		in   []SceneTransition
+		want int
+	}{
+		{"same picture at both ends", []SceneTransition{span(10, 30)}, 0},
+		{"first piece of a transition", []SceneTransition{span(10, 30), span(30, 50)}, 2},
+		{"pieces that do not touch", []SceneTransition{span(10, 30), span(31, 50)}, 1},
+		{"two pieces of one shot", []SceneTransition{span(50, 62), span(62, 70)}, 0},
+		{"fade to black", []SceneTransition{span(70, 90)}, 1},
+		{"weak wipe passes through", []SceneTransition{{Type: TransitionDissolve, StartFrame: 10, EndFrame: 30, weak: true}}, 1},
+	} {
+		if got := s.dropSameShot(tc.in); len(got) != tc.want {
+			t.Errorf("%s: want %d spans, got %+v", tc.name, tc.want, got)
+		}
 	}
 }
 

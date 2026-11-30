@@ -180,6 +180,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   later by a fade up from a dark frame; the fade is now found, so the event
   is a dissolve from the same start frame. A 28-clip labelled set is
   unchanged.
+- **`scene_change_mc` no longer reports a change inside one shot as a
+  dissolve.** A door opening onto daylight or a figure crossing the lens
+  moves the thumbnail the way a dissolve or wipe does, and passed every
+  gate. It ends on the picture it started from, so a dissolve or wipe is
+  now dropped when the picture's edges before it and after it line up: a
+  correlation of 0.50 or more between the luma gradients of the two clean
+  frames. Pieces of one transition are compared as one span, and a fade is
+  not compared, since black has no edges. On a 42-minute drama episode
+  three dissolves reported inside one shot are gone, two hard cuts that
+  were followed by such a change are hard cuts where they were dissolve
+  spans, and a dissolve that ran from a white flash through the next 25
+  frames of the shot ends with the flash. A 28-clip labelled set is
+  unchanged. A dissolve between two shots with the same framing, such as a
+  locked-off time lapse, is no longer reported.
 - **`scene_change_mc` no longer reports a hard cut on a keyframe.** At a
   keyframe the encoder renews the fine detail of a dark or soft shot, and
   the previous frame predicts the new one as badly as at a cut although
