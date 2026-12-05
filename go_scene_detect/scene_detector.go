@@ -102,16 +102,21 @@ func NewFlashFilter(mode FlashFilterMode, length any) (FlashFilter, error) {
 func (f *FlashFilter) isDisabled() bool { return f.length.IsZero() }
 
 // MaxBehind returns the maximum number of frames by which a reported cut may
-// lag behind the currently processed frame.  Used as EventBufferLength.
+// lag behind the currently processed frame.  Used as EventBufferLength. It
+// is never negative: a zero or negative length disables the filter.
 //
 // Ported from scenedetect/detector.py, FlashFilter.max_behind.
 func (f *FlashFilter) MaxBehind() int64 {
-	if f.mode == FlashFilterModeSuppress {
+	if f.mode == FlashFilterModeSuppress || f.isDisabled() {
 		return 0
 	}
 	if f.length.IsSeconds() {
 		// The frame rate is not known here; assume at most 240 fps (same as Python).
-		return int64(math.Ceil(f.length.Seconds() * 240.0))
+		frames := math.Ceil(f.length.Seconds() * 240.0)
+		if frames >= math.MaxInt64 {
+			return math.MaxInt64
+		}
+		return int64(frames)
 	}
 	return f.length.Frames()
 }

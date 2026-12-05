@@ -73,3 +73,13 @@ func TestCompareHistCorrel_BadInput(t *testing.T) {
 		t.Errorf("empty = %v, want 0", got)
 	}
 }
+
+// A bin count below one has no histogram; it must not reach make().
+func TestCalcHist_NoBins(t *testing.T) {
+	gray := []byte{0, 1, 2, 255}
+	for _, bins := range []int{0, -1, math.MinInt} {
+		if h := CalcHist(gray, bins); len(h) != 0 {
+			t.Errorf("bins=%d: got %d bins, want none", bins, len(h))
+		}
+	}
+}

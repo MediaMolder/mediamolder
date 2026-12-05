@@ -22,10 +22,10 @@ import "math"
 //	h = cv2.calcHist([channel], [0], None, [bins], [0, 256])
 //	h = cv2.normalize(h, h).flatten()
 func CalcHist(gray []byte, bins int) []float32 {
-	hist := make([]float32, bins)
 	if bins <= 0 {
-		return hist
+		return nil
 	}
+	hist := make([]float32, bins)
 	counts := make([]int, bins)
 	for _, v := range gray {
 		// cvFloor(v * bins/256.0): exact in integers.

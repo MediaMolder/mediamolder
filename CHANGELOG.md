@@ -244,6 +244,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   was missed when the other scene detectors were fixed, and still took a
   whole JSON number as seconds: 15 became 375 frames at 25 fps. A
   fractional number or a string like `"0.6s"` is still a time.
+- **`go_scene_detect` rejects a `min_scene_len` that is not finite.**
+  `ParseMinLength` accepted NaN and infinity. No elapsed time compares
+  as at least NaN, so such a length suppressed every cut without an
+  error. `FlashFilter.MaxBehind` no longer returns a negative buffer
+  length for a negative minimum.
 - **`mediamolder go-scene-detect --luma-only` takes effect.** The flag
   was ignored by the content detector and only renamed a metric for the
   adaptive detector.
