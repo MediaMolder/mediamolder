@@ -87,7 +87,7 @@ func NewHashDetector(threshold float64, minSceneLen any, size, lowpass int) (*Ha
 // SetOpenCVBuild chooses the OpenCV build whose area resize is reproduced.
 // Call it before the first ProcessFrame. AArch64 builds round a few pixels
 // of the reduced frame one level differently, which can flip a hash bit.
-func (d *HashDetector) SetOpenCVBuild(b psd.OpenCVBuild) { d.fusedArea = b == psd.OpenCVARM64 }
+func (d *HashDetector) SetOpenCVBuild(b psd.OpenCVBuild) { d.fusedArea = b.IsARM64() }
 
 // SetStats attaches a StatsManager for per-frame metric recording.
 func (d *HashDetector) SetStats(s *psd.StatsManager) { d.stats = s }

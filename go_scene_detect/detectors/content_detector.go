@@ -137,7 +137,7 @@ func (d *ContentDetector) SetStats(s *psd.StatsManager) {
 // saturation one level away from x86-64 builds for 0.04% of colours.
 func (d *ContentDetector) SetOpenCVBuild(b psd.OpenCVBuild) {
 	d.hsvKernel = imgmath.HSVGeneric
-	if b == psd.OpenCVARM64 {
+	if b.IsARM64() {
 		d.hsvKernel = imgmath.HSVCarotene
 	}
 }

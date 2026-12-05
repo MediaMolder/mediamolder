@@ -40,19 +40,26 @@ paths the detectors use:
 
 **OpenCV differs between builds.** Its AArch64 builds hand some work to Arm libraries
 with their own rounding, so PySceneDetect gives slightly different scores on ARM and on
-x86-64. The package matches x86-64 by default. To match PySceneDetect on an AArch64
-build of OpenCV 5.0, call `SetOpenCVBuild(goscenedetect.OpenCVARM64)` on the
-`SceneManager`, which passes it to its detectors, or on a detector used on its own
-(CLI: `--opencv-build arm64`). It changes three things:
+x86-64, and on ARM between OpenCV 5.0 and 5.1. The package matches x86-64 by default.
+To match PySceneDetect on an AArch64 build, call `SetOpenCVBuild` on the `SceneManager`,
+which passes it to its detectors, or on a detector used on its own:
 
-| Operation | x86-64 | AArch64, OpenCV 5.0 |
-|-----------|--------|---------------------|
+| `OpenCVBuild` | CLI `--opencv-build` | Matches |
+|---------------|----------------------|---------|
+| `OpenCVGeneric` (default) | `generic` | x86-64 builds of OpenCV 5.0 and 5.1 |
+| `OpenCV50ARM64` | `arm64-5.0` | AArch64 builds of OpenCV 5.0 |
+| `OpenCV51ARM64` | `arm64-5.1` | AArch64 builds of OpenCV 5.1 |
+
+The AArch64 builds differ from x86-64 in three operations:
+
+| Operation | x86-64 | AArch64 |
+|-----------|--------|---------|
 | BGR → HSV saturation | OpenCV's tables | Carotene: one level away for 6,582 of 16,777,216 colours |
-| Bilinear downscale of a frame whose width shrinks by up to 3× (257 to 767 pixels wide in landscape) | 11-bit weights, columns then rows | KleidiCV 26.03: 8-bit weights, rows then columns |
+| Bilinear downscale of a frame whose width shrinks by up to 3× (257 to 767 pixels wide in landscape) | 11-bit weights, columns then rows | 5.0: KleidiCV 26.03, 8-bit weights, rows then columns. 5.1: KleidiCV 26.09, 15-bit weights, columns then rows; an exact 2× reduction is a 2×2 box again |
 | Area resize in the hash detector | plain float32 sums | the last four columns use fused multiply-add |
 
 A frame that shrinks by more than 3×, which includes 720p and 1080p, is downscaled
-the same way on both.
+the same way on every build.
 
 **Minimum lengths.** `min_scene_len` and `min_out_length` take an `int` (frames), a
 `float64` (seconds), or a string (`"15"`, `"0.6s"`, `"00:00:00.600"`). A length in
@@ -65,13 +72,14 @@ not rounded to a frame count.
 
 ### What is verified
 
-- `detectors/reference_test.go` compares the package with PySceneDetect 0.7.3 on
-  OpenCV 5.0.0, for an x86-64 build and an AArch64 build, using results recorded by
-  `testdata/reference/gen_reference.py`. Three synthetic clips run through 17 detector
-  configurations each: every cut list is identical and every per-frame metric agrees
-  to 1e-9, apart from the hash case under Known limits. The reference files also hold
-  checksums of `cv2.resize` on 39 noise images, covering both downscale paths and the
-  hash detector's area resize; all match.
+- `detectors/reference_test.go` compares the package with PySceneDetect 0.7.3 on three
+  OpenCV builds, using results recorded by `testdata/reference/gen_reference.py`:
+  5.0.0 on x86-64, 5.0.0 on AArch64 and 5.1.0 on AArch64. Three synthetic clips run
+  through 17 detector configurations each: every cut list is identical and every
+  per-frame metric agrees to 1e-9, apart from the hash case under Known limits. Each
+  reference file also holds checksums of `cv2.resize` on 51 noise images, covering the
+  downscale paths and the hash detector's area resize; all match. OpenCV 5.1.0 on
+  x86-64 gave the same output as 5.0.0, byte for byte, so it has no file of its own.
 - The colour conversions are checked over all 16,777,216 colours.
 - The detector state machines have a regression test for each behaviour that used to
   differ from PySceneDetect (`detectors/parity_test.go`).
@@ -87,13 +95,12 @@ commands) and drop the file it writes into `testdata/reference/`.
   build (x86-64 wheels use Intel IPP). `DCT2D` computes the transform in float64 and
   gives its own bits for such frames. In the reference clips this changes `hash_dist`
   on the frames next to a flat frame and no cut.
-- **OpenCV 5.1 on AArch64** downscales frames 257 to 767 pixels wide with a later
-  KleidiCV (26.09) whose arithmetic differs again. It is not reproduced; frames outside
-  that range are unaffected.
+- **Enlarging on OpenCV 5.1 AArch64.** KleidiCV 26.09 also enlarges images. Only
+  reductions are ported, which is all `SceneManager` does.
 - **Other AArch64 builds are unchecked.** The AArch64 reference comes from the macOS
-  wheel on a CPU with NEON only. KleidiCV runs different code on CPUs with SVE2 or
+  wheels on a CPU with NEON only. KleidiCV runs different code on CPUs with SVE2 or
   SME, which may place a few columns differently when the downscaled width is not
-  256 (portrait video). A build made with another compiler may fuse different
+  256 (portrait video). AArch64 builds of OpenCV 4 are not covered either. A build made with another compiler may fuse different
   float32 sums in the area resize.
 - `SceneManager` has no interpolation setting; it always uses `INTER_LINEAR`,
   PySceneDetect's default.

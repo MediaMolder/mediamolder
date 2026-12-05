@@ -17,16 +17,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   seconds.
 - **`go_scene_detect`: `OpenCVBuild`.** OpenCV's AArch64 builds do not
   compute the same bytes as its x86-64 builds, so PySceneDetect's scores
-  differ slightly between the two. `SceneManager.SetOpenCVBuild` and the
-  CLI flag `--opencv-build arm64` reproduce OpenCV 5.0 on AArch64: its HSV
-  saturation, its bilinear downscale of frames 257 to 767 pixels wide, and
-  its area resize in the hash detector. The default matches x86-64.
+  differ slightly between the two, and on AArch64 between OpenCV 5.0 and
+  5.1. `SceneManager.SetOpenCVBuild` takes `OpenCV50ARM64` or
+  `OpenCV51ARM64` (CLI: `--opencv-build arm64-5.0` or `arm64-5.1`) to
+  reproduce that build's HSV saturation, its bilinear downscale of frames
+  257 to 767 pixels wide, and its area resize in the hash detector. The
+  default matches x86-64.
 - **`go_scene_detect`: PySceneDetect reference test.**
   `go_scene_detect/testdata/reference/gen_reference.py` runs the real
   PySceneDetect on the test's own frames; `TestReference` then compares
   cut lists, per-frame metrics and `cv2.resize` checksums. Reference
-  files for PySceneDetect 0.7.3 on OpenCV 5.0.0 are included for x86-64
-  and AArch64; all five detectors give identical cuts on both.
+  files for PySceneDetect 0.7.3 are included for OpenCV 5.0.0 on x86-64
+  and AArch64 and OpenCV 5.1.0 on AArch64; all five detectors give
+  identical cuts on each.
 - **`detect` package.** A Go API that takes one decoded picture and
   returns the people, sports balls, and faces in it. It runs a YOLO
   detect-task model for COCO classes 0 and 32 and the `face` detector,
