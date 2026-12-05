@@ -342,8 +342,11 @@ func (sm *SceneManager) downscaleFrame(frame *FrameData) *FrameData {
 	dstW := max(1, int(math.RoundToEven(float64(frame.Width)/factor)))
 	dstH := max(1, int(math.RoundToEven(float64(frame.Height)/factor)))
 	kernel := imgmath.ResizeGeneric
-	if sm.build == OpenCVARM64 {
-		kernel = imgmath.ResizeKleidiCV
+	switch sm.build {
+	case OpenCV50ARM64:
+		kernel = imgmath.ResizeKleidiCV2603
+	case OpenCV51ARM64:
+		kernel = imgmath.ResizeKleidiCV2609
 	}
 	dst := imgmath.ResizeLinearKernel(frame.BGR, frame.Width, frame.Height, 3, dstW, dstH, kernel)
 	return &FrameData{Width: dstW, Height: dstH, BGR: dst}

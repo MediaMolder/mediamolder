@@ -62,29 +62,39 @@ func refBuild(ref refFile) (build psd.OpenCVBuild, ok bool) {
 	if m := strings.ToLower(ref.Machine); m != "arm64" && m != "aarch64" {
 		return psd.OpenCVGeneric, true
 	}
-	// OpenCVARM64 is OpenCV 5.0: earlier AArch64 builds resize with OpenCV's
-	// own code, and later ones with a KleidiCV release whose arithmetic
-	// differs again.
+	// The downscale of an AArch64 build depends on the KleidiCV release it
+	// was built against, so each OpenCV minor version is its own build.
+	// Before 5.0 the downscale was OpenCV's own code, which no OpenCVBuild
+	// pairs with the AArch64 colour conversion.
 	v := strings.SplitN(ref.OpenCV, ".", 3)
 	major, _ := strconv.Atoi(v[0])
 	minor := -1
 	if len(v) > 1 {
 		minor, _ = strconv.Atoi(v[1])
 	}
-	return psd.OpenCVARM64, major == 5 && minor == 0
+	switch {
+	case major == 5 && minor == 0:
+		return psd.OpenCV50ARM64, true
+	case major == 5 && minor == 1:
+		return psd.OpenCV51ARM64, true
+	}
+	return psd.OpenCVGeneric, false
 }
 
 // refResizeLinear and refResizeArea resize the way the build does.
 func refResizeLinear(src []byte, sw, sh, cn, dw, dh int, build psd.OpenCVBuild) []byte {
 	kernel := imgmath.ResizeGeneric
-	if build == psd.OpenCVARM64 {
-		kernel = imgmath.ResizeKleidiCV
+	switch build {
+	case psd.OpenCV50ARM64:
+		kernel = imgmath.ResizeKleidiCV2603
+	case psd.OpenCV51ARM64:
+		kernel = imgmath.ResizeKleidiCV2609
 	}
 	return imgmath.ResizeLinearKernel(src, sw, sh, cn, dw, dh, kernel)
 }
 
 func refResizeArea(src []byte, sw, sh, cn, dw, dh int, build psd.OpenCVBuild) []byte {
-	if build == psd.OpenCVARM64 {
+	if build.IsARM64() {
 		return imgmath.ResizeAreaFused(src, sw, sh, cn, dw, dh)
 	}
 	return imgmath.ResizeArea(src, sw, sh, cn, dw, dh)
