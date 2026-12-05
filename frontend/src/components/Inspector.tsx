@@ -2736,7 +2736,7 @@ interface SceneDetectorMeta {
 interface ExtraControl {
   key: string;
   label: string;
-  type: 'select' | 'number' | 'checkbox' | 'number-list';
+  type: 'select' | 'number' | 'checkbox' | 'number-list' | 'text';
   options?: Array<{ value: string; label: string }>;
   min?: number;
   max?: number;
@@ -2824,7 +2824,7 @@ const SCENE_DETECTOR_META: Record<string, SceneDetectorMeta> = {
         defaultValue: 'floor',
         options: [
           { value: 'floor', label: 'Floor — fade to black (avg < threshold)' },
-          { value: 'ceiling', label: 'Ceiling — fade to white (avg > threshold)' },
+          { value: 'ceiling', label: 'Ceiling — fade to white (avg ≥ threshold)' },
         ],
       },
       {
@@ -2839,13 +2839,10 @@ const SCENE_DETECTOR_META: Record<string, SceneDetectorMeta> = {
       },
       {
         key: 'min_out_length',
-        label: 'Min fade-out length (frames)',
-        type: 'number',
-        defaultValue: 0,
-        min: 0,
-        max: 100000,
-        step: 1,
-        hint: 'Fades shorter than this many frames are ignored. Default 0 = any length.',
+        label: 'Min fade-out length',
+        type: 'text',
+        placeholder: '0 (or e.g. 5, 0.2s, 00:00:00.200)',
+        hint: 'A fade-out shorter than this is ignored. Frames (int), seconds (0.2s), or timecode (HH:MM:SS.mmm). Default 0 = any length.',
       },
     ],
   },
@@ -3303,6 +3300,25 @@ function SceneChangeParams({
                   const v = parseFloat(e.target.value);
                   if (!isNaN(v)) set(ctrl.key, v);
                 }}
+              />
+              {ctrl.hint && (
+                <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: -4, marginBottom: 4 }}>
+                  {ctrl.hint}
+                </div>
+              )}
+            </Fragment>
+          );
+        }
+        if (ctrl.type === 'text') {
+          // Free text, stored as a string; cleared means "use the default".
+          return (
+            <Fragment key={ctrl.key}>
+              <label style={{ marginTop: 8 }}>{ctrl.label}</label>
+              <input
+                type="text"
+                value={value === undefined || value === null ? '' : String(value)}
+                placeholder={ctrl.placeholder}
+                onChange={(e) => set(ctrl.key, e.target.value === '' ? undefined : e.target.value)}
               />
               {ctrl.hint && (
                 <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: -4, marginBottom: 4 }}>

@@ -249,6 +249,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   as at least NaN, so such a length suppressed every cut without an
   error. `FlashFilter.MaxBehind` no longer returns a negative buffer
   length for a negative minimum.
+- **GUI: the threshold detector's minimum fade-out length takes a
+  duration.** The Inspector offered a number field, so a graph with
+  `"min_out_length": "0.2s"` showed as empty and could only be edited as
+  frames. It is now a text field that takes frames, `0.2s` or a
+  timecode, like minimum scene length. The ceiling method's label said
+  `avg > threshold`; the detector tests `avg ≥ threshold`.
 - **`mediamolder go-scene-detect --luma-only` takes effect.** The flag
   was ignored by the content detector and only renamed a metric for the
   adaptive detector.
