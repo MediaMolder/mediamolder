@@ -20,16 +20,29 @@ const (
 	// ResizeGeneric is OpenCV's own resize code. Every x86-64 build uses
 	// it, and so does every build when the width shrinks by more than 3×.
 	ResizeGeneric ResizeKernel = iota
-	// ResizeKleidiCV is what OpenCV 5.0 AArch64 builds use for a 3-channel
-	// image whose width shrinks by up to 3×. Other images take the
-	// ResizeGeneric path, as they do in OpenCV.
-	ResizeKleidiCV
+	// ResizeKleidiCV2603 is what OpenCV 5.0 AArch64 builds use for a
+	// 3-channel image whose width shrinks by up to 3×. Other images take
+	// the ResizeGeneric path, as they do in OpenCV.
+	ResizeKleidiCV2603
+	// ResizeKleidiCV2609 is what OpenCV 5.1 AArch64 builds use for the
+	// same images, with different arithmetic. Only reductions are
+	// reproduced; an enlargement takes the ResizeGeneric path.
+	ResizeKleidiCV2609
 )
 
 // ResizeLinearKernel is ResizeLinear with a choice of arithmetic.
 func ResizeLinearKernel(src []byte, sw, sh, cn, dw, dh int, kernel ResizeKernel) []byte {
-	if kernel == ResizeKleidiCV && cn == 3 && len(src) == sw*sh*3 && kleidiImplemented(sw, sh, dw, dh) {
-		return kleidiResizeLinear3(src, sw, sh, dw, dh)
+	if cn == 3 && len(src) == sw*sh*3 {
+		switch kernel {
+		case ResizeKleidiCV2603:
+			if kleidiImplemented(sw, sh, dw, dh) {
+				return kleidiResizeLinear3(src, sw, sh, dw, dh)
+			}
+		case ResizeKleidiCV2609:
+			if dst := kleidi2609ResizeLinear3(src, sw, sh, dw, dh); dst != nil {
+				return dst
+			}
+		}
 	}
 	return ResizeLinear(src, sw, sh, cn, dw, dh)
 }

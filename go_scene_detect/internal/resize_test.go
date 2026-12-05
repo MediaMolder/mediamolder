@@ -134,7 +134,7 @@ func TestResizeLinearKernel_KleidiCVRoundsTwice(t *testing.T) {
 	src := make([]byte, sw*sh*3)
 	src[0], src[1], src[2] = 1, 1, 1
 	generic := ResizeLinearKernel(src, sw, sh, 3, dw, dh, ResizeGeneric)
-	kleidi := ResizeLinearKernel(src, sw, sh, 3, dw, dh, ResizeKleidiCV)
+	kleidi := ResizeLinearKernel(src, sw, sh, 3, dw, dh, ResizeKleidiCV2603)
 	if generic[0] != 0 || kleidi[0] != 1 {
 		t.Errorf("first byte: generic %d, KleidiCV %d; want 0 and 1", generic[0], kleidi[0])
 	}
@@ -172,7 +172,7 @@ func TestResizeLinearKernel_KleidiCVRange(t *testing.T) {
 	for _, c := range cases {
 		src := noise(c.sw * c.sh * c.cn)
 		a := ResizeLinearKernel(src, c.sw, c.sh, c.cn, c.dw, c.dh, ResizeGeneric)
-		b := ResizeLinearKernel(src, c.sw, c.sh, c.cn, c.dw, c.dh, ResizeKleidiCV)
+		b := ResizeLinearKernel(src, c.sw, c.sh, c.cn, c.dw, c.dh, ResizeKleidiCV2603)
 		if len(a) != c.dw*c.dh*c.cn || len(b) != len(a) {
 			t.Fatalf("%d×%d→%d×%d: lengths %d and %d", c.sw, c.sh, c.dw, c.dh, len(a), len(b))
 		}
@@ -262,6 +262,126 @@ func TestResizeAreaFused_DiffersOnlyByRounding(t *testing.T) {
 	for i := range a {
 		if a[i] != b[i] {
 			t.Fatalf("integer factor: byte %d is %d against %d", i, a[i], b[i])
+		}
+	}
+}
+
+// KleidiCV 26.09 blends with a rounding multiply of the difference by a
+// 15-bit weight: a + round((b-a)·w / 2^15), a half rounding toward +inf.
+func TestKleidi2609Lerp(t *testing.T) {
+	cases := []struct{ a, b, w, want int32 }{
+		{0, 255, 0, 0},
+		{0, 255, 32767, 255},
+		{255, 0, 32767, 0},
+		{0, 1, 16384, 1}, // 0.5 rounds up
+		{1, 0, 16384, 1}, // -0.5 rounds toward +inf: delta 0
+		{10, 20, 16384, 15},
+		{200, 100, 8192, 175},
+	}
+	for _, c := range cases {
+		if got := kleidi2609Lerp(c.a, c.b, c.w); got != c.want {
+			t.Errorf("lerp(%d, %d, %d) = %d, want %d", c.a, c.b, c.w, got, c.want)
+		}
+	}
+}
+
+// Which KleidiCV 26.09 code takes an image decides its arithmetic.
+func TestKleidi2609Route(t *testing.T) {
+	cases := []struct {
+		sw, sh, dw, dh int
+		want           kleidi2609Path
+	}{
+		{512, 288, 256, 144, kleidi2609Quarter},
+		{22, 8, 11, 4, kleidi2609Quarter},        // exact 2× has no minimum size
+		{480, 270, 256, 144, kleidi2609Downsize}, // 1.875×
+		{767, 40, 256, 13, kleidi2609Downsize},
+		{300, 100, 150, 100, kleidi2609Downsize}, // only the width shrinks
+		{770, 40, 256, 13, kleidi2609None},       // over 3×
+		{1920, 1080, 256, 144, kleidi2609None},
+		{10, 300, 9, 256, kleidi2609None},  // too narrow for a vector
+		{13, 265, 13, 256, kleidi2609Rows}, // same width
+		{5, 265, 5, 256, kleidi2609None},   // same width, too narrow
+		{300, 200, 400, 100, kleidi2609None},
+	}
+	for _, c := range cases {
+		if got := kleidi2609Route(c.sw, c.sh, c.dw, c.dh); got != c.want {
+			t.Errorf("%d×%d→%d×%d: path %d, want %d", c.sw, c.sh, c.dw, c.dh, got, c.want)
+		}
+	}
+}
+
+// The three kernels agree where KleidiCV declines, and each pair differs,
+// by rounding only, on an image KleidiCV takes.
+func TestResizeLinearKernel_KleidiCV2609(t *testing.T) {
+	noise := func(n int) []byte {
+		b := make([]byte, n)
+		h := uint32(7)
+		for i := range b {
+			h = h*1664525 + 1013904223
+			b[i] = byte(h >> 24)
+		}
+		return b
+	}
+	differ := func(a, b []byte) (bool, int) {
+		worst := 0
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			worst = max(worst, d, -d)
+		}
+		return worst != 0, worst
+	}
+	src := noise(480 * 270 * 3)
+	g := ResizeLinearKernel(src, 480, 270, 3, 256, 144, ResizeGeneric)
+	k03 := ResizeLinearKernel(src, 480, 270, 3, 256, 144, ResizeKleidiCV2603)
+	k09 := ResizeLinearKernel(src, 480, 270, 3, 256, 144, ResizeKleidiCV2609)
+	for name, pair := range map[string][2][]byte{"generic/26.09": {g, k09}, "26.03/26.09": {k03, k09}} {
+		d, worst := differ(pair[0], pair[1])
+		if !d || worst > 3 {
+			t.Errorf("%s: differ = %v by up to %d; want a difference of at most 3", name, d, worst)
+		}
+	}
+	// The changelog of 26.09 bounds its error against exact bilinear
+	// interpolation at one level; OpenCV's 11-bit weights are as close.
+	if _, worst := differ(g, k09); worst > 2 {
+		t.Errorf("generic against 26.09: differs by %d", worst)
+	}
+
+	src = noise(1280 * 720 * 3)
+	g = ResizeLinearKernel(src, 1280, 720, 3, 256, 144, ResizeGeneric)
+	if d, _ := differ(g, ResizeLinearKernel(src, 1280, 720, 3, 256, 144, ResizeKleidiCV2609)); d {
+		t.Errorf("1280×720: KleidiCV 26.09 declines a 5× reduction, so the kernels must agree")
+	}
+	src = noise(512 * 288 * 3)
+	g = ResizeLinearKernel(src, 512, 288, 3, 256, 144, ResizeGeneric)
+	if d, _ := differ(g, ResizeLinearKernel(src, 512, 288, 3, 256, 144, ResizeKleidiCV2609)); d {
+		t.Errorf("512×288: an exact 2× reduction is a 2×2 box in both")
+	}
+}
+
+// Every destination byte gets a tap on its own channel, and a right-hand
+// sample that falls outside the row or the lookup table has weight zero.
+func TestKleidi2609Taps_CoverEveryByte(t *testing.T) {
+	for dw := 3; dw <= 300; dw++ {
+		for _, sw := range []int{dw + 1, dw * 3 / 2, dw*2 - 1, dw*2 + 1, dw*3 - 1, dw * 3} {
+			if kleidi2609Route(sw, 4, dw, 3) != kleidi2609Downsize {
+				continue
+			}
+			rowLen := int32(sw * 3)
+			for e, tap := range kleidi2609Taps(sw, dw) {
+				if tap.left < 0 || tap.left >= rowLen || tap.right >= rowLen {
+					t.Fatalf("%d→%d: byte %d reads offsets %d and %d of a %d-byte row", sw, dw, e, tap.left, tap.right, rowLen)
+				}
+				if tap.left%3 != int32(e%3) {
+					t.Fatalf("%d→%d: byte %d reads offset %d: wrong channel", sw, dw, e, tap.left)
+				}
+				if tap.right != tap.left+3 && tap.frac != 0 {
+					t.Fatalf("%d→%d: byte %d has weight %d on a sample outside the row (offsets %d, %d)",
+						sw, dw, e, tap.frac, tap.left, tap.right)
+				}
+				if tap.frac < 0 || tap.frac > 32767 {
+					t.Fatalf("%d→%d: byte %d has weight %d", sw, dw, e, tap.frac)
+				}
+			}
 		}
 	}
 }

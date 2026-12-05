@@ -383,12 +383,12 @@ func TestSceneManager_SetOpenCVBuildReachesDetectors(t *testing.T) {
 	if before.calls != 0 {
 		t.Fatalf("a detector was given a build before one was chosen")
 	}
-	sm.SetOpenCVBuild(OpenCVARM64)
+	sm.SetOpenCVBuild(OpenCV50ARM64)
 	after := &buildDetector{}
 	sm.AddDetector(after)
 	sm.AddDetector(newFakeDetector()) // one that does not take a build
-	if before.build != OpenCVARM64 || after.build != OpenCVARM64 {
-		t.Errorf("builds = %v, %v, want OpenCVARM64 for both", before.build, after.build)
+	if before.build != OpenCV50ARM64 || after.build != OpenCV50ARM64 {
+		t.Errorf("builds = %v, %v, want OpenCV50ARM64 for both", before.build, after.build)
 	}
 }
 
@@ -405,15 +405,44 @@ func TestSceneManager_OpenCVBuildChangesSmallFrameDownscale(t *testing.T) {
 		}
 		return &FrameData{Width: w, Height: h, BGR: bgr}
 	}
-	generic, arm := NewSceneManager(nil), NewSceneManager(nil)
-	arm.SetOpenCVBuild(OpenCVARM64)
+	down := func(b OpenCVBuild, f *FrameData) []byte {
+		sm := NewSceneManager(nil)
+		sm.SetOpenCVBuild(b)
+		return sm.downscaleFrame(f).BGR
+	}
 
-	small := frame(512, 288)
-	if bytes.Equal(generic.downscaleFrame(small).BGR, arm.downscaleFrame(small).BGR) {
-		t.Errorf("512×288: both builds gave the same downscaled frame")
+	// 1.875×: the three builds use three different kernels.
+	small := frame(480, 270)
+	g, a50, a51 := down(OpenCVGeneric, small), down(OpenCV50ARM64, small), down(OpenCV51ARM64, small)
+	if bytes.Equal(g, a50) || bytes.Equal(g, a51) || bytes.Equal(a50, a51) {
+		t.Errorf("480×270: two builds gave the same downscaled frame")
+	}
+	// Exactly 2×: OpenCV 5.1 on AArch64 is back to the 2×2 box.
+	half := frame(512, 288)
+	g, a50, a51 = down(OpenCVGeneric, half), down(OpenCV50ARM64, half), down(OpenCV51ARM64, half)
+	if bytes.Equal(g, a50) || !bytes.Equal(g, a51) {
+		t.Errorf("512×288: want OpenCV 5.0 AArch64 to differ and 5.1 to match the generic box")
 	}
 	large := frame(1280, 720)
-	if !bytes.Equal(generic.downscaleFrame(large).BGR, arm.downscaleFrame(large).BGR) {
+	g = down(OpenCVGeneric, large)
+	if !bytes.Equal(g, down(OpenCV50ARM64, large)) || !bytes.Equal(g, down(OpenCV51ARM64, large)) {
 		t.Errorf("1280×720: the builds gave different downscaled frames")
+	}
+}
+
+func TestOpenCVBuild_ParseAndString(t *testing.T) {
+	for _, b := range []OpenCVBuild{OpenCVGeneric, OpenCV50ARM64, OpenCV51ARM64} {
+		got, err := ParseOpenCVBuild(b.String())
+		if err != nil || got != b {
+			t.Errorf("ParseOpenCVBuild(%q) = %v, %v", b.String(), got, err)
+		}
+	}
+	for _, s := range []string{"", "arm64", "x86", "arm64-5.2"} {
+		if _, err := ParseOpenCVBuild(s); err == nil {
+			t.Errorf("ParseOpenCVBuild(%q): want an error", s)
+		}
+	}
+	if OpenCVGeneric.IsARM64() || !OpenCV50ARM64.IsARM64() || !OpenCV51ARM64.IsARM64() {
+		t.Errorf("IsARM64 is wrong for a build")
 	}
 }
