@@ -29,16 +29,25 @@ const (
 // ResizeLinear resizes an interleaved 8-bit image with cn channels from
 // sw×sh to dw×dh like cv2.resize(src, (dw, dh), interpolation=cv2.INTER_LINEAR).
 func ResizeLinear(src []byte, sw, sh, cn, dw, dh int) []byte {
-	return resize8U(src, sw, sh, cn, dw, dh, false)
+	return resize8U(src, sw, sh, cn, dw, dh, false, false)
 }
 
 // ResizeArea resizes an interleaved 8-bit image with cn channels from sw×sh
 // to dw×dh like cv2.resize(src, (dw, dh), interpolation=cv2.INTER_AREA).
 func ResizeArea(src []byte, sw, sh, cn, dw, dh int) []byte {
-	return resize8U(src, sw, sh, cn, dw, dh, true)
+	return resize8U(src, sw, sh, cn, dw, dh, true, false)
 }
 
-func resize8U(src []byte, sw, sh, cn, dw, dh int, area bool) []byte {
+// ResizeAreaFused is ResizeArea as OpenCV's AArch64 builds compute it. A
+// reduction by a non-integer factor sums weighted pixels in float32, and
+// compilers for AArch64 fuse each multiply-add into one rounding where
+// x86-64 builds round twice. A sum that lands on a half then rounds the
+// other way, which moves an output pixel by one level.
+func ResizeAreaFused(src []byte, sw, sh, cn, dw, dh int) []byte {
+	return resize8U(src, sw, sh, cn, dw, dh, true, true)
+}
+
+func resize8U(src []byte, sw, sh, cn, dw, dh int, area, fused bool) []byte {
 	if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || cn <= 0 || len(src) != sw*sh*cn {
 		return nil
 	}
@@ -67,7 +76,7 @@ func resize8U(src []byte, sw, sh, cn, dw, dh int, area bool) []byte {
 		if areaFast {
 			resizeAreaFast(src, dst, sw, sh, cn, dw, dh, iscaleX, iscaleY)
 		} else {
-			resizeAreaGeneric(src, dst, sw, sh, cn, dw, dh, scaleX, scaleY)
+			resizeAreaGeneric(src, dst, sw, sh, cn, dw, dh, scaleX, scaleY, fused)
 		}
 		return dst
 	}
@@ -177,9 +186,19 @@ func computeResizeAreaTab(ssize, dsize, cn int, scale float64) []decimateAlpha {
 	return tab
 }
 
+// mulAdd32 returns a*b + c in float32: rounded after the product and again
+// after the sum, or once when fused. The fused form goes through float64,
+// where the product of two float32 values is exact.
+func mulAdd32(a, b, c float32, fused bool) float32 {
+	if fused {
+		return float32(math.FMA(float64(a), float64(b), float64(c)))
+	}
+	return c + float32(a*b)
+}
+
 // resizeAreaGeneric ports ResizeArea_Invoker<uchar, float>: a weighted box
 // filter accumulated in float32.
-func resizeAreaGeneric(src, dst []byte, sw, sh, cn, dw, dh int, scaleX, scaleY float64) {
+func resizeAreaGeneric(src, dst []byte, sw, sh, cn, dw, dh int, scaleX, scaleY float64, fused bool) {
 	xtab := computeResizeAreaTab(sw, dw, cn, scaleX)
 	ytab := computeResizeAreaTab(sh, dh, 1, scaleY)
 	if len(ytab) == 0 {
@@ -195,13 +214,21 @@ func resizeAreaGeneric(src, dst []byte, sw, sh, cn, dw, dh int, scaleX, scaleY f
 		}
 	}
 
+	// OpenCV adds rows four columns at a time with separate multiply and add
+	// instructions while four or more columns remain after the group, and
+	// finishes with scalar code, which is what the compiler fuses.
+	vectorEnd := 0
+	for vectorEnd+4 < dstW {
+		vectorEnd += 4
+	}
+
 	prevDy := ytab[0].di
 	for _, yt := range ytab {
 		S := src[yt.si*srcW : (yt.si+1)*srcW]
 		clear(buf)
 		for _, xt := range xtab {
 			for c := 0; c < cn; c++ {
-				buf[xt.di+c] += float32(float32(S[xt.si+c]) * xt.alpha)
+				buf[xt.di+c] = mulAdd32(float32(S[xt.si+c]), xt.alpha, buf[xt.di+c], fused)
 			}
 		}
 		if yt.di != prevDy {
@@ -212,7 +239,7 @@ func resizeAreaGeneric(src, dst []byte, sw, sh, cn, dw, dh int, scaleX, scaleY f
 			prevDy = yt.di
 		} else {
 			for dx := range sum {
-				sum[dx] += float32(yt.alpha * buf[dx])
+				sum[dx] = mulAdd32(yt.alpha, buf[dx], sum[dx], fused && dx >= vectorEnd)
 			}
 		}
 	}

@@ -32,18 +32,27 @@ paths the detectors use:
 | `cv2.cvtColor(BGR2HSV)` | `BGRToHSVPlanes` | integer division tables, 12-bit |
 | `cv2.cvtColor(BGR2YUV)` Y | `BGRToLuma` | 14-bit fixed point |
 | `cv2.cvtColor(BGR2GRAY)` | `BGRToGray` | 15-bit fixed point |
-| `cv2.resize(INTER_LINEAR)` | `ResizeLinear` | 11-bit weights; an exact 2× reduction is a 2×2 box |
-| `cv2.resize(INTER_AREA)` | `ResizeArea` | integer and fractional box filters |
+| `cv2.resize(INTER_LINEAR)` | `ResizeLinear`, `ResizeLinearKernel` | 11-bit weights; an exact 2× reduction is a 2×2 box |
+| `cv2.resize(INTER_AREA)` | `ResizeArea`, `ResizeAreaFused` | integer and fractional box filters |
 | `cv2.Canny`, `cv2.dilate` | `Canny`, `Dilate` | L1 gradient, transitive hysteresis |
 | `cv2.calcHist`, `normalize`, `compareHist` | `CalcHist`, `CompareHistCorrel` | |
 | `cv2.dct` | `DCT2D` | same transform, computed in float64 |
 
-**OpenCV differs between architectures.** AArch64 builds of OpenCV convert BGR to HSV
-through the Carotene HAL, whose saturation is one level away from the x86-64 result for
-6,582 of the 16,777,216 colours. PySceneDetect therefore gives slightly different
-`delta_sat` on the two. The detectors match x86-64 by default; call
-`SetHSVKernel(detectors.HSVCarotene)` on a `ContentDetector` or `AdaptiveDetector` to
-match PySceneDetect running on AArch64.
+**OpenCV differs between builds.** Its AArch64 builds hand some work to Arm libraries
+with their own rounding, so PySceneDetect gives slightly different scores on ARM and on
+x86-64. The package matches x86-64 by default. To match PySceneDetect on an AArch64
+build of OpenCV 5.0, call `SetOpenCVBuild(goscenedetect.OpenCVARM64)` on the
+`SceneManager`, which passes it to its detectors, or on a detector used on its own
+(CLI: `--opencv-build arm64`). It changes three things:
+
+| Operation | x86-64 | AArch64, OpenCV 5.0 |
+|-----------|--------|---------------------|
+| BGR → HSV saturation | OpenCV's tables | Carotene: one level away for 6,582 of 16,777,216 colours |
+| Bilinear downscale of a frame whose width shrinks by up to 3× (257 to 767 pixels wide in landscape) | 11-bit weights, columns then rows | KleidiCV 26.03: 8-bit weights, rows then columns |
+| Area resize in the hash detector | plain float32 sums | the last four columns use fused multiply-add |
+
+A frame that shrinks by more than 3×, which includes 720p and 1080p, is downscaled
+the same way on both.
 
 **Minimum lengths.** `min_scene_len` and `min_out_length` take an `int` (frames), a
 `float64` (seconds), or a string (`"15"`, `"0.6s"`, `"00:00:00.600"`). A length in
@@ -56,24 +65,36 @@ not rounded to a frame count.
 
 ### What is verified
 
-- The colour conversions are checked over all 16,777,216 colours. The test reproduces
-  the mismatch counts an audit measured between the old floating-point formulas and
-  OpenCV 5.0.0, which ties the integer code to real OpenCV output.
+- `detectors/reference_test.go` compares the package with PySceneDetect 0.7.3 on
+  OpenCV 5.0.0, for an x86-64 build and an AArch64 build, using results recorded by
+  `testdata/reference/gen_reference.py`. Three synthetic clips run through 17 detector
+  configurations each: every cut list is identical and every per-frame metric agrees
+  to 1e-9, apart from the hash case under Known limits. The reference files also hold
+  checksums of `cv2.resize` on 39 noise images, covering both downscale paths and the
+  hash detector's area resize; all match.
+- The colour conversions are checked over all 16,777,216 colours.
 - The detector state machines have a regression test for each behaviour that used to
   differ from PySceneDetect (`detectors/parity_test.go`).
-- `detectors/reference_test.go` compares cut lists and per-frame metrics with the real
-  PySceneDetect on identical frames. It needs a reference file made by
-  `testdata/reference/gen_reference.py`, and is skipped until one exists.
+
+To check another OpenCV build, run `gen_reference.py` there (its header has the
+commands) and drop the file it writes into `testdata/reference/`.
 
 ### Known limits
 
-- The resize, Canny and histogram ports follow the OpenCV source but have not yet been
-  run against OpenCV; the reference test above is what will confirm them.
-- `cv2.dct` works in float32 with its own FFT; `DCT2D` computes the same transform in
-  float64. A hash bit can differ where a coefficient equals the median to within
-  rounding, which mostly means frames of one flat colour.
-- Fractional `INTER_AREA` accumulates in float32. The port never fuses a multiply and
-  add; OpenCV builds that do (AArch64) can round a pixel differently.
+- **Hash of a flat frame.** A hash bit is a DCT coefficient compared with the median.
+  On a frame of one colour every coefficient but the first is zero in exact arithmetic,
+  so the bits are rounding noise, and `cv2.dct` is not the same code in every OpenCV
+  build (x86-64 wheels use Intel IPP). `DCT2D` computes the transform in float64 and
+  gives its own bits for such frames. In the reference clips this changes `hash_dist`
+  on the frames next to a flat frame and no cut.
+- **OpenCV 5.1 on AArch64** downscales frames 257 to 767 pixels wide with a later
+  KleidiCV (26.09) whose arithmetic differs again. It is not reproduced; frames outside
+  that range are unaffected.
+- **Other AArch64 builds are unchecked.** The AArch64 reference comes from the macOS
+  wheel on a CPU with NEON only. KleidiCV runs different code on CPUs with SVE2 or
+  SME, which may place a few columns differently when the downscaled width is not
+  256 (portrait video). A build made with another compiler may fuse different
+  float32 sums in the area resize.
 - `SceneManager` has no interpolation setting; it always uses `INTER_LINEAR`,
   PySceneDetect's default.
 
@@ -93,7 +114,8 @@ go_scene_detect/
   min_length.go           MinLength — min_scene_len / min_out_length values
   internal/               OpenCV-compatible image math: colour conversion, resize,
                           Canny, histogram, DCT (pure Go)
-  testdata/reference/     gen_reference.py — makes PySceneDetect reference results
+  opencv_build.go         OpenCVBuild — which OpenCV build's arithmetic to reproduce
+  testdata/reference/     PySceneDetect reference results and gen_reference.py, which makes them
   processors/             processors.Processor wrappers for use in MediaMolder graphs (Phase 7)
   cmd/                    `mediamolder go-scene-detect` CLI subcommand (Phase 7)
 ```

@@ -125,3 +125,143 @@ func TestResizeLinear_Gradient(t *testing.T) {
 		t.Errorf("ends = %d, %d", got[0], got[dw-1])
 	}
 }
+
+// KleidiCV blends rows, rounds, then blends columns and rounds again; at an
+// exact 2× reduction OpenCV's own code averages the four pixels and rounds
+// once. A lone 1 among zeros shows the difference: 1 against 0.
+func TestResizeLinearKernel_KleidiCVRoundsTwice(t *testing.T) {
+	const sw, sh, dw, dh = 12, 2, 6, 1
+	src := make([]byte, sw*sh*3)
+	src[0], src[1], src[2] = 1, 1, 1
+	generic := ResizeLinearKernel(src, sw, sh, 3, dw, dh, ResizeGeneric)
+	kleidi := ResizeLinearKernel(src, sw, sh, 3, dw, dh, ResizeKleidiCV)
+	if generic[0] != 0 || kleidi[0] != 1 {
+		t.Errorf("first byte: generic %d, KleidiCV %d; want 0 and 1", generic[0], kleidi[0])
+	}
+	for i := 3; i < len(kleidi); i++ {
+		if kleidi[i] != 0 || generic[i] != 0 {
+			t.Fatalf("byte %d: generic %d, KleidiCV %d; want 0", i, generic[i], kleidi[i])
+		}
+	}
+}
+
+// KleidiCV only takes a 3-channel image whose width shrinks by up to 3×;
+// OpenCV resizes anything else itself, so both kernels must then agree.
+func TestResizeLinearKernel_KleidiCVRange(t *testing.T) {
+	noise := func(n int) []byte {
+		b := make([]byte, n)
+		h := uint32(1)
+		for i := range b {
+			h = h*1664525 + 1013904223
+			b[i] = byte(h >> 24)
+		}
+		return b
+	}
+	cases := []struct {
+		sw, sh, cn, dw, dh int
+		same               bool
+	}{
+		{480, 270, 3, 256, 144, false}, // 1.875×
+		{767, 40, 3, 256, 13, false},   // just under 3×
+		{770, 40, 3, 256, 13, true},    // just over 3×
+		{1280, 720, 3, 256, 144, true}, // 5×
+		{480, 270, 1, 256, 144, true},  // one channel
+		{10, 300, 3, 9, 256, true},     // too narrow for a vector
+		{300, 200, 3, 400, 100, true},  // wider, not narrower
+	}
+	for _, c := range cases {
+		src := noise(c.sw * c.sh * c.cn)
+		a := ResizeLinearKernel(src, c.sw, c.sh, c.cn, c.dw, c.dh, ResizeGeneric)
+		b := ResizeLinearKernel(src, c.sw, c.sh, c.cn, c.dw, c.dh, ResizeKleidiCV)
+		if len(a) != c.dw*c.dh*c.cn || len(b) != len(a) {
+			t.Fatalf("%d×%d→%d×%d: lengths %d and %d", c.sw, c.sh, c.dw, c.dh, len(a), len(b))
+		}
+		same := true
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			if d != 0 {
+				same = false
+			}
+			// 8-bit weights against 11-bit ones, each rounded twice.
+			if d < -3 || d > 3 {
+				t.Fatalf("%d×%d→%d×%d: byte %d differs by %d; the kernels only differ in precision",
+					c.sw, c.sh, c.dw, c.dh, i, d)
+			}
+		}
+		if same != c.same {
+			t.Errorf("%d×%d×%d→%d×%d: kernels agree = %v, want %v", c.sw, c.sh, c.cn, c.dw, c.dh, same, c.same)
+		}
+	}
+}
+
+// Every destination byte gets a tap, whatever the row width leaves over
+// after whole vectors. The right-hand sample may fall outside the row or the
+// lookup table, but only where its weight is zero.
+func TestKleidiTaps_CoverEveryByte(t *testing.T) {
+	for dw := 3; dw <= 300; dw++ {
+		for _, sw := range []int{dw + 1, dw * 3 / 2, dw*2 - 1, dw * 2, dw*3 - 1, dw * 3} {
+			if !kleidiImplemented(sw, 2, dw, 1) {
+				continue
+			}
+			rowLen := int32(sw * 3)
+			for e, tap := range kleidiTaps(sw, dw) {
+				if tap.left < 0 || tap.left >= rowLen || tap.right >= rowLen {
+					t.Fatalf("%d→%d: byte %d reads offsets %d and %d of a %d-byte row", sw, dw, e, tap.left, tap.right, rowLen)
+				}
+				if tap.left%3 != int32(e%3) {
+					t.Fatalf("%d→%d: byte %d reads offset %d: wrong channel", sw, dw, e, tap.left)
+				}
+				if tap.right != tap.left+3 && tap.frac != 0 {
+					t.Fatalf("%d→%d: byte %d has weight %d on a sample outside the row (offsets %d, %d)",
+						sw, dw, e, tap.frac, tap.left, tap.right)
+				}
+				if tap.frac < 0 || tap.frac > 255 {
+					t.Fatalf("%d→%d: byte %d has weight %d", sw, dw, e, tap.frac)
+				}
+			}
+		}
+	}
+}
+
+// A fused multiply-add rounds once where the plain sum rounds twice, so a
+// column total that lands on a half can round the other way, by one level.
+func TestResizeAreaFused_DiffersOnlyByRounding(t *testing.T) {
+	const sw, sh, dw, dh = 256, 144, 32, 32
+	differs := false
+	for seed := uint32(1); seed <= 40; seed++ {
+		src := make([]byte, sw*sh)
+		h := seed
+		for i := range src {
+			h = h*1664525 + 1013904223
+			src[i] = byte(h >> 24)
+		}
+		plain := ResizeArea(src, sw, sh, 1, dw, dh)
+		fused := ResizeAreaFused(src, sw, sh, 1, dw, dh)
+		for i := range plain {
+			d := int(plain[i]) - int(fused[i])
+			if d < -1 || d > 1 {
+				t.Fatalf("seed %d byte %d: %d against %d", seed, i, plain[i], fused[i])
+			}
+			if d != 0 {
+				differs = true
+				if i%dw < dw-4 {
+					t.Fatalf("seed %d: column %d differs; only the last four are summed in scalar code", seed, i%dw)
+				}
+			}
+		}
+	}
+	if !differs {
+		t.Errorf("fused and plain sums never differed in 40 images")
+	}
+	// An integer factor is an integer sum with one multiply: nothing to fuse.
+	src := make([]byte, 64*64)
+	for i := range src {
+		src[i] = byte(i * 7)
+	}
+	a, b := ResizeArea(src, 64, 64, 1, 16, 16), ResizeAreaFused(src, 64, 64, 1, 16, 16)
+	for i := range a {
+		if a[i] != b[i] {
+			t.Fatalf("integer factor: byte %d is %d against %d", i, a[i], b[i])
+		}
+	}
+}

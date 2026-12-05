@@ -53,6 +53,7 @@ type SceneManager struct {
 	// Downscale settings.
 	downscale     int  // integer factor; 1 = no downscale
 	autoDownscale bool // when true, compute factor from the larger frame dimension
+	build         OpenCVBuild
 	crop          *CropRegion
 
 	// State (reset by Clear).
@@ -84,6 +85,9 @@ func (sm *SceneManager) AddDetector(d SceneDetector) {
 		}
 		sm.statsManager.RegisterMetrics(d.GetMetrics())
 	}
+	if s, ok := d.(OpenCVBuildSetter); ok && sm.build != OpenCVGeneric {
+		s.SetOpenCVBuild(sm.build)
+	}
 	sm.detectors = append(sm.detectors, d)
 	if n := d.EventBufferLength(); n > sm.frameBufferSize {
 		sm.frameBufferSize = n
@@ -105,6 +109,19 @@ func (sm *SceneManager) SetDownscale(factor int) error {
 // on the source frame width.  When enabled, the fixed downscale factor is
 // ignored.  Auto-downscale is enabled by default.
 func (sm *SceneManager) SetAutoDownscale(v bool) { sm.autoDownscale = v }
+
+// SetOpenCVBuild chooses the build of OpenCV whose arithmetic the downscale
+// reproduces, and passes the choice to every detector that depends on it,
+// including detectors added later. Set it to the build PySceneDetect ran on
+// when its results must be reproduced exactly.
+func (sm *SceneManager) SetOpenCVBuild(b OpenCVBuild) {
+	sm.build = b
+	for _, d := range sm.detectors {
+		if s, ok := d.(OpenCVBuildSetter); ok {
+			s.SetOpenCVBuild(b)
+		}
+	}
+}
 
 // SetCrop restricts scene detection to a rectangular sub-region of each
 // frame.  c is specified as (X0, Y0, X1, Y1) where both endpoints are
@@ -315,7 +332,8 @@ func (sm *SceneManager) applyCrop(frame *FrameData) (*FrameData, error) {
 //	           interpolation=cv2.INTER_LINEAR)
 //
 // round is Python's (half to even), and the resampling reproduces OpenCV's
-// 8-bit INTER_LINEAR arithmetic so detector scores match.
+// 8-bit INTER_LINEAR arithmetic so detector scores match. That arithmetic
+// depends on the OpenCV build; see SetOpenCVBuild.
 func (sm *SceneManager) downscaleFrame(frame *FrameData) *FrameData {
 	factor := sm.downscaleFactor(frame.Width, frame.Height)
 	if !(factor > 1.0) {
@@ -323,6 +341,10 @@ func (sm *SceneManager) downscaleFrame(frame *FrameData) *FrameData {
 	}
 	dstW := max(1, int(math.RoundToEven(float64(frame.Width)/factor)))
 	dstH := max(1, int(math.RoundToEven(float64(frame.Height)/factor)))
-	dst := imgmath.ResizeLinear(frame.BGR, frame.Width, frame.Height, 3, dstW, dstH)
+	kernel := imgmath.ResizeGeneric
+	if sm.build == OpenCVARM64 {
+		kernel = imgmath.ResizeKleidiCV
+	}
+	dst := imgmath.ResizeLinearKernel(frame.BGR, frame.Width, frame.Height, 3, dstW, dstH, kernel)
 	return &FrameData{Width: dstW, Height: dstH, BGR: dst}
 }

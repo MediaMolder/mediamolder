@@ -13,14 +13,20 @@ pixels. Usage, from the repository root:
     go test ./go_scene_detect/detectors -run TestReference -v
 
 Results depend on the OpenCV build: AArch64 builds compute HSV saturation
-with different arithmetic from x86-64 builds. The output file is named after
-the machine type, and the Go test compares against every file it finds using
-the matching arithmetic.
+with different arithmetic from x86-64 builds, and from OpenCV 5.0 they also
+resize small frames differently. The output file is named after the machine
+type and the OpenCV version, and the Go test compares against every file it
+finds using the matching arithmetic (goscenedetect.OpenCVBuild). Pin the
+OpenCV version to reproduce a file, e.g. opencv-python-headless==5.0.0.93.
+
+The file also records checksums of cv2.resize on noise images, so a resize
+mismatch is reported as such and not only as a wrong detector score.
 """
 
 import json
 import platform
 import sys
+import zlib
 from pathlib import Path
 
 import cv2
@@ -86,6 +92,64 @@ def make_detector(kind, params):
     raise ValueError(kind)
 
 
+# Source sizes resized the way SceneManager's auto-downscale does (longest
+# side to 256), covering both branches of OpenCV's AArch64 builds: widths
+# that shrink by up to 3x, and by more.
+AUTO_SIZES = [
+    (1920, 1080), (1280, 720), (1080, 1920), (720, 1280), (854, 480), (770, 432),
+    (768, 432), (720, 576), (720, 480), (640, 480), (640, 360), (512, 288),
+    (480, 270), (576, 720), (480, 640), (360, 640), (404, 720), (333, 500),
+    (527, 715), (362, 367), (622, 725), (300, 200), (258, 146), (101, 300),
+    (30, 700), (10, 300),
+]
+# (source, destination) pairs for fixed downscale factors of 2, 3 and 4.
+FIXED_SIZES = [
+    ((640, 360), (320, 180)), ((641, 361), (320, 180)), ((1920, 1080), (640, 360)),
+    ((1280, 720), (320, 180)), ((427, 241), (214, 120)),
+]
+# Greyscale INTER_AREA reductions, as the hash detector does.
+AREA_SIZES = [
+    ((256, 144), (16, 16)), ((256, 144), (32, 32)), ((203, 120), (16, 16)),
+    ((203, 120), (18, 18)), ((144, 256), (16, 16)), ((64, 64), (16, 16)),
+    ((48, 30), (16, 16)), ((10, 12), (16, 16)),
+]
+
+
+def noise(n, seed):
+    """n pseudo-random bytes; the Go test's refNoise makes the same ones."""
+    mask = np.uint64(0xFFFFFFFF)
+    h = (np.arange(n, dtype=np.uint64) * np.uint64(0x9E3779B1) + np.uint64(seed * 0x85EBCA77)) & mask
+    h ^= h >> np.uint64(15)
+    h = (h * np.uint64(0x2C1B3C6D)) & mask
+    h ^= h >> np.uint64(12)
+    h = (h * np.uint64(0x297A2D39)) & mask
+    h ^= h >> np.uint64(15)
+    return (h >> np.uint64(24)).astype(np.uint8)
+
+
+def resize_checks():
+    checks = []
+
+    def add(src, dst, cn, interp, flag):
+        seed = len(checks) + 1
+        shape = (src[1], src[0], cn) if cn > 1 else (src[1], src[0])
+        img = noise(src[0] * src[1] * cn, seed).reshape(shape)
+        out = cv2.resize(img, dst, interpolation=flag)
+        checks.append({
+            "sw": src[0], "sh": src[1], "dw": dst[0], "dh": dst[1], "cn": cn,
+            "interp": interp, "seed": seed, "crc32": zlib.crc32(out.tobytes()),
+        })
+
+    for w, h in AUTO_SIZES:
+        factor = compute_downscale_factor(max(w, h))
+        add((w, h), (max(1, round(w / factor)), max(1, round(h / factor))), 3, "linear", cv2.INTER_LINEAR)
+    for src, dst in FIXED_SIZES:
+        add(src, dst, 3, "linear", cv2.INTER_LINEAR)
+    for src, dst in AREA_SIZES:
+        add(src, dst, 1, "area", cv2.INTER_AREA)
+    return checks
+
+
 def downscale(frame):
     """The resize SceneManager._decode_thread applies with auto_downscale."""
     factor = compute_downscale_factor(max(frame.shape[1], frame.shape[0]))
@@ -141,6 +205,7 @@ def main():
         "numpy": np.__version__,
         "machine": platform.machine(),
         "system": platform.system(),
+        "resize": resize_checks(),
         "clips": [],
     }
     for clip in clips:
@@ -152,7 +217,7 @@ def main():
         entry["runs"] = [run(clip, frames, spec) for spec in RUNS]
         result["clips"].append(entry)
         print(f"{clip['name']}: {len(entry['runs'])} runs", file=sys.stderr)
-    out = out_dir / f"reference_{platform.machine().lower()}.json"
+    out = out_dir / f"reference_{platform.machine().lower()}_opencv{cv2.__version__}.json"
     out.write_text(json.dumps(result, separators=(",", ":")) + "\n")
     print(f"wrote {out}", file=sys.stderr)
 

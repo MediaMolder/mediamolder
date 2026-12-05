@@ -811,6 +811,7 @@ graph (or the GUI):
 | `--format` | `jsonl` | Output format: `jsonl`, `csv`, `timecodes` |
 | `--stats` | _(none)_ | Write per-frame detector statistics to a CSV file |
 | `--downscale` | `0` (auto) | Downscale factor: `0` = auto-compute from frame width, `1` = disabled, `N` = N× |
+| `--opencv-build` | `generic` | Reproduce PySceneDetect on this OpenCV build: `generic` (x86-64) or `arm64` (OpenCV 5.0 on AArch64). See [Matching PySceneDetect](../go_scene_detect/README.md#matching-pyscenedetect) |
 
 ### Examples
 

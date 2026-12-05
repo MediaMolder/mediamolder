@@ -8,13 +8,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	psd "github.com/MediaMolder/MediaMolder/go_scene_detect"
+	imgmath "github.com/MediaMolder/MediaMolder/go_scene_detect/internal"
 )
 
 type refClip struct {
@@ -32,11 +36,74 @@ type refClip struct {
 	} `json:"runs,omitempty"`
 }
 
+// refResize is the checksum of one cv2.resize call on a noise image.
+type refResize struct {
+	SW     int    `json:"sw"`
+	SH     int    `json:"sh"`
+	DW     int    `json:"dw"`
+	DH     int    `json:"dh"`
+	CN     int    `json:"cn"`
+	Interp string `json:"interp"`
+	Seed   uint32 `json:"seed"`
+	CRC32  uint32 `json:"crc32"`
+}
+
 type refFile struct {
-	SceneDetect string    `json:"scenedetect"`
-	OpenCV      string    `json:"opencv"`
-	Machine     string    `json:"machine"`
-	Clips       []refClip `json:"clips"`
+	SceneDetect string      `json:"scenedetect"`
+	OpenCV      string      `json:"opencv"`
+	Machine     string      `json:"machine"`
+	Resize      []refResize `json:"resize"`
+	Clips       []refClip   `json:"clips"`
+}
+
+// refBuild picks the OpenCV build that made a reference file. ok is false
+// for a build whose arithmetic has not been ported.
+func refBuild(ref refFile) (build psd.OpenCVBuild, ok bool) {
+	if m := strings.ToLower(ref.Machine); m != "arm64" && m != "aarch64" {
+		return psd.OpenCVGeneric, true
+	}
+	// OpenCVARM64 is OpenCV 5.0: earlier AArch64 builds resize with OpenCV's
+	// own code, and later ones with a KleidiCV release whose arithmetic
+	// differs again.
+	v := strings.SplitN(ref.OpenCV, ".", 3)
+	major, _ := strconv.Atoi(v[0])
+	minor := -1
+	if len(v) > 1 {
+		minor, _ = strconv.Atoi(v[1])
+	}
+	return psd.OpenCVARM64, major == 5 && minor == 0
+}
+
+// refResizeLinear and refResizeArea resize the way the build does.
+func refResizeLinear(src []byte, sw, sh, cn, dw, dh int, build psd.OpenCVBuild) []byte {
+	kernel := imgmath.ResizeGeneric
+	if build == psd.OpenCVARM64 {
+		kernel = imgmath.ResizeKleidiCV
+	}
+	return imgmath.ResizeLinearKernel(src, sw, sh, cn, dw, dh, kernel)
+}
+
+func refResizeArea(src []byte, sw, sh, cn, dw, dh int, build psd.OpenCVBuild) []byte {
+	if build == psd.OpenCVARM64 {
+		return imgmath.ResizeAreaFused(src, sw, sh, cn, dw, dh)
+	}
+	return imgmath.ResizeArea(src, sw, sh, cn, dw, dh)
+}
+
+// refNoise makes n pseudo-random bytes, the same ones as noise() in
+// gen_reference.py.
+func refNoise(n int, seed uint32) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		h := uint32(i)*0x9E3779B1 + seed*0x85EBCA77
+		h ^= h >> 15
+		h *= 0x2C1B3C6D
+		h ^= h >> 12
+		h *= 0x297A2D39
+		h ^= h >> 15
+		out[i] = byte(h >> 24)
+	}
+	return out
 }
 
 // refHash is a small integer mixer; the clips must be reproducible bit for
@@ -179,7 +246,7 @@ func refWeights(p map[string]any) ContentWeights {
 
 // refDetector builds the detector a reference run describes, with
 // PySceneDetect's defaults for everything the run does not set.
-func refDetector(kind string, p map[string]any, kernel HSVKernel) (psd.SceneDetector, error) {
+func refDetector(kind string, p map[string]any) (psd.SceneDetector, error) {
 	minLen := int(refNum(p, "min_scene_len", 15))
 	switch kind {
 	case "content":
@@ -193,17 +260,11 @@ func refDetector(kind string, p map[string]any, kernel HSVKernel) (psd.SceneDete
 		}
 		d, err := NewContentDetector(refNum(p, "threshold", 27), minLen, weights,
 			int(refNum(p, "kernel_size", 0)), mode)
-		if err == nil {
-			d.SetHSVKernel(kernel)
-		}
 		return d, err
 	case "adaptive":
 		d, err := NewAdaptiveDetector(refNum(p, "adaptive_threshold", 3), minLen,
 			int(refNum(p, "window_width", 2)), refNum(p, "min_content_val", 15),
 			refWeights(p), refBool(p, "luma_only"), int(refNum(p, "kernel_size", 0)))
-		if err == nil {
-			d.SetHSVKernel(kernel)
-		}
 		return d, err
 	case "threshold":
 		method := ThresholdMethodFloor
@@ -221,12 +282,62 @@ func refDetector(kind string, p map[string]any, kernel HSVKernel) (psd.SceneDete
 	return nil, fmt.Errorf("unknown detector %q", kind)
 }
 
+// refHashUnstable reports, per frame, whether the frame's hash depends on
+// rounding noise in the DCT: some low-frequency coefficient is closer to the
+// median than float32 arithmetic can resolve. A frame of one flat colour is
+// the common case, since every coefficient but the first is then zero in
+// exact arithmetic. cv2.dct is itself not the same code in every OpenCV
+// build, so these bits differ between builds of PySceneDetect too.
+func refHashUnstable(c refClip, frames [][]byte, size, lowpass int, build psd.OpenCVBuild) []bool {
+	const margin = 1e-5
+	imsize := size * lowpass
+	out := make([]bool, len(frames))
+	for i, bgr := range frames {
+		w, h := c.Width, c.Height
+		if factor := psd.ComputeDownscaleFactor(max(w, h)); factor > 1 {
+			dw := max(1, int(math.RoundToEven(float64(w)/factor)))
+			dh := max(1, int(math.RoundToEven(float64(h)/factor)))
+			bgr = refResizeLinear(bgr, w, h, 3, dw, dh, build)
+			w, h = dw, dh
+		}
+		small := refResizeArea(imgmath.BGRToGray(bgr, w, h), w, h, 1, imsize, imsize, build)
+		peak := max(slices.Max(small), 1)
+		norm := make([]float32, len(small))
+		for j, v := range small {
+			norm[j] = float32(v) / float32(peak)
+		}
+		dct := imgmath.DCT2D(norm, imsize, imsize)
+		low := make([]float64, 0, size*size)
+		for row := 0; row < size; row++ {
+			for _, v := range dct[row*imsize : row*imsize+size] {
+				low = append(low, float64(v))
+			}
+		}
+		slices.Sort(low)
+		n := len(low)
+		med := low[n/2]
+		if n%2 == 0 {
+			// The two middle values straddle the median; the upper one's
+			// bit is only safe when they are clearly apart.
+			med = (low[n/2-1] + low[n/2]) / 2
+			out[i] = low[n/2]-low[n/2-1] < margin
+		}
+		for j, v := range low {
+			if j != n/2 && !(n%2 == 0 && j == n/2-1) && math.Abs(v-med) < margin {
+				out[i] = true
+			}
+		}
+	}
+	return out
+}
+
 // refRun runs one detector over a clip through a SceneManager with
 // auto-downscale, as PySceneDetect's detect_scenes does.
-func refRun(t *testing.T, d psd.SceneDetector, c refClip, frames [][]byte) ([]int64, *psd.StatsManager) {
+func refRun(t *testing.T, d psd.SceneDetector, c refClip, frames [][]byte, build psd.OpenCVBuild) ([]int64, *psd.StatsManager) {
 	t.Helper()
 	stats := psd.NewStatsManager(c.FPS)
 	sm := psd.NewSceneManager(stats)
+	sm.SetOpenCVBuild(build)
 	sm.AddDetector(d)
 	ch := make(chan psd.FrameImg, len(frames))
 	for i, bgr := range frames {
@@ -286,12 +397,31 @@ func TestReference(t *testing.T) {
 		if err := json.Unmarshal(raw, &ref); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
-		// AArch64 OpenCV computes HSV saturation with different arithmetic.
-		kernel := HSVGeneric
-		if m := strings.ToLower(ref.Machine); m == "arm64" || m == "aarch64" {
-			kernel = HSVCarotene
-		}
+		build, ok := refBuild(ref)
 		t.Logf("%s: PySceneDetect %s, OpenCV %s, %s", filepath.Base(path), ref.SceneDetect, ref.OpenCV, ref.Machine)
+		if !ok {
+			t.Errorf("%s: the arithmetic of OpenCV %s on %s is not ported", filepath.Base(path), ref.OpenCV, ref.Machine)
+			continue
+		}
+
+		for _, r := range ref.Resize {
+			name := fmt.Sprintf("%s/resize/%s-%dx%d-%dx%d", filepath.Base(path), r.Interp, r.SW, r.SH, r.DW, r.DH)
+			t.Run(name, func(t *testing.T) {
+				src := refNoise(r.SW*r.SH*r.CN, r.Seed)
+				var got []byte
+				switch r.Interp {
+				case "linear":
+					got = refResizeLinear(src, r.SW, r.SH, r.CN, r.DW, r.DH, build)
+				case "area":
+					got = refResizeArea(src, r.SW, r.SH, r.CN, r.DW, r.DH, build)
+				default:
+					t.Fatalf("unknown interpolation %q", r.Interp)
+				}
+				if sum := crc32.ChecksumIEEE(got); sum != r.CRC32 {
+					t.Errorf("checksum %08x, cv2.resize gives %08x", sum, r.CRC32)
+				}
+			})
+		}
 
 		for _, clip := range ref.Clips {
 			frames := refClipFrames(clip)
@@ -301,17 +431,28 @@ func TestReference(t *testing.T) {
 			}
 			for _, run := range clip.Runs {
 				t.Run(filepath.Base(path)+"/"+clip.Name+"/"+run.Name, func(t *testing.T) {
-					d, err := refDetector(run.Detector, run.Params, kernel)
+					d, err := refDetector(run.Detector, run.Params)
 					if err != nil {
 						t.Fatal(err)
 					}
-					cuts, stats := refRun(t, d, clip, frames)
+					cuts, stats := refRun(t, d, clip, frames, build)
 					if !sameCuts(cuts, run.Cuts) {
 						t.Errorf("cuts = %v, PySceneDetect = %v", cuts, run.Cuts)
 					}
+					// A hash distance involves two frames; it is only
+					// comparable when neither hash is rounding noise.
+					var unstable []bool
+					if run.Detector == "hash" {
+						unstable = refHashUnstable(clip, frames,
+							int(refNum(run.Params, "size", 8)), int(refNum(run.Params, "lowpass", 2)), build)
+					}
 					for key, want := range run.Metrics {
-						bad, worst := 0, 0.0
+						bad, worst, skipped := 0, 0.0, 0
 						for i, w := range want {
+							if unstable != nil && i > 0 && (unstable[i] || unstable[i-1]) {
+								skipped++
+								continue
+							}
 							has := stats.MetricsExist(int64(i), []string{key})
 							if has != (w != nil) {
 								t.Errorf("%s frame %d: present = %v, PySceneDetect = %v", key, i, has, w != nil)
@@ -328,6 +469,9 @@ func TestReference(t *testing.T) {
 						}
 						if bad > 0 {
 							t.Errorf("%s: %d of %d frames differ, by up to %g", key, bad, len(want), worst)
+						}
+						if skipped > 0 {
+							t.Logf("%s: %d of %d frames not compared: a hash decided by DCT rounding noise", key, skipped, len(want))
 						}
 					}
 				})

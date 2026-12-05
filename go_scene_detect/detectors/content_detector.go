@@ -57,19 +57,6 @@ func (w ContentWeights) validate() error {
 	return nil
 }
 
-// HSVKernel selects which OpenCV build's BGR→HSV arithmetic a detector
-// reproduces. OpenCV's 8-bit saturation is not identical on every
-// architecture, and PySceneDetect inherits whichever its OpenCV provides.
-type HSVKernel = imgmath.HSVKernel
-
-const (
-	// HSVGeneric matches OpenCV's portable code, used on x86-64. Default.
-	HSVGeneric = imgmath.HSVGeneric
-	// HSVCarotene matches OpenCV's AArch64 builds (Carotene HAL). Saturation
-	// differs from HSVGeneric by one level for 0.04% of colours.
-	HSVCarotene = imgmath.HSVCarotene
-)
-
 // ContentDetector detects fast cuts by computing a weighted frame score across
 // HSV colour channels and an optional Canny-edge map.
 //
@@ -79,7 +66,7 @@ type ContentDetector struct {
 	threshold   float64
 	weights     ContentWeights
 	flashFilter psd.FlashFilter
-	hsvKernel   HSVKernel
+	hsvKernel   imgmath.HSVKernel
 
 	// kernelSize is 0 until the first edge detection when no size was given;
 	// thereafter it holds the fixed dilation kernel size (matches Python's
@@ -145,10 +132,15 @@ func (d *ContentDetector) SetStats(s *psd.StatsManager) {
 	}
 }
 
-// SetHSVKernel chooses the OpenCV build whose BGR→HSV conversion is
-// reproduced. Call it before the first ProcessFrame. The default, HSVGeneric,
-// matches PySceneDetect on x86-64; use HSVCarotene to match it on AArch64.
-func (d *ContentDetector) SetHSVKernel(k HSVKernel) { d.hsvKernel = k }
+// SetOpenCVBuild chooses the OpenCV build whose BGR→HSV conversion is
+// reproduced. Call it before the first ProcessFrame. AArch64 builds compute
+// saturation one level away from x86-64 builds for 0.04% of colours.
+func (d *ContentDetector) SetOpenCVBuild(b psd.OpenCVBuild) {
+	d.hsvKernel = imgmath.HSVGeneric
+	if b == psd.OpenCVARM64 {
+		d.hsvKernel = imgmath.HSVCarotene
+	}
+}
 
 // Score returns the frame score computed during the most recent ProcessFrame
 // call. It is 0 for the first frame.

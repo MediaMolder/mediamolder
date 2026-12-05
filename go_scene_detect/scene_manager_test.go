@@ -9,6 +9,7 @@
 package goscenedetect
 
 import (
+	"bytes"
 	"context"
 	"testing"
 )
@@ -362,5 +363,57 @@ func TestSceneManager_Crop(t *testing.T) {
 	}
 	if _, err := detectOne(t, sm, 100, 50); err == nil {
 		t.Error("crop starting outside the frame: expected an error")
+	}
+}
+
+// buildDetector records the OpenCV build a SceneManager hands it.
+type buildDetector struct {
+	fakeDetector
+	build OpenCVBuild
+	calls int
+}
+
+func (d *buildDetector) SetOpenCVBuild(b OpenCVBuild) { d.build, d.calls = b, d.calls+1 }
+
+// The build set on the manager reaches detectors added before and after.
+func TestSceneManager_SetOpenCVBuildReachesDetectors(t *testing.T) {
+	sm := NewSceneManager(nil)
+	before := &buildDetector{}
+	sm.AddDetector(before)
+	if before.calls != 0 {
+		t.Fatalf("a detector was given a build before one was chosen")
+	}
+	sm.SetOpenCVBuild(OpenCVARM64)
+	after := &buildDetector{}
+	sm.AddDetector(after)
+	sm.AddDetector(newFakeDetector()) // one that does not take a build
+	if before.build != OpenCVARM64 || after.build != OpenCVARM64 {
+		t.Errorf("builds = %v, %v, want OpenCVARM64 for both", before.build, after.build)
+	}
+}
+
+// OpenCV 5.0 on AArch64 resizes a frame that shrinks by up to 3× with other
+// arithmetic, so the downscaled pixels must follow the chosen build. A frame
+// that shrinks by more takes the same path on every build.
+func TestSceneManager_OpenCVBuildChangesSmallFrameDownscale(t *testing.T) {
+	frame := func(w, h int) *FrameData {
+		bgr := make([]byte, w*h*3)
+		seed := uint32(1)
+		for i := range bgr {
+			seed = seed*1664525 + 1013904223
+			bgr[i] = byte(seed >> 24)
+		}
+		return &FrameData{Width: w, Height: h, BGR: bgr}
+	}
+	generic, arm := NewSceneManager(nil), NewSceneManager(nil)
+	arm.SetOpenCVBuild(OpenCVARM64)
+
+	small := frame(512, 288)
+	if bytes.Equal(generic.downscaleFrame(small).BGR, arm.downscaleFrame(small).BGR) {
+		t.Errorf("512×288: both builds gave the same downscaled frame")
+	}
+	large := frame(1280, 720)
+	if !bytes.Equal(generic.downscaleFrame(large).BGR, arm.downscaleFrame(large).BGR) {
+		t.Errorf("1280×720: the builds gave different downscaled frames")
 	}
 }

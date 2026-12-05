@@ -12,16 +12,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `scene_change_threshold` processor a `min_out_length` param: a fade-out
   shorter than this is ignored. It accepts the same forms as
   `min_scene_len`.
-- **`go_scene_detect`: `MinLength`, `ParseMinLength`,
-  `StatsManager.ToMap`, and `ContentDetector.SetHSVKernel`.** `MinLength`
-  holds a `min_scene_len` as frames or seconds. `SetHSVKernel` chooses
-  whether HSV saturation follows OpenCV's x86-64 or AArch64 arithmetic,
-  which differ for 0.04% of colours.
+- **`go_scene_detect`: `MinLength`, `ParseMinLength` and
+  `StatsManager.ToMap`.** `MinLength` holds a `min_scene_len` as frames or
+  seconds.
+- **`go_scene_detect`: `OpenCVBuild`.** OpenCV's AArch64 builds do not
+  compute the same bytes as its x86-64 builds, so PySceneDetect's scores
+  differ slightly between the two. `SceneManager.SetOpenCVBuild` and the
+  CLI flag `--opencv-build arm64` reproduce OpenCV 5.0 on AArch64: its HSV
+  saturation, its bilinear downscale of frames 257 to 767 pixels wide, and
+  its area resize in the hash detector. The default matches x86-64.
 - **`go_scene_detect`: PySceneDetect reference test.**
   `go_scene_detect/testdata/reference/gen_reference.py` runs the real
   PySceneDetect on the test's own frames; `TestReference` then compares
-  cut lists and per-frame metrics. It is skipped until a reference file
-  is generated.
+  cut lists, per-frame metrics and `cv2.resize` checksums. Reference
+  files for PySceneDetect 0.7.3 on OpenCV 5.0.0 are included for x86-64
+  and AArch64; all five detectors give identical cuts on both.
 - **`detect` package.** A Go API that takes one decoded picture and
   returns the people, sports balls, and faces in it. It runs a YOLO
   detect-task model for COCO classes 0 and 32 and the `face` detector,

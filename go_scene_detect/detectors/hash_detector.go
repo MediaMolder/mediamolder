@@ -45,7 +45,8 @@ type HashDetector struct {
 	metricKey   string // e.g. "hash_dist [size=8 lowpass=2]"
 	minSceneLen psd.MinLength
 
-	stats *psd.StatsManager
+	stats     *psd.StatsManager
+	fusedArea bool // resize as OpenCV's AArch64 builds do
 
 	// State
 	lastHash        []bool // binary hash of the previous frame; nil = first frame
@@ -82,6 +83,11 @@ func NewHashDetector(threshold float64, minSceneLen any, size, lowpass int) (*Ha
 		minSceneLen: minLen,
 	}, nil
 }
+
+// SetOpenCVBuild chooses the OpenCV build whose area resize is reproduced.
+// Call it before the first ProcessFrame. AArch64 builds round a few pixels
+// of the reduced frame one level differently, which can flip a hash bit.
+func (d *HashDetector) SetOpenCVBuild(b psd.OpenCVBuild) { d.fusedArea = b == psd.OpenCVARM64 }
 
 // SetStats attaches a StatsManager for per-frame metric recording.
 func (d *HashDetector) SetStats(s *psd.StatsManager) { d.stats = s }
@@ -141,7 +147,11 @@ func (d *HashDetector) hashFrame(gray []byte, w, h int) ([]bool, error) {
 	imsize := d.size * d.lowpass
 
 	// Resize image to square to help with DCT (cv2.INTER_AREA).
-	resized := imgmath.ResizeArea(gray, w, h, 1, imsize, imsize)
+	resize := imgmath.ResizeArea
+	if d.fusedArea {
+		resize = imgmath.ResizeAreaFused
+	}
+	resized := resize(gray, w, h, 1, imsize, imsize)
 	if resized == nil {
 		return nil, fmt.Errorf("cannot resize %dx%d frame (%d bytes) to %dx%d", w, h, len(gray), imsize, imsize)
 	}

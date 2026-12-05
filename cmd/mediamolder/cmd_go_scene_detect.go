@@ -22,6 +22,7 @@ package main
 //	--format <fmt>        output format: jsonl (default), csv, timecodes
 //	--stats <path>        write per-frame statistics CSV to this file
 //	--downscale <n>       downscale factor: 0=auto (default), 1=disabled, N=N×
+//	--opencv-build <b>    OpenCV build whose arithmetic to reproduce: generic (default), arm64
 
 import (
 	"context"
@@ -54,6 +55,7 @@ Flags:
   --format <fmt>        Output format: jsonl (default), csv, timecodes
   --stats <path>        Write per-frame statistics CSV to this file
   --downscale <n>       Downscale factor: 0=auto (default), 1=disabled, N=N×
+  --opencv-build <b>    Reproduce PySceneDetect on this OpenCV build: generic (default; x86-64), arm64 (OpenCV 5.0 on AArch64)
 
 `)
 	}
@@ -74,6 +76,8 @@ Flags:
 		"write per-frame statistics CSV to this file")
 	downscaleFlag := fs.Int("downscale", 0,
 		"downscale factor: 0=auto, 1=disabled, N=N×")
+	buildFlag := fs.String("opencv-build", "generic",
+		"OpenCV build whose arithmetic to reproduce: generic, arm64")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -138,6 +142,13 @@ Flags:
 
 	// ── Create scene manager ────────────────────────────────────────────────
 	sm := psd.NewSceneManager(stats)
+	switch *buildFlag {
+	case "generic":
+	case "arm64":
+		sm.SetOpenCVBuild(psd.OpenCVARM64)
+	default:
+		return fmt.Errorf("go-scene-detect: unknown --opencv-build %q (generic, arm64)", *buildFlag)
+	}
 	if *downscaleFlag > 0 {
 		if err := sm.SetDownscale(*downscaleFlag); err != nil {
 			return err
