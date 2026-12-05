@@ -23,9 +23,9 @@ import (
 //
 // Params:
 //
-//	"threshold":     float64 — maximum tolerated frame-to-frame difference in [0,1] (default 0.05)
-//	"bins":          int     — number of histogram bins (default 256)
-//	"min_scene_len": int/float64/string — min frames or duration like "0.6s" (default 15)
+//	"threshold":     float64 — maximum tolerated frame-to-frame difference in [0,1] (default 0.20)
+//	"bins":          int     — number of histogram bins (default 128)
+//	"min_scene_len": int/string — frames (15) or a duration ("0.6s"); default 15. A fractional number is seconds.
 //	"frame_rate":    float64 — stream frame rate; auto-detected from the input stream when omitted (default 25.0 if unknown)
 type SceneChangeHistogram struct {
 	hook      fileWriteHook
@@ -34,8 +34,8 @@ type SceneChangeHistogram struct {
 }
 
 func (p *SceneChangeHistogram) Init(params map[string]any) error {
-	threshold := 0.05
-	bins := 256
+	threshold := 0.20
+	bins := 128
 	var minSceneLen any = 15
 	p.frameRate = 25.0
 
@@ -60,7 +60,11 @@ func (p *SceneChangeHistogram) Init(params map[string]any) error {
 			}
 			bins = n
 		case "min_scene_len":
-			minSceneLen = v
+			l, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_histogram: min_scene_len: %w", err)
+			}
+			minSceneLen = l
 		case "frame_rate":
 			f, ok := numToFloat64(v)
 			if !ok {

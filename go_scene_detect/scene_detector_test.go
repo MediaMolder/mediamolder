@@ -28,11 +28,11 @@ func TestNewFlashFilter_IntFrames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.minFrames != 15 {
-		t.Errorf("minFrames: got %d, want 15", f.minFrames)
+	if f.length.Frames() != 15 {
+		t.Errorf("frames: got %d, want 15", f.length.Frames())
 	}
-	if f.hasMinSecs {
-		t.Error("hasMinSecs should be false for int input")
+	if f.length.IsSeconds() {
+		t.Error("IsSeconds should be false for int input")
 	}
 }
 
@@ -41,11 +41,11 @@ func TestNewFlashFilter_Float64Secs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.hasMinSecs {
-		t.Error("hasMinSecs should be true for float64 input")
+	if !f.length.IsSeconds() {
+		t.Error("IsSeconds should be true for float64 input")
 	}
-	if f.minSecs != 0.6 {
-		t.Errorf("minSecs: got %g, want 0.6", f.minSecs)
+	if f.length.Seconds() != 0.6 {
+		t.Errorf("minSecs: got %g, want 0.6", f.length.Seconds())
 	}
 }
 
@@ -54,8 +54,8 @@ func TestNewFlashFilter_StringDigits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.minFrames != 15 {
-		t.Errorf("minFrames: got %d, want 15", f.minFrames)
+	if f.length.Frames() != 15 || f.length.IsSeconds() {
+		t.Errorf("got %+v, want 15 frames", f.length)
 	}
 }
 
@@ -65,11 +65,11 @@ func TestNewFlashFilter_StringTimecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.hasMinSecs {
-		t.Error("hasMinSecs should be true for timecode string")
+	if !f.length.IsSeconds() {
+		t.Error("IsSeconds should be true for timecode string")
 	}
-	if f.minSecs != 1.0 {
-		t.Errorf("minSecs: got %g, want 1.0", f.minSecs)
+	if f.length.Seconds() != 1.0 {
+		t.Errorf("minSecs: got %g, want 1.0", f.length.Seconds())
 	}
 }
 
@@ -79,11 +79,11 @@ func TestNewFlashFilter_FrameTimecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.hasMinSecs {
-		t.Error("hasMinSecs should be true for FrameTimecode input")
+	if !f.length.IsSeconds() {
+		t.Error("IsSeconds should be true for FrameTimecode input")
 	}
-	if f.minSecs != 1.0 {
-		t.Errorf("minSecs: got %g, want 1.0", f.minSecs)
+	if f.length.Seconds() != 1.0 {
+		t.Errorf("minSecs: got %g, want 1.0", f.length.Seconds())
 	}
 }
 
@@ -265,24 +265,88 @@ func TestFlashFilterMerge_Disabled(t *testing.T) {
 	}
 }
 
-// TestFlashFilterSuppress_SecondsResolution: ensure seconds-based minLen
-// resolves correctly on first frame using the timecode's fps.
-func TestFlashFilterSuppress_SecondsResolution(t *testing.T) {
-	// 0.4 seconds at 25fps = 10 frames
-	f, _ := NewFlashFilter(FlashFilterModeSuppress, 0.4)
-
-	// Frame 0: elapsed = 0, not enough → suppressed.
-	f.Filter(makeTC(0), true)
-
-	// Frame 9: elapsed = 9, still < 10 → suppressed.
-	got := f.Filter(makeTC(9), true)
-	if len(got) != 0 {
-		t.Errorf("frame 9: expected suppressed (need 10 frames), got %v", got)
+// A length in seconds is compared as elapsed time, not as a rounded frame
+// count: 0.5 s at 25 fps is 12.5 frames, so 12 frames are too few and 13 are
+// enough.
+func TestFlashFilterSuppress_SecondsNotRounded(t *testing.T) {
+	for _, c := range []struct {
+		frame int64
+		want  int
+	}{{12, 0}, {13, 1}} {
+		f, _ := NewFlashFilter(FlashFilterModeSuppress, 0.5)
+		f.Filter(makeTC(0), false)
+		if got := f.Filter(makeTC(c.frame), true); len(got) != c.want {
+			t.Errorf("frame %d: got %d cuts, want %d", c.frame, len(got), c.want)
+		}
 	}
 
-	// Frame 10: elapsed = 10 >= 10 → emitted.
-	got = f.Filter(makeTC(10), true)
-	if len(got) != 1 {
-		t.Errorf("frame 10: expected cut (elapsed meets 0.4s@25fps), got %v", got)
+	// An exact number of frames still passes: 0.4 s at 25 fps = 10 frames.
+	f, _ := NewFlashFilter(FlashFilterModeSuppress, 0.4)
+	f.Filter(makeTC(0), false)
+	if got := f.Filter(makeTC(9), true); len(got) != 0 {
+		t.Errorf("frame 9: expected suppressed, got %v", got)
+	}
+	if got := f.Filter(makeTC(10), true); len(got) != 1 {
+		t.Errorf("frame 10: expected cut, got %v", got)
+	}
+}
+
+func TestFlashFilter_MaxBehind_Seconds(t *testing.T) {
+	f, _ := NewFlashFilter(FlashFilterModeMerge, 0.6)
+	if got := f.MaxBehind(); got != 144 { // ceil(0.6 * 240)
+		t.Errorf("MaxBehind = %d, want 144", got)
+	}
+}
+
+func TestParseMinLength(t *testing.T) {
+	cases := []struct {
+		in     any
+		frames int64
+		secs   float64
+		isSecs bool
+	}{
+		{nil, 0, 0, false},
+		{15, 15, 0, false},
+		{int64(7), 7, 0, false},
+		{" 15 ", 15, 0, false},
+		{0.6, 0, 0.6, true},
+		{"0.6s", 0, 0.6, true},
+		{"0.6", 0, 0.6, true},
+		{"00:00:01.500", 0, 1.5, true},
+		{makeTC(50), 0, 2, true},
+	}
+	for _, c := range cases {
+		got, err := ParseMinLength(c.in)
+		if err != nil {
+			t.Errorf("ParseMinLength(%v): %v", c.in, err)
+			continue
+		}
+		if got.Frames() != c.frames || got.Seconds() != c.secs || got.IsSeconds() != c.isSecs {
+			t.Errorf("ParseMinLength(%v) = %+v", c.in, got)
+		}
+	}
+	for _, bad := range []any{"abc", "-1s", []int{1}, true} {
+		if _, err := ParseMinLength(bad); err == nil {
+			t.Errorf("ParseMinLength(%v): expected error", bad)
+		}
+	}
+}
+
+func TestMinLength_Met(t *testing.T) {
+	frames, _ := ParseMinLength(15)
+	if frames.Met(makeTC(10), makeTC(24)) || !frames.Met(makeTC(10), makeTC(25)) {
+		t.Error("15 frames: want unmet at 14 elapsed, met at 15")
+	}
+	// A timecode before the reference counts as zero elapsed.
+	if frames.Met(makeTC(30), makeTC(10)) {
+		t.Error("negative elapsed must not meet a positive length")
+	}
+	zero, _ := ParseMinLength(0)
+	if !zero.IsZero() || !zero.Met(makeTC(5), makeTC(5)) {
+		t.Error("zero length is always met")
+	}
+	neg, _ := ParseMinLength(-1.5)
+	if !neg.IsNegative() || !neg.IsZero() {
+		t.Error("-1.5 s should be negative and zero-or-less")
 	}
 }

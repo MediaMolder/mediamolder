@@ -1,98 +1,155 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (C) 2014-2024 Brandon Castellano <http://www.bcastell.com>.
-
 package imgmath
 
 import "testing"
 
 func TestEstimatedKernelSize(t *testing.T) {
-	// 256×144 → sqrt(36864)=192 → round(4+1)=5
-	if got := EstimatedKernelSize(256, 144); got != 5 {
-		t.Errorf("256×144: got %d, want 5", got)
+	cases := []struct{ w, h, want int }{
+		{256, 144, 5},    // 4 + round(1.0) = 5
+		{1920, 1080, 13}, // 4 + round(7.5) = 4 + 8 = 12 → 13
+		{96, 96, 5},      // 4 + round(0.5) = 4 (half to even) → 5
+		{480, 270, 7},    // 4 + round(1.875) = 6 → 7
 	}
-	// 64×36 → sqrt(2304)=48 → round(4+48/192)=round(4.25)=4 (even → pad to 5)
-	if got := EstimatedKernelSize(64, 36); got != 5 {
-		t.Errorf("64×36: got %d, want 5", got)
+	for _, c := range cases {
+		if got := EstimatedKernelSize(c.w, c.h); got != c.want {
+			t.Errorf("EstimatedKernelSize(%d, %d) = %d, want %d", c.w, c.h, got, c.want)
+		}
+	}
+}
+
+func TestMedian(t *testing.T) {
+	cases := []struct {
+		in   []byte
+		want float64
+	}{
+		{[]byte{5}, 5},
+		{[]byte{1, 9, 3}, 3},
+		{[]byte{4, 1, 2, 3}, 2.5}, // numpy.median averages the middle pair
+		{[]byte{10, 10, 20, 20}, 15},
+		{nil, 0},
+	}
+	for _, c := range cases {
+		if got := Median(c.in); got != c.want {
+			t.Errorf("Median(%v) = %v, want %v", c.in, got, c.want)
+		}
 	}
 }
 
 func TestCanny_Uniform(t *testing.T) {
-	// Uniform image → no edges.
-	w, h := 8, 8
+	const w, h = 16, 16
 	gray := make([]byte, w*h)
 	for i := range gray {
 		gray[i] = 128
 	}
-	edges := Canny(gray, w, h, 50, 150, false)
-	for i, v := range edges {
+	for i, v := range Canny(gray, w, h, 50, 150) {
 		if v != 0 {
-			t.Errorf("uniform: pixel %d = %d, want 0", i, v)
+			t.Fatalf("uniform image: edge at %d", i)
 		}
 	}
 }
 
+// A vertical step produces a one-pixel-wide edge line that reaches the top
+// and bottom rows: OpenCV replicates the border instead of skipping it.
 func TestCanny_StepEdge(t *testing.T) {
-	// Vertical step edge (left half black, right half white) — interior
-	// pixels (rows 1..h-2) on the boundary must be detected as edges.
-	w, h := 10, 10
+	const w, h = 16, 8
 	gray := make([]byte, w*h)
 	for y := 0; y < h; y++ {
+		for x := w / 2; x < w; x++ {
+			gray[y*w+x] = 255
+		}
+	}
+	edges := Canny(gray, w, h, 50, 150)
+	for y := 0; y < h; y++ {
+		n := 0
 		for x := 0; x < w; x++ {
-			if x >= w/2 {
-				gray[y*w+x] = 255
+			switch edges[y*w+x] {
+			case 255:
+				n++
+				// Magnitude ties on both sides of the step; the rule
+				// m > left && m >= right keeps the left pixel.
+				if x != w/2-1 {
+					t.Errorf("row %d: edge at x=%d, want %d", y, x, w/2-1)
+				}
+			case 0:
+			default:
+				t.Fatalf("non-binary output %d", edges[y*w+x])
 			}
 		}
-	}
-	edges := Canny(gray, w, h, 10, 50, false)
-	// Check that at least one interior pixel on the step column is an edge.
-	foundEdge := false
-	for y := 1; y < h-1; y++ {
-		if edges[y*w+w/2] == 255 || edges[y*w+(w/2-1)] == 255 {
-			foundEdge = true
-			break
+		if n != 1 {
+			t.Errorf("row %d: %d edge pixels, want 1", y, n)
 		}
-	}
-	if !foundEdge {
-		t.Error("step edge: expected edges along the vertical boundary")
 	}
 }
 
-func TestCanny_OutputLength(t *testing.T) {
-	w, h := 5, 5
+// A weak edge is kept only where a chain of weak pixels links it to a strong
+// one, however long the chain is.
+func TestCanny_HysteresisIsTransitive(t *testing.T) {
+	const w, h = 40, 9
 	gray := make([]byte, w*h)
-	edges := Canny(gray, w, h, 10, 50, false)
-	if len(edges) != w*h {
-		t.Errorf("output length %d, want %d", len(edges), w*h)
+	// Horizontal step whose contrast decays along x: strong on the left,
+	// weak on the right.
+	for y := h / 2; y < h; y++ {
+		for x := 0; x < w; x++ {
+			gray[y*w+x] = byte(200 - 4*x)
+		}
+	}
+	// L1 magnitude on the first bright row is 24 + 4*(200-4x): above 700
+	// only for x < 8, above 100 everywhere.
+	edges := Canny(gray, w, h, 100, 700)
+	row := (h / 2) * w
+	for x := 1; x < w-1; x++ {
+		if edges[row+x] != 255 {
+			t.Fatalf("weak edge at x=%d not linked to the strong edge", x)
+		}
+	}
+	// With no strong pixel at all, nothing survives.
+	for i, v := range Canny(gray, w, h, 100, 5000) {
+		if v != 0 {
+			t.Fatalf("edge at %d without any strong pixel", i)
+		}
+	}
+}
+
+func TestCanny_BadInput(t *testing.T) {
+	if got := Canny(make([]byte, 5), 4, 4, 1, 2); len(got) != 16 {
+		t.Errorf("len = %d, want 16", len(got))
 	}
 }
 
 func TestDilate_SinglePixel(t *testing.T) {
-	// A single 255 pixel in a 5×5 zero image, kernel=3 → 3×3 block of 255.
-	w, h := 5, 5
+	const w, h = 7, 7
 	img := make([]byte, w*h)
-	img[2*w+2] = 255 // centre
+	img[3*w+3] = 255
 	out := Dilate(img, w, h, 3)
-	for y := 1; y <= 3; y++ {
-		for x := 1; x <= 3; x++ {
-			if out[y*w+x] != 255 {
-				t.Errorf("dilate: pixel (%d,%d) = %d, want 255", x, y, out[y*w+x])
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			want := byte(0)
+			if x >= 2 && x <= 4 && y >= 2 && y <= 4 {
+				want = 255
+			}
+			if out[y*w+x] != want {
+				t.Errorf("(%d,%d) = %d, want %d", x, y, out[y*w+x], want)
 			}
 		}
-	}
-	// Corners of the image must remain 0.
-	if out[0] != 0 || out[4] != 0 {
-		t.Error("dilate: corners should be 0")
 	}
 }
 
 func TestDilate_KernelOne(t *testing.T) {
-	// kernelSize=1 → identity copy.
-	w, h := 3, 3
-	img := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9}
-	out := Dilate(img, w, h, 1)
+	img := []byte{1, 2, 3, 4}
+	out := Dilate(img, 2, 2, 1)
 	for i := range img {
 		if out[i] != img[i] {
-			t.Errorf("kernel=1: out[%d]=%d, want %d", i, out[i], img[i])
+			t.Fatalf("kernel 1 changed pixel %d", i)
+		}
+	}
+}
+
+func TestDetectEdges_Thresholds(t *testing.T) {
+	// Median 3 → low = int(2/3*3) = 2, high = int(4/3*3) = 4. A uniform
+	// plane has no gradient, so the result is empty whatever the thresholds.
+	lum := []byte{3, 3, 3, 3, 3, 3, 3, 3, 3}
+	for _, v := range DetectEdges(lum, 3, 3, 3) {
+		if v != 0 {
+			t.Fatal("edges in a uniform plane")
 		}
 	}
 }

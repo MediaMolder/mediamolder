@@ -17,7 +17,7 @@ func TestThresholdDetector_ImplementsSceneDetector(t *testing.T) {
 // TestThresholdDetector_InvalidFadeBias verifies that fade_bias outside [-1,1] returns an error.
 func TestThresholdDetector_InvalidFadeBias(t *testing.T) {
 	for _, bias := range []float64{-1.1, 1.1, 2.0, -99.0} {
-		_, err := NewThresholdDetector(12.0, 0, bias, false, ThresholdMethodFloor)
+		_, err := NewThresholdDetector(12.0, 0, bias, false, ThresholdMethodFloor, 0)
 		if err == nil {
 			t.Errorf("fade_bias=%g: expected error, got nil", bias)
 		}
@@ -27,7 +27,7 @@ func TestThresholdDetector_InvalidFadeBias(t *testing.T) {
 // TestThresholdDetector_ValidFadeBias verifies that boundary values of fade_bias are accepted.
 func TestThresholdDetector_ValidFadeBias(t *testing.T) {
 	for _, bias := range []float64{-1.0, 0.0, 1.0} {
-		_, err := NewThresholdDetector(12.0, 0, bias, false, ThresholdMethodFloor)
+		_, err := NewThresholdDetector(12.0, 0, bias, false, ThresholdMethodFloor, 0)
 		if err != nil {
 			t.Errorf("fade_bias=%g: unexpected error: %v", bias, err)
 		}
@@ -36,7 +36,7 @@ func TestThresholdDetector_ValidFadeBias(t *testing.T) {
 
 // TestThresholdDetector_FirstFrameNoOutput verifies that the first frame produces no cuts.
 func TestThresholdDetector_FirstFrameNoOutput(t *testing.T) {
-	d, err := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor)
+	d, err := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor, 0)
 	if err != nil {
 		t.Fatalf("NewThresholdDetector: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestThresholdDetector_FirstFrameNoOutput(t *testing.T) {
 // TestThresholdDetector_AllBrightNoOutput verifies that frames that never cross the threshold
 // produce no cuts.
 func TestThresholdDetector_AllBrightNoOutput(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor, 0)
 	for i := int64(0); i < 10; i++ {
 		cuts, err := d.ProcessFrame(makeTC(i), whiteFrame(16, 16))
 		if err != nil {
@@ -71,7 +71,7 @@ func TestThresholdDetector_AllBrightNoOutput(t *testing.T) {
 // Fade-out begins at frame 1, fade-in at frame 4. Duration = 4-1 = 3 frames.
 // Split = 1 + round(3 * 0.5) = 1 + 2 = 3.
 func TestThresholdDetector_FadeOutIn_CutMidpoint(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16), // 0
 		blackFrame(16, 16), // 1 ← fade-out
@@ -100,7 +100,7 @@ func TestThresholdDetector_FadeOutIn_CutMidpoint(t *testing.T) {
 //
 // Same sequence as above; split = 1 + round(3 * 0) = 1.
 func TestThresholdDetector_FadeBiasNeg1(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, -1.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, -1.0, false, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16), // 0
 		blackFrame(16, 16), // 1
@@ -126,7 +126,7 @@ func TestThresholdDetector_FadeBiasNeg1(t *testing.T) {
 //
 // Same sequence; split = 1 + round(3 * 1.0) = 4.
 func TestThresholdDetector_FadeBiasPlus1(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 1.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 1.0, false, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16), // 0
 		blackFrame(16, 16), // 1
@@ -152,7 +152,7 @@ func TestThresholdDetector_FadeBiasPlus1(t *testing.T) {
 //
 // Sequence: white(0)→black(1-3)→white(4). elapsed=4, minSceneLen=10 → suppressed.
 func TestThresholdDetector_MinSceneLenSuppresses(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 10, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 10, 0.0, false, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16),
 		blackFrame(16, 16),
@@ -177,7 +177,7 @@ func TestThresholdDetector_MinSceneLenSuppresses(t *testing.T) {
 func TestThresholdDetector_StateAdvancesEvenIfSuppressed(t *testing.T) {
 	// min_scene_len = 3. Sequence has a fade at frame 1→3 (elapsed=2 < 3, suppressed)
 	// and another at frame 5→7 (elapsed since cut at frame 0 = 6 >= 3, emitted).
-	d, _ := NewThresholdDetector(12.0, 3, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 3, 0.0, false, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16), // 0: first frame, "in"
 		blackFrame(16, 16), // 1: fade-out, lastFadeFrame=1
@@ -213,7 +213,7 @@ func TestThresholdDetector_StateAdvancesEvenIfSuppressed(t *testing.T) {
 //
 //	fOut=frame0, duration=2-0=2, split=0+round(2*0.5)=0+1=1. Cut at frame 1.
 func TestThresholdDetector_CeilingMode(t *testing.T) {
-	d, _ := NewThresholdDetector(200.0, 0, 0.0, false, ThresholdMethodCeiling)
+	d, _ := NewThresholdDetector(200.0, 0, 0.0, false, ThresholdMethodCeiling, 0)
 	sequence := []*psd.FrameData{
 		blackFrame(16, 16), // 0
 		whiteFrame(16, 16), // 1 ← bright flash
@@ -241,7 +241,7 @@ func TestThresholdDetector_CeilingMode(t *testing.T) {
 // Sequence: white(0), black(1), black(2). After processing, lastFadeType="out",
 // lastFadeFrame=1. PostProcess(makeTC(3)) → elapsed=3-0=3 >= minFrames=0 → cut at frame 1.
 func TestThresholdDetector_PostProcess_AddFinalScene(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, true, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, true, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16), // 0
 		blackFrame(16, 16), // 1 ← fade-out
@@ -268,7 +268,7 @@ func TestThresholdDetector_PostProcess_AddFinalScene(t *testing.T) {
 // TestThresholdDetector_PostProcess_NoAddFinalScene verifies that PostProcess emits no
 // cut when addFinalScene=false (the default).
 func TestThresholdDetector_PostProcess_NoAddFinalScene(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor, 0)
 	sequence := []*psd.FrameData{
 		whiteFrame(16, 16),
 		blackFrame(16, 16),
@@ -288,7 +288,7 @@ func TestThresholdDetector_PostProcess_NoAddFinalScene(t *testing.T) {
 // TestThresholdDetector_PostProcess_NoFrames verifies that PostProcess is safe to call
 // without any prior ProcessFrame calls.
 func TestThresholdDetector_PostProcess_NoFrames(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, true, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, true, ThresholdMethodFloor, 0)
 	cuts, err := d.PostProcess(makeTC(0))
 	if err != nil {
 		t.Fatalf("PostProcess with no frames: %v", err)
@@ -300,7 +300,7 @@ func TestThresholdDetector_PostProcess_NoFrames(t *testing.T) {
 
 // TestThresholdDetector_GetMetrics verifies that the "average_rgb" metric key is returned.
 func TestThresholdDetector_GetMetrics(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor, 0)
 	metrics := d.GetMetrics()
 	if len(metrics) != 1 || metrics[0] != "average_rgb" {
 		t.Errorf("GetMetrics() = %v, want [average_rgb]", metrics)
@@ -309,7 +309,7 @@ func TestThresholdDetector_GetMetrics(t *testing.T) {
 
 // TestThresholdDetector_EventBufferLength verifies that the event buffer is 0 (no lookahead).
 func TestThresholdDetector_EventBufferLength(t *testing.T) {
-	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor)
+	d, _ := NewThresholdDetector(12.0, 0, 0.0, false, ThresholdMethodFloor, 0)
 	if got := d.EventBufferLength(); got != 0 {
 		t.Errorf("EventBufferLength() = %d, want 0", got)
 	}

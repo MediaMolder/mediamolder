@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`go_scene_detect`: `min_out_length` for the threshold detector.**
+  `NewThresholdDetector` takes a sixth argument and the
+  `scene_change_threshold` processor a `min_out_length` param: a fade-out
+  shorter than this is ignored. It accepts the same forms as
+  `min_scene_len`.
+- **`go_scene_detect`: `MinLength`, `ParseMinLength`,
+  `StatsManager.ToMap`, and `ContentDetector.SetHSVKernel`.** `MinLength`
+  holds a `min_scene_len` as frames or seconds. `SetHSVKernel` chooses
+  whether HSV saturation follows OpenCV's x86-64 or AArch64 arithmetic,
+  which differ for 0.04% of colours.
+- **`go_scene_detect`: PySceneDetect reference test.**
+  `go_scene_detect/testdata/reference/gen_reference.py` runs the real
+  PySceneDetect on the test's own frames; `TestReference` then compares
+  cut lists and per-frame metrics. It is skipped until a reference file
+  is generated.
 - **`detect` package.** A Go API that takes one decoded picture and
   returns the people, sports balls, and faces in it. It runs a YOLO
   detect-task model for COCO classes 0 and 32 and the `face` detector,
@@ -90,6 +105,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`go_scene_detect` tracks PySceneDetect `main` (after v0.7.3).**
+  Defaults follow upstream: the hash detector is now threshold 0.35,
+  size 8 (was 0.395, 16) and the histogram detector threshold 0.20,
+  128 bins (was 0.05, 256). This applies to the `scene_change_hash` and
+  `scene_change_histogram` processors, `mediamolder go-scene-detect`, and
+  the GUI. Detector weights must be finite and non-negative with at least
+  one non-zero, and `kernel_size` must be odd and at least 3 (0 = auto).
+- **`go_scene_detect` is pure Go.** The libswscale resize
+  (`internal.ResizeBGR24`, `ResizeGRAY8`) is replaced by ports of
+  OpenCV's `INTER_LINEAR` and `INTER_AREA`; the package no longer uses
+  cgo. `internal.Canny`, `Calc` and `Correlation` are replaced by
+  `Canny(gray, w, h, low, high)`, `CalcHist` and `CompareHistCorrel`.
 - **`scene_change_mc` reports two hard cuts closer than `min_scene_len` as
   two hard cuts.** They were merged into one `dissolve` span from the
   first cut to the second, which hid that both are cuts and where the
@@ -178,6 +205,41 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `SecurityConfig.MaxThreads` still caps the count. Hardware decoders and
   `av.OpenDecoder` are unchanged; `av.DecoderOptions.ThreadCount` takes
   the new `av.ThreadsAuto`.
+- **`go_scene_detect` matches PySceneDetect's arithmetic.** An audit
+  against PySceneDetect 0.7.2 and OpenCV 5.0.0 found the port diverged in
+  these places, all now fixed:
+  - Auto-downscale used a truncated integer factor and a box filter
+    (1920 × 1080 → 274 × 154). It now uses the float factor, rounded
+    dimensions, and OpenCV's `INTER_LINEAR` (→ 256 × 144).
+  - Hue, saturation, luma and grey used floating-point formulas. They now
+    use OpenCV's integer code; 31,684 colours near the red wrap point no
+    longer get hue 180 where OpenCV gives 0 or 179.
+  - The content and adaptive detectors skipped the first frame, so a cut
+    exactly `min_scene_len` frames into the file was dropped.
+  - The adaptive detector measured `min_scene_len` to the newest frame
+    instead of the target frame, and `luma_only` did not change the
+    weights.
+  - The threshold detector rounded the cut position half away from zero
+    (Python rounds half to even), ignored `method` on the first frame,
+    and did not truncate the threshold to an integer.
+  - Edge detection used sigma 0.33, float thresholds, an L2 gradient and
+    one-pass hysteresis. It now follows `cv2.Canny`. With a
+    `StatsManager` attached, `delta_edges` is recorded even at weight 0.
+  - The histogram detector reported correlation 0 for two histograms
+    with no variance; OpenCV reports 1, which is not a cut.
+  - A `min_scene_len` in seconds was rounded to a frame count. It is now
+    compared as elapsed time: `"0.5s"` at 25 fps needs 13 frames.
+  - The hash detector resized with libswscale; it now uses OpenCV's
+    `INTER_AREA` on `BGR2GRAY`.
+- **Scene detector processors read `"min_scene_len": 15` as 15 frames.**
+  A JSON number arrived as a float and was taken as 15 seconds. Whole
+  numbers are now frames; a fractional number or a string like `"0.6s"`
+  is a time.
+- **`mediamolder go-scene-detect --luma-only` takes effect.** The flag
+  was ignored by the content detector and only renamed a metric for the
+  adaptive detector.
+- **`SceneManager` rejects a crop that starts outside the frame**
+  instead of silently analysing the whole frame.
 - **`scene_change_mc` motion search no longer inherits a wrong vector.**
   Each block's search started only from the median of its neighbours'
   vectors. One wrong vector then spread across the frame, because every

@@ -18,8 +18,6 @@ package goscenedetect
 import (
 	"fmt"
 	"math"
-	"strconv"
-	"strings"
 )
 
 // SceneDetector is the interface all scene detection algorithms must implement.
@@ -69,24 +67,12 @@ const (
 //
 // Ported from scenedetect/detector.py, class FlashFilter.
 //
-// The length parameter to NewFlashFilter accepts any TimecodeLike value:
-//   - int / int64  — frame count
-//   - float64      — seconds
-//   - string       — timecode (HH:MM:SS or seconds) or digit-only frame count
-//   - FrameTimecode — uses the timecode's seconds value
+// The length parameter to NewFlashFilter accepts any TimecodeLike value; see
+// ParseMinLength. A length in frames is compared as a frame count and a
+// length in seconds is compared as elapsed time, as PySceneDetect does.
 type FlashFilter struct {
-	mode FlashFilterMode
-
-	// minFrames holds the resolved minimum-scene-length in frames.
-	// Before the first frame is processed it may be 0 if the length was given
-	// in seconds; resolution happens on the first Filter() call.
-	minFrames int64
-
-	// minSecs holds the length in seconds when the constructor received a
-	// float/string/FrameTimecode value.  hasMinSecs distinguishes "0 frames
-	// (disabled)" from "0.0 seconds (disabled)".
-	minSecs    float64
-	hasMinSecs bool // true when length was specified in seconds
+	mode   FlashFilterMode
+	length MinLength
 
 	// State machine.
 	lastAbove    FrameTimecode
@@ -105,49 +91,15 @@ type FlashFilter struct {
 //
 // Ported from scenedetect/detector.py, FlashFilter.__init__.
 func NewFlashFilter(mode FlashFilterMode, length any) (FlashFilter, error) {
-	f := FlashFilter{mode: mode}
-	switch v := length.(type) {
-	case int:
-		f.minFrames = int64(v)
-	case int64:
-		f.minFrames = v
-	case float64:
-		f.minSecs = v
-		f.hasMinSecs = true
-	case string:
-		s := strings.TrimSpace(v)
-		// Digit-only strings: treat as frame count. Any other string: parse as
-		// timecode and store as seconds (using fps=100 placeholder, same as Python).
-		if isDigitString(s) {
-			n, err := strconv.ParseInt(s, 10, 64)
-			if err != nil {
-				return FlashFilter{}, fmt.Errorf("goscenedetect: FlashFilter: invalid frame count %q: %w", s, err)
-			}
-			f.minFrames = n
-		} else {
-			secs, err := parseTimecodeToSecs(s, 100.0)
-			if err != nil {
-				return FlashFilter{}, fmt.Errorf("goscenedetect: FlashFilter: invalid length %q: %w", s, err)
-			}
-			f.minSecs = secs
-			f.hasMinSecs = true
-		}
-	case FrameTimecode:
-		f.minSecs = v.Seconds()
-		f.hasMinSecs = true
-	default:
-		return FlashFilter{}, fmt.Errorf("goscenedetect: FlashFilter: unsupported length type %T", length)
+	l, err := ParseMinLength(length)
+	if err != nil {
+		return FlashFilter{}, fmt.Errorf("goscenedetect: FlashFilter: %w", err)
 	}
-	return f, nil
+	return FlashFilter{mode: mode, length: l}, nil
 }
 
-// isDisabled reports whether the filter is effectively disabled (length = 0).
-func (f *FlashFilter) isDisabled() bool {
-	if f.hasMinSecs {
-		return f.minSecs <= 0
-	}
-	return f.minFrames <= 0
-}
+// isDisabled reports whether the filter is effectively disabled (length <= 0).
+func (f *FlashFilter) isDisabled() bool { return f.length.IsZero() }
 
 // MaxBehind returns the maximum number of frames by which a reported cut may
 // lag behind the currently processed frame.  Used as EventBufferLength.
@@ -157,14 +109,11 @@ func (f *FlashFilter) MaxBehind() int64 {
 	if f.mode == FlashFilterModeSuppress {
 		return 0
 	}
-	if f.minFrames > 0 {
-		return f.minFrames
+	if f.length.IsSeconds() {
+		// The frame rate is not known here; assume at most 240 fps (same as Python).
+		return int64(math.Ceil(f.length.Seconds() * 240.0))
 	}
-	if f.hasMinSecs {
-		// Before fps is known, estimate using 240 fps (same as Python).
-		return int64(math.Ceil(f.minSecs * 240.0))
-	}
-	return 0
+	return f.length.Frames()
 }
 
 // Filter processes one frame and returns any cut timecodes produced.
@@ -185,14 +134,6 @@ func (f *FlashFilter) Filter(t FrameTimecode, aboveThreshold bool) []FrameTimeco
 		f.hasLastAbove = true
 	}
 
-	// Resolve minFrames from seconds on first call once the fps is known.
-	if f.minFrames == 0 && f.hasMinSecs && f.minSecs > 0 {
-		fps := t.FrameRate()
-		if fps > 0 {
-			f.minFrames = int64(math.Round(f.minSecs * fps))
-		}
-	}
-
 	switch f.mode {
 	case FlashFilterModeMerge:
 		return f.filterMerge(t, aboveThreshold)
@@ -209,8 +150,7 @@ func (f *FlashFilter) Filter(t FrameTimecode, aboveThreshold bool) []FrameTimeco
 //
 // Ported from scenedetect/detector.py, FlashFilter._filter_suppress.
 func (f *FlashFilter) filterSuppress(t FrameTimecode, aboveThreshold bool) []FrameTimecode {
-	elapsed := t.FrameNum() - f.lastAbove.FrameNum()
-	minLengthMet := elapsed >= f.minFrames
+	minLengthMet := f.length.Met(f.lastAbove, t)
 
 	if !(aboveThreshold && minLengthMet) {
 		return nil
@@ -227,9 +167,8 @@ func (f *FlashFilter) filterSuppress(t FrameTimecode, aboveThreshold bool) []Fra
 //
 // Ported from scenedetect/detector.py, FlashFilter._filter_merge.
 func (f *FlashFilter) filterMerge(t FrameTimecode, aboveThreshold bool) []FrameTimecode {
-	// Compute elapsed BEFORE updating lastAbove.
-	elapsed := t.FrameNum() - f.lastAbove.FrameNum()
-	minLengthMet := elapsed >= f.minFrames
+	// Evaluate BEFORE updating lastAbove.
+	minLengthMet := f.length.Met(f.lastAbove, t)
 
 	// Always advance lastAbove to the most recent above-threshold frame.
 	if aboveThreshold {
@@ -241,8 +180,7 @@ func (f *FlashFilter) filterMerge(t FrameTimecode, aboveThreshold bool) []FrameT
 		//  (a) the current frame is below threshold — confirmed scene end, AND
 		//  (b) enough frames have passed since lastAbove (min_length_met), AND
 		//  (c) the merge region itself is long enough.
-		mergeElapsed := f.lastAbove.FrameNum() - f.mergeStart.FrameNum()
-		if minLengthMet && !aboveThreshold && mergeElapsed >= f.minFrames {
+		if minLengthMet && !aboveThreshold && f.length.Met(f.mergeStart, f.lastAbove) {
 			f.mergeTriggered = false
 			return []FrameTimecode{f.lastAbove}
 		}
@@ -267,17 +205,4 @@ func (f *FlashFilter) filterMerge(t FrameTimecode, aboveThreshold bool) []FrameT
 		f.mergeStart = t
 	}
 	return nil
-}
-
-// isDigitString reports whether s consists entirely of ASCII digit characters.
-func isDigitString(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
 }

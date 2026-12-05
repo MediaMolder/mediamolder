@@ -23,9 +23,11 @@ import (
 // Params:
 //
 //	"threshold":       float64 — brightness threshold in [0,255] (default 12.0)
-//	"min_scene_len":   int/float64/string — min frames or duration like "0.6s" (default 15)
+//	"min_scene_len":   int/string — frames (15) or a duration ("0.6s"); default 15. A fractional number is seconds.
 //	"method":          string  — "floor" (default, fade-to-black) or "ceiling" (fade-to-white)
 //	"fade_bias":       float64 — [-1.0,1.0]; -1=cut at fade-out, 0=midpoint, +1=cut at fade-in (default 0.0)
+//	"min_out_length":  int/string — minimum time faded out before a cut is added, in the same
+//	                             forms as min_scene_len; shorter fades are ignored (default 0)
 //	"add_final_scene": bool    — emit a cut if video ends on a fade-out (default false)
 //	                             Note: this cut cannot be surfaced through the Processor interface.
 //	"frame_rate":      float64 — stream frame rate; auto-detected from the input stream when omitted (default 25.0 if unknown)
@@ -41,6 +43,7 @@ func (p *SceneChangeThreshold) Init(params map[string]any) error {
 	method := detectors.ThresholdMethodFloor
 	fadeBias := 0.0
 	addFinalScene := false
+	var minOutLength any = 0
 	p.frameRate = 25.0
 
 	var err error
@@ -58,7 +61,11 @@ func (p *SceneChangeThreshold) Init(params map[string]any) error {
 			}
 			threshold = f
 		case "min_scene_len":
-			minSceneLen = v
+			l, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_threshold: min_scene_len: %w", err)
+			}
+			minSceneLen = l
 		case "method":
 			s, ok := v.(string)
 			if !ok {
@@ -78,6 +85,12 @@ func (p *SceneChangeThreshold) Init(params map[string]any) error {
 				return fmt.Errorf("scene_change_threshold: fade_bias must be a number, got %T", v)
 			}
 			fadeBias = f
+		case "min_out_length":
+			l, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_threshold: min_out_length: %w", err)
+			}
+			minOutLength = l
 		case "add_final_scene":
 			b, ok := v.(bool)
 			if !ok {
@@ -95,7 +108,7 @@ func (p *SceneChangeThreshold) Init(params map[string]any) error {
 		}
 	}
 
-	d, err := detectors.NewThresholdDetector(threshold, minSceneLen, fadeBias, addFinalScene, method)
+	d, err := detectors.NewThresholdDetector(threshold, minSceneLen, fadeBias, addFinalScene, method, minOutLength)
 	if err != nil {
 		return fmt.Errorf("scene_change_threshold: %w", err)
 	}

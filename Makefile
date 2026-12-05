@@ -4,8 +4,8 @@
         bundle-libraw build-libraw test-libraw build-gui-libraw build-gui-onnx \
         build-gui-all test-all
 
-# Detect macOS: Apple ld warns about duplicate -l flags when two CGO packages
-# (av and PySceneDetect/internal) both link -lavutil and -lswscale. Pass
+# Detect macOS: Apple ld warns about duplicate -l flags when more than one
+# CGO package links -lavutil and -lswscale. Pass
 # -Wl,-no_warn_duplicate_libraries via the environment (bypasses CGO security
 # restrictions on #cgo LDFLAGS). No-op on Linux (GNU ld silently deduplicates).
 UNAME_S := $(shell uname -s)

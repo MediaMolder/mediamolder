@@ -15,8 +15,10 @@
 // Castellano (https://github.com/Breakthrough/PySceneDetect).
 //
 // Every algorithm and default parameter is ported faithfully from PySceneDetect
-// v0.7. The Python source is the authoritative reference; this package aims to
-// produce identical scene boundaries for the same input and settings.
+// (main, after v0.7.3). The Python source is the authoritative reference; this
+// package aims to produce identical scene boundaries for the same input and
+// settings, and reproduces OpenCV's 8-bit arithmetic to do so. See README.md,
+// "Matching PySceneDetect", for what is verified.
 //
 // # Detectors
 //

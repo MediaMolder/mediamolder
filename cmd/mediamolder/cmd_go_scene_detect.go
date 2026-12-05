@@ -289,40 +289,44 @@ func pysdDecode(
 	}
 }
 
-// pysdCreateDetector constructs the requested SceneDetector.
-// threshold==0 means "use the detector's own default".
+// pysdCreateDetector constructs the requested SceneDetector with PySceneDetect's
+// default parameters. threshold==0 means "use the detector's own default".
 func pysdCreateDetector(name string, threshold float64, lumaOnly bool, minSceneLen any) (psd.SceneDetector, error) {
+	weights := detectors.DefaultContentWeights
+	if lumaOnly {
+		weights = detectors.LumaOnlyWeights
+	}
 	switch name {
 	case "content":
 		t := 27.0
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewContentDetector(t, minSceneLen, detectors.DefaultContentWeights, 0, psd.FlashFilterModeMerge)
+		return detectors.NewContentDetector(t, minSceneLen, weights, 0, psd.FlashFilterModeMerge)
 	case "adaptive":
 		t := 3.0
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewAdaptiveDetector(t, minSceneLen, 2, 15.0, detectors.DefaultContentWeights, lumaOnly, -1)
+		return detectors.NewAdaptiveDetector(t, minSceneLen, 2, 15.0, weights, lumaOnly, 0)
 	case "threshold":
 		t := 12.0
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewThresholdDetector(t, minSceneLen, 0.0, false, detectors.ThresholdMethodFloor)
+		return detectors.NewThresholdDetector(t, minSceneLen, 0.0, false, detectors.ThresholdMethodFloor, 0)
 	case "hash":
-		t := 0.395
+		t := 0.35
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewHashDetector(t, minSceneLen, 16, 2)
+		return detectors.NewHashDetector(t, minSceneLen, 8, 2)
 	case "histogram":
-		t := 0.05
+		t := 0.20
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewHistogramDetector(t, 256, minSceneLen)
+		return detectors.NewHistogramDetector(t, 128, minSceneLen)
 	default:
 		return nil, fmt.Errorf("unknown detector %q (want: content, adaptive, threshold, hash, histogram)", name)
 	}

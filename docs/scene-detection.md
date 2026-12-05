@@ -79,8 +79,26 @@ The original MediaMolder scene-change processor uses the same algorithm as FFmpe
 ## go-scene-detect processors
 
 All five processors below are Go ports of the algorithms in
-[PySceneDetect v0.7](https://github.com/Breakthrough/PySceneDetect) by Brandon Castellano.
-Copyright (C) 2014–2024 Brandon Castellano. Licensed under the BSD 3-Clause License.
+[PySceneDetect](https://github.com/Breakthrough/PySceneDetect) by Brandon Castellano
+(tracking upstream `main` after v0.7.3).
+Copyright (C) 2014–2025 Brandon Castellano. Licensed under the BSD 3-Clause License.
+
+The detectors reproduce PySceneDetect's arithmetic, including OpenCV's 8-bit
+colour conversion and resize, so that the same frames and settings give the
+same cuts. See [Matching PySceneDetect](../go_scene_detect/README.md#matching-pyscenedetect)
+for what is and is not verified.
+
+**`min_scene_len` and `min_out_length`.** A whole number is a frame count
+(`15`). A string is frames if it is all digits (`"15"`), otherwise a time
+(`"0.6s"`, `"00:00:00.600"`). A fractional number is seconds (`0.6`). A time is
+compared as elapsed time and is not rounded to frames first: `"0.5s"` at
+25 fps needs 13 frames, not 12.
+
+**Resolution.** These processors analyse each frame at the size it arrives.
+PySceneDetect's `SceneManager` first shrinks frames so the larger dimension is
+256 pixels; `mediamolder go-scene-detect` and the Go `SceneManager` do the
+same. Scores from a processor node on full-size frames therefore differ from
+PySceneDetect's defaults.
 
 ### `scene_change_content`
 
@@ -100,10 +118,10 @@ Default weights: `(hue=1, sat=1, lum=1, edges=0)`. Luma-only mode sets `(0, 0, 1
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
 | `threshold` | float64 | 27.0 | Weighted HSV delta threshold. Lower = more sensitive. |
-| `min_scene_len` | int / string | 15 | Minimum scene length: frames (`15`), seconds (`"0.6s"`), or timecode (`"00:00:00.600"`) |
+| `min_scene_len` | int / string | 15 | Minimum scene length: frames (`15`), seconds (`"0.6s"`), or timecode (`"00:00:00.600"`). Counted from the first frame. |
 | `luma_only` | bool | false | Use luma-only weights `(0, 0, 1, 0)` |
 | `filter_mode` | string | `"merge"` | `"merge"` collapses adjacent cuts; `"suppress"` drops short scenes |
-| `kernel_size` | int | 0 | Canny dilation kernel edge length; 0 = auto-compute from frame size |
+| `kernel_size` | int | 0 | Canny dilation kernel edge length, odd and ≥ 3; 0 = auto-compute from frame size |
 | `frame_rate` | float64 | 25.0 | Stream frame rate (used when `min_scene_len` is in time units) |
 
 ```json
@@ -210,14 +228,20 @@ Detects fades to/from black (or white) by tracking the mean brightness of each f
 4. `fade_bias` skews the cut timestamp toward the fade-out end (−1.0) or fade-in
    end (+1.0); 0.0 = midpoint.
 5. `method: "ceiling"` inverts the logic for fades to/from white.
+6. A fade-out shorter than `min_out_length` is ignored.
+
+The cut position is `fade_out + round(duration × (1 + fade_bias) / 2)` in
+frames, where a half rounds to the even number: a 5-frame fade with no bias is
+cut 2 frames in.
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `threshold` | float64 | 12.0 | Average pixel brightness threshold (0–255). Default detects fades to black. |
+| `threshold` | float64 | 12.0 | Average pixel brightness threshold (0–255). Default detects fades to black. Any fractional part is discarded. |
 | `min_scene_len` | int / string | 15 | Minimum scene length |
-| `method` | string | `"floor"` | `"floor"` = fade to black (`avg < threshold`); `"ceiling"` = fade to white (`avg > threshold`) |
+| `method` | string | `"floor"` | `"floor"` = fade to black (`avg < threshold`); `"ceiling"` = fade to white (`avg ≥ threshold`) |
 | `fade_bias` | float64 | 0.0 | Cut position: −1.0 = fade-out start, +1.0 = fade-in start, 0.0 = midpoint |
-| `add_final_scene` | bool | false | Always emit a cut at the last frame |
+| `min_out_length` | int / string | 0 | Minimum time faded out before a cut is added, in the same forms as `min_scene_len`. 0 = any length. |
+| `add_final_scene` | bool | false | Emit a cut at the last fade-out when the video ends faded out (not surfaced by the processor node; see the Go API) |
 | `frame_rate` | float64 | 25.0 | Stream frame rate |
 
 ```json
@@ -257,7 +281,7 @@ Event record on each detected cut:
 Perceptual hashing via DCT (similar to pHash):
 
 1. Convert frame to grayscale.
-2. Resize to `(size × lowpass) × (size × lowpass)` — default 32 × 32.
+2. Resize to `(size × lowpass) × (size × lowpass)` — default 16 × 16.
 3. Normalise pixel values to [0, 1].
 4. Compute 2-D DCT of the resized image.
 5. Keep only the top-left `size × size` block of DCT coefficients (low frequencies).
@@ -267,9 +291,9 @@ Perceptual hashing via DCT (similar to pHash):
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `threshold` | float64 | 0.395 | Normalised Hamming distance threshold (0–1). |
+| `threshold` | float64 | 0.35 | Normalised Hamming distance threshold (0–1). |
 | `min_scene_len` | int / string | 15 | Minimum scene length |
-| `size` | int | 16 | DCT low-frequency block edge length. Larger = more bits, slower. |
+| `size` | int | 8 | DCT low-frequency block edge length. Larger = more bits, slower. |
 | `lowpass` | int | 2 | Resize multiplier. Input to DCT is `(size × lowpass)²` pixels. |
 | `frame_rate` | float64 | 25.0 | Stream frame rate |
 
@@ -279,8 +303,8 @@ Perceptual hashing via DCT (similar to pHash):
   "type": "go_processor",
   "processor": "scene_change_hash",
   "params": {
-    "threshold": 0.395,
-    "size": 16,
+    "threshold": 0.35,
+    "size": 8,
     "lowpass": 2
   }
 }
@@ -309,15 +333,16 @@ Event record on each detected cut:
 Compares adjacent-frame luma histograms using the Pearson correlation coefficient:
 
 1. Convert frame to YUV; extract Y (luma) channel.
-2. Build a normalised `bins`-bin histogram of Y (bins sum to 1.0).
+2. Build a `bins`-bin histogram of Y, normalised to unit length.
 3. Compare to the previous frame's histogram: `corr = Pearson(h1, h2)`.
+   Two histograms with no variance compare as identical (`corr = 1`).
 4. If `corr ≤ (1 − threshold)` → cut.
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `threshold` | float64 | 0.05 | Histogram divergence threshold (1 − Pearson correlation). |
+| `threshold` | float64 | 0.20 | Histogram divergence threshold (1 − Pearson correlation). |
 | `min_scene_len` | int / string | 15 | Minimum scene length |
-| `bins` | int | 256 | Number of histogram bins (must divide 256 evenly for best accuracy) |
+| `bins` | int | 128 | Number of histogram bins (must divide 256 evenly for best accuracy) |
 | `frame_rate` | float64 | 25.0 | Stream frame rate |
 
 ```json
@@ -326,8 +351,8 @@ Compares adjacent-frame luma histograms using the Pearson correlation coefficien
   "type": "go_processor",
   "processor": "scene_change_histogram",
   "params": {
-    "threshold": 0.05,
-    "bins": 256
+    "threshold": 0.2,
+    "bins": 128
   }
 }
 ```

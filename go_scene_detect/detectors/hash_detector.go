@@ -28,7 +28,7 @@ import (
 // consecutive hashes.  Mirrors HashDetector in hash_detector.py.
 //
 // Algorithm:
-//  1. Convert frame to grayscale (BT.601 luma).
+//  1. Convert frame to grayscale (cv2.COLOR_BGR2GRAY).
 //  2. Resize to (size*lowpass) × (size*lowpass) with INTER_AREA.
 //  3. Normalise pixel values to [0,1] using the maximum pixel value.
 //  4. Apply 2-D DCT.
@@ -37,16 +37,13 @@ import (
 //  7. Hamming distance between consecutive hashes, normalised by size².
 //  8. Fire a cut when distance ≥ threshold and min_scene_len is satisfied.
 type HashDetector struct {
-	threshold float64 // normalised Hamming distance threshold (default 0.395)
-	size      int     // hash dimension; hash is size×size bits (default 16)
+	threshold float64 // normalised Hamming distance threshold (default 0.35)
+	size      int     // hash dimension; hash is size×size bits (default 8)
 	lowpass   int     // resize factor; frame is resized to (size*lowpass)² (default 2)
 	sizeSq    float64 // float64(size*size) — denominator for normalisation
 
-	metricKey string // e.g. "hash_dist [size=16 lowpass=2]"
-
-	minSceneLenRaw any
-	minFrames      int64
-	minFramesReady bool
+	metricKey   string // e.g. "hash_dist [size=8 lowpass=2]"
+	minSceneLen psd.MinLength
 
 	stats *psd.StatsManager
 
@@ -61,10 +58,9 @@ type HashDetector struct {
 // NewHashDetector constructs a HashDetector.
 //
 //   - threshold:    normalised Hamming distance in [0,1] that triggers a cut
-//     (default 0.395).
-//   - minSceneLen:  minimum scene length; accepts int frame count or "HH:MM:SS"
-//     timecode (default 15).
-//   - size:         hash dimension (default 16).
+//     (default 0.35).
+//   - minSceneLen:  minimum scene length as a TimecodeLike (default 15).
+//   - size:         hash dimension (default 8).
 //   - lowpass:      resize factor (default 2).
 func NewHashDetector(threshold float64, minSceneLen any, size, lowpass int) (*HashDetector, error) {
 	if size < 1 {
@@ -73,13 +69,17 @@ func NewHashDetector(threshold float64, minSceneLen any, size, lowpass int) (*Ha
 	if lowpass < 1 {
 		return nil, fmt.Errorf("hash_detector: lowpass must be ≥ 1, got %d", lowpass)
 	}
+	minLen, err := psd.ParseMinLength(minSceneLen)
+	if err != nil {
+		return nil, fmt.Errorf("hash_detector: min_scene_len: %w", err)
+	}
 	return &HashDetector{
-		threshold:      threshold,
-		size:           size,
-		lowpass:        lowpass,
-		sizeSq:         float64(size * size),
-		metricKey:      fmt.Sprintf("hash_dist [size=%d lowpass=%d]", size, lowpass),
-		minSceneLenRaw: minSceneLen,
+		threshold:   threshold,
+		size:        size,
+		lowpass:     lowpass,
+		sizeSq:      float64(size * size),
+		metricKey:   fmt.Sprintf("hash_dist [size=%d lowpass=%d]", size, lowpass),
+		minSceneLen: minLen,
 	}, nil
 }
 
@@ -98,22 +98,13 @@ func (d *HashDetector) LastHashDist() float64 { return d.lastHashDist }
 
 // ProcessFrame implements psd.SceneDetector.
 func (d *HashDetector) ProcessFrame(t psd.FrameTimecode, frame *psd.FrameData) ([]psd.FrameTimecode, error) {
-	if !d.minFramesReady {
-		n, err := ResolveMinSceneLen(d.minSceneLenRaw, t.FrameRate())
-		if err != nil {
-			return nil, fmt.Errorf("hash_detector: min_scene_len: %w", err)
-		}
-		d.minFrames = n
-		d.minFramesReady = true
-	}
-
 	if !d.hasLastSceneCut {
 		d.lastSceneCut = t
 		d.hasLastSceneCut = true
 	}
 
-	luma := imgmath.BGRToLuma(frame.BGR, frame.Width, frame.Height)
-	currHash, err := d.hashFrame(luma, frame.Width, frame.Height)
+	gray := imgmath.BGRToGray(frame.BGR, frame.Width, frame.Height)
+	currHash, err := d.hashFrame(gray, frame.Width, frame.Height)
 	if err != nil {
 		return nil, fmt.Errorf("hash_detector: hashFrame: %w", err)
 	}
@@ -129,8 +120,7 @@ func (d *HashDetector) ProcessFrame(t psd.FrameTimecode, frame *psd.FrameData) (
 			d.stats.SetMetrics(t.FrameNum(), map[string]float64{d.metricKey: hashDistNorm})
 		}
 
-		elapsed := t.FrameNum() - d.lastSceneCut.FrameNum()
-		if hashDistNorm >= d.threshold && (d.minFrames == 0 || elapsed >= d.minFrames) {
+		if hashDistNorm >= d.threshold && d.minSceneLen.Met(d.lastSceneCut, t) {
 			cuts = append(cuts, t)
 			d.lastSceneCut = t
 		}
@@ -146,13 +136,14 @@ func (d *HashDetector) PostProcess(_ psd.FrameTimecode) ([]psd.FrameTimecode, er
 }
 
 // hashFrame computes the DCT-based perceptual hash for a grayscale image.
-// luma must be a BGRToLuma output: width×height bytes in row-major order.
-func (d *HashDetector) hashFrame(luma []byte, w, h int) ([]bool, error) {
+// gray must be a BGRToGray output: width×height bytes in row-major order.
+func (d *HashDetector) hashFrame(gray []byte, w, h int) ([]bool, error) {
 	imsize := d.size * d.lowpass
 
-	resized, err := imgmath.ResizeGRAY8(luma, w, h, imsize, imsize, imgmath.InterpArea)
-	if err != nil {
-		return nil, err
+	// Resize image to square to help with DCT (cv2.INTER_AREA).
+	resized := imgmath.ResizeArea(gray, w, h, 1, imsize, imsize)
+	if resized == nil {
+		return nil, fmt.Errorf("cannot resize %dx%d frame (%d bytes) to %dx%d", w, h, len(gray), imsize, imsize)
 	}
 
 	// Find max value for normalisation (avoid divide-by-zero).
@@ -163,11 +154,11 @@ func (d *HashDetector) hashFrame(luma []byte, w, h int) ([]bool, error) {
 		}
 	}
 
-	// Convert to float32 normalised to [0, 1].
+	// Convert to float32 normalised to [0, 1]. A division per pixel, as numpy
+	// does; multiplying by a reciprocal rounds differently.
 	f32 := make([]float32, imsize*imsize)
-	inv := float32(1.0) / float32(maxVal)
 	for i, v := range resized {
-		f32[i] = float32(v) * inv
+		f32[i] = float32(v) / float32(maxVal)
 	}
 
 	// 2-D DCT.

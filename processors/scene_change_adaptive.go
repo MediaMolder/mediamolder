@@ -23,11 +23,11 @@ import (
 // Params:
 //
 //	"adaptive_threshold": float64 — adaptive ratio threshold (default 3.0)
-//	"min_scene_len":      int/float64/string — min frames or duration like "0.6s" (default 15)
+//	"min_scene_len":      int/string — frames (15) or a duration ("0.6s"); default 15. A fractional number is seconds.
 //	"window_width":       int     — frames on each side of the target frame (default 2; min 1)
 //	"min_content_val":    float64 — minimum content_val the target frame must reach (default 15.0)
 //	"luma_only":          bool    — use luma-only weights; default false
-//	"kernel_size":        int     — dilation kernel size; 0 = auto (default)
+//	"kernel_size":        int     — dilation kernel size, odd and >= 3; 0 = auto (default)
 //	"frame_rate":         float64 — stream frame rate; auto-detected from the input stream when omitted (default 25.0 if unknown)
 type SceneChangeAdaptive struct {
 	hook        fileWriteHook
@@ -68,7 +68,11 @@ func (p *SceneChangeAdaptive) Init(params map[string]any) error {
 			}
 			adaptiveThreshold = f
 		case "min_scene_len":
-			minSceneLen = v
+			l, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_adaptive: min_scene_len: %w", err)
+			}
+			minSceneLen = l
 		case "window_width":
 			n, ok := numToInt(v)
 			if !ok {

@@ -17,7 +17,10 @@ package goscenedetect
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
+
+	imgmath "github.com/MediaMolder/MediaMolder/go_scene_detect/internal"
 )
 
 // statsAssigner is a non-interface capability implemented by all built-in
@@ -49,7 +52,7 @@ type SceneManager struct {
 
 	// Downscale settings.
 	downscale     int  // integer factor; 1 = no downscale
-	autoDownscale bool // when true, compute factor from frame width
+	autoDownscale bool // when true, compute factor from the larger frame dimension
 	crop          *CropRegion
 
 	// State (reset by Clear).
@@ -162,14 +165,14 @@ func (sm *SceneManager) DetectScenes(ctx context.Context, frames <-chan FrameImg
 
 			// Apply crop region if configured.
 			if sm.crop != nil {
-				frame = sm.applyCrop(frame)
+				var err error
+				if frame, err = sm.applyCrop(frame); err != nil {
+					return count, err
+				}
 			}
 
 			// Apply downscale.
-			factor := sm.resolveDownscale(frame.Width, frame.Height)
-			if factor > 1 {
-				frame = sm.downscaleFrame(frame, factor)
-			}
+			frame = sm.downscaleFrame(frame)
 
 			if err := sm.processFrame(img.Timecode, frame); err != nil {
 				return count, err
@@ -271,36 +274,29 @@ func (sm *SceneManager) postProcess(t FrameTimecode) error {
 	return nil
 }
 
-// resolveDownscale returns the integer downscale factor to apply to the given
-// frame dimensions.  Returns 1 if no scaling is needed.
+// downscaleFactor returns the factor to divide the frame dimensions by:
+// max(width, height) / DefaultMinWidth when auto-downscale is on, otherwise
+// the fixed factor. Values of 1 or less mean no scaling.
 //
-// Ported from scenedetect/scene_manager.py, compute_downscale_factor.
-func (sm *SceneManager) resolveDownscale(frameW, frameH int) int {
+// Ported from scenedetect/scene_manager.py, SceneManager.detect_scenes.
+func (sm *SceneManager) downscaleFactor(frameW, frameH int) float64 {
 	if !sm.autoDownscale {
-		return max(1, sm.downscale)
+		return float64(sm.downscale)
 	}
-	effective := frameW
-	if frameH > frameW {
-		effective = frameH
-	}
-	f := int(ComputeDownscaleFactor(effective))
-	return max(1, f)
+	return ComputeDownscaleFactor(max(frameW, frameH))
 }
 
 // applyCrop extracts the configured sub-region from frame.
 // The crop region is stored internally as [x0, y0, x1, y1) (exclusive end).
-func (sm *SceneManager) applyCrop(frame *FrameData) *FrameData {
-	if sm.crop == nil {
-		return frame
-	}
+// A crop that ends outside the frame is clipped; one that starts outside it
+// is an error, as in PySceneDetect.
+func (sm *SceneManager) applyCrop(frame *FrameData) (*FrameData, error) {
 	x0, y0 := (*sm.crop)[0], (*sm.crop)[1]
-	x1, y1 := (*sm.crop)[2], (*sm.crop)[3]
-	// Clamp to frame boundaries.
-	x1 = min(x1, frame.Width)
-	y1 = min(y1, frame.Height)
-	if x0 >= x1 || y0 >= y1 {
-		return frame
+	if x0 >= frame.Width || y0 >= frame.Height {
+		return nil, fmt.Errorf("scene_manager: crop starts outside video boundary")
 	}
+	x1 := min((*sm.crop)[2], frame.Width)
+	y1 := min((*sm.crop)[3], frame.Height)
 	dstW := x1 - x0
 	dstH := y1 - y0
 	dst := make([]byte, dstW*dstH*3)
@@ -309,43 +305,24 @@ func (sm *SceneManager) applyCrop(frame *FrameData) *FrameData {
 		dstOff := (y - y0) * dstW * 3
 		copy(dst[dstOff:dstOff+dstW*3], frame.BGR[srcOff:srcOff+dstW*3])
 	}
-	return &FrameData{Width: dstW, Height: dstH, BGR: dst}
+	return &FrameData{Width: dstW, Height: dstH, BGR: dst}, nil
 }
 
-// downscaleFrame reduces frame by an integer factor using box (area) averaging.
-// This is equivalent to cv2.resize with INTER_AREA for exact integer scale
-// factors, and avoids a CGO dependency in the root goscenedetect package.
-func (sm *SceneManager) downscaleFrame(frame *FrameData, factor int) *FrameData {
-	dstW := max(1, frame.Width/factor)
-	dstH := max(1, frame.Height/factor)
-	dst := make([]byte, dstW*dstH*3)
-	for y := 0; y < dstH; y++ {
-		for x := 0; x < dstW; x++ {
-			var sumB, sumG, sumR, count int
-			for dy := 0; dy < factor; dy++ {
-				sy := y*factor + dy
-				if sy >= frame.Height {
-					continue
-				}
-				for dx := 0; dx < factor; dx++ {
-					sx := x*factor + dx
-					if sx >= frame.Width {
-						continue
-					}
-					i := (sy*frame.Width + sx) * 3
-					sumB += int(frame.BGR[i])
-					sumG += int(frame.BGR[i+1])
-					sumR += int(frame.BGR[i+2])
-					count++
-				}
-			}
-			if count > 0 {
-				di := (y*dstW + x) * 3
-				dst[di] = byte(sumB / count)
-				dst[di+1] = byte(sumG / count)
-				dst[di+2] = byte(sumR / count)
-			}
-		}
+// downscaleFrame shrinks frame by the configured factor the way
+// PySceneDetect's decode thread does:
+//
+//	cv2.resize(frame, (max(1, round(w / factor)), max(1, round(h / factor))),
+//	           interpolation=cv2.INTER_LINEAR)
+//
+// round is Python's (half to even), and the resampling reproduces OpenCV's
+// 8-bit INTER_LINEAR arithmetic so detector scores match.
+func (sm *SceneManager) downscaleFrame(frame *FrameData) *FrameData {
+	factor := sm.downscaleFactor(frame.Width, frame.Height)
+	if !(factor > 1.0) {
+		return frame
 	}
+	dstW := max(1, int(math.RoundToEven(float64(frame.Width)/factor)))
+	dstH := max(1, int(math.RoundToEven(float64(frame.Height)/factor)))
+	dst := imgmath.ResizeLinear(frame.BGR, frame.Width, frame.Height, 3, dstW, dstH)
 	return &FrameData{Width: dstW, Height: dstH, BGR: dst}
 }

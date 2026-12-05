@@ -47,15 +47,12 @@ const (
 // Ported from scenedetect/detectors/threshold_detector.py.
 // Copyright (C) 2018 Brandon Castellano.
 type ThresholdDetector struct {
-	threshold     float64
+	threshold     float64 // truncated to an integer, as Python stores int(threshold)
 	method        ThresholdMethod
 	fadeBias      float64
 	addFinalScene bool
-
-	// min-scene-len: raw value for lazy fps-dependent resolution.
-	minSceneLenRaw any
-	minFrames      int64
-	minFramesReady bool
+	minSceneLen   psd.MinLength
+	minOutLength  psd.MinLength
 
 	stats *psd.StatsManager
 
@@ -72,7 +69,8 @@ type ThresholdDetector struct {
 
 // NewThresholdDetector creates a ThresholdDetector.
 //
-//   - threshold: average brightness threshold in [0, 255] (default 12).
+//   - threshold: average brightness threshold in [0, 255] (default 12). Any
+//     fractional part is discarded.
 //   - minSceneLen: minimum scene length as a TimecodeLike; pass 0 to disable.
 //   - fadeBias: [-1.0, 1.0]; -1 places the cut at the fade-out frame,
 //     0 at the midpoint, and +1 at the fade-in frame.
@@ -81,22 +79,41 @@ type ThresholdDetector struct {
 //     SceneManager; the processors.Processor wrapper cannot return this cut).
 //   - method: ThresholdMethodFloor (detect fade-to-black) or
 //     ThresholdMethodCeiling (detect fade-to-white).
+//   - minOutLength: minimum time in the faded-out state before a cut is
+//     added, in the same forms as minSceneLen. Shorter fades are ignored.
+//     Pass 0 to allow fades of any duration. Must not be negative.
 func NewThresholdDetector(
 	threshold float64,
 	minSceneLen any,
 	fadeBias float64,
 	addFinalScene bool,
 	method ThresholdMethod,
+	minOutLength any,
 ) (*ThresholdDetector, error) {
 	if fadeBias < -1.0 || fadeBias > 1.0 {
 		return nil, fmt.Errorf("threshold_detector: fade_bias must be in [-1.0, 1.0], got %g", fadeBias)
 	}
+	if method != ThresholdMethodFloor && method != ThresholdMethodCeiling {
+		return nil, fmt.Errorf("threshold_detector: unknown method %d", method)
+	}
+	minLen, err := psd.ParseMinLength(minSceneLen)
+	if err != nil {
+		return nil, fmt.Errorf("threshold_detector: min_scene_len: %w", err)
+	}
+	minOut, err := psd.ParseMinLength(minOutLength)
+	if err != nil {
+		return nil, fmt.Errorf("threshold_detector: min_out_length: %w", err)
+	}
+	if minOut.IsNegative() {
+		return nil, fmt.Errorf("threshold_detector: min_out_length must be non-negative")
+	}
 	return &ThresholdDetector{
-		threshold:      threshold,
-		method:         method,
-		fadeBias:       fadeBias,
-		addFinalScene:  addFinalScene,
-		minSceneLenRaw: minSceneLen,
+		threshold:     math.Trunc(threshold),
+		method:        method,
+		fadeBias:      fadeBias,
+		addFinalScene: addFinalScene,
+		minSceneLen:   minLen,
+		minOutLength:  minOut,
 	}, nil
 }
 
@@ -124,106 +141,97 @@ func (d *ThresholdDetector) isFadeOut(avg float64) bool {
 //
 // Computes the mean of all B, G, R pixel values, tracks fade-in/fade-out state
 // transitions, and emits a cut timecode when a fade-in follows a fade-out and
-// the minimum scene length has elapsed.
+// both the scene and the fade-out lasted long enough.
 func (d *ThresholdDetector) ProcessFrame(t psd.FrameTimecode, frame *psd.FrameData) ([]psd.FrameTimecode, error) {
-	// Resolve min_scene_len on first call once fps is known.
-	if !d.minFramesReady {
-		n, err := ResolveMinSceneLen(d.minSceneLenRaw, t.FrameRate())
-		if err != nil {
-			return nil, fmt.Errorf("threshold_detector: min_scene_len: %w", err)
-		}
-		d.minFrames = n
-		d.minFramesReady = true
-	}
-
-	// Python: "if self.last_scene_cut is None: self.last_scene_cut = timecode"
-	// Runs at the very top of process_frame on every call until set.
+	// Initialize last scene cut point at the beginning of the frames of interest.
 	if !d.hasLastSceneCut {
 		d.lastSceneCut = t
 		d.hasLastSceneCut = true
 	}
 
-	frameAvg := computeFrameAvg(frame)
-	d.lastAvgRGB = frameAvg
-	if d.stats != nil {
-		d.stats.SetMetrics(t.FrameNum(), map[string]float64{thresholdValueKey: frameAvg})
+	// Reuse a previously stored average (e.g. a second pass over the same
+	// StatsManager) instead of recomputing it.
+	var frameAvg float64
+	keys := []string{thresholdValueKey}
+	if d.stats != nil && d.stats.MetricsExist(t.FrameNum(), keys) {
+		frameAvg = d.stats.GetMetrics(t.FrameNum(), keys)[0]
+	} else {
+		frameAvg = computeFrameAvg(frame)
+		if d.stats != nil {
+			d.stats.SetMetrics(t.FrameNum(), map[string]float64{thresholdValueKey: frameAvg})
+		}
 	}
+	d.lastAvgRGB = frameAvg
 
 	var cuts []psd.FrameTimecode
 
 	if d.processedFrame {
 		if d.lastFadeType == "in" && d.isFadeOut(frameAvg) {
-			// Transitioned out of a bright scene — wait for the next fade-in.
+			// Just faded out of a scene, wait for next fade in.
 			d.lastFadeType = "out"
 			d.lastFadeFrame = t
 
 		} else if d.lastFadeType == "out" && !d.isFadeOut(frameAvg) {
-			// Transitioned back into a bright scene.
-			elapsed := t.FrameNum() - d.lastSceneCut.FrameNum()
-			if d.minFrames == 0 || elapsed >= d.minFrames {
-				// Position the cut between the fade-out and fade-in endpoints using
-				// fade_bias. Matches Python's frame-number arithmetic exactly:
+			// Both the scene and the fade-out must meet their minimum durations.
+			if d.minSceneLen.Met(d.lastSceneCut, t) && d.minOutLength.Met(d.lastFadeFrame, t) {
+				// Just faded into a new scene: place the split between the
+				// fade-out and fade-in using fade_bias, in frame numbers:
 				//   split = f_out + round(duration * (1 + bias) / 2)
-				// bias=-1 → split = f_out (cut at start of dark period)
-				// bias= 0 → split = midpoint
-				// bias=+1 → split = timecode (cut at first bright frame)
-				fOutFrameNum := d.lastFadeFrame.FrameNum()
-				durationFrames := t.FrameNum() - fOutFrameNum
-				splitFrameNum := fOutFrameNum + int64(math.Round(float64(durationFrames)*(1.0+d.fadeBias)/2.0))
-				splitTC, err := psd.NewFrameTimecode(splitFrameNum, t.FrameRate())
+				// round is Python's, which sends a half to the even number.
+				fOut := d.lastFadeFrame.FrameNum()
+				duration := t.FrameNum() - fOut
+				split := fOut + int64(math.RoundToEven(float64(duration)*(1.0+d.fadeBias)/2.0))
+				splitTC, err := psd.NewFrameTimecode(split, t.FrameRate())
 				if err != nil {
 					return nil, fmt.Errorf("threshold_detector: split timecode: %w", err)
 				}
 				cuts = append(cuts, splitTC)
 				d.lastSceneCut = t
 			}
-			// Transition to "in" regardless of whether min_scene_len was met —
-			// matches Python behaviour: the next fade-out/in cycle is always evaluated.
 			d.lastFadeType = "in"
 			d.lastFadeFrame = t
 		}
 	} else {
-		// First frame: initialise the fade state.
-		// Note: the brightness check here always uses FLOOR semantics, matching the
-		// Python reference implementation exactly (an intentional simplification for
-		// the initial state; subsequent transitions use the configured method).
+		// Initial state: faded out if the first frame is past the threshold for the method.
 		d.lastFadeFrame = t
-		if frameAvg < d.threshold {
+		if d.isFadeOut(frameAvg) {
 			d.lastFadeType = "out"
 		} else {
 			d.lastFadeType = "in"
 		}
-		d.processedFrame = true
 	}
+	d.processedFrame = true
 
 	return cuts, nil
 }
 
 // PostProcess implements SceneDetector.
 //
-// If addFinalScene is true and the video ended on a fade-out with sufficient
-// elapsed time, emits a cut at the fade-out frame. Mirrors Python's
+// If addFinalScene is true and the video ended on a fade-out, emits a cut at
+// the fade-out frame, provided the scene met min_scene_len and the fade-out,
+// counting the last processed frame t, met min_out_length. Mirrors Python's
 // ThresholdDetector.post_process().
 //
 // Note: this cut cannot be surfaced through the processors.Processor wrapper
 // (Close() returns only error). Use the detector directly or via SceneManager.
 func (d *ThresholdDetector) PostProcess(t psd.FrameTimecode) ([]psd.FrameTimecode, error) {
-	if !d.addFinalScene || !d.processedFrame || d.lastFadeType != "out" {
+	if !d.addFinalScene || d.lastFadeType != "out" {
 		return nil, nil
 	}
 
 	// Python: "elapsed = timecode if self.last_scene_cut is None else timecode - self.last_scene_cut"
-	var elapsed int64
-	if !d.hasLastSceneCut {
-		elapsed = t.FrameNum()
-	} else {
-		elapsed = t.FrameNum() - d.lastSceneCut.FrameNum()
+	elapsed := t.FrameNum()
+	if d.hasLastSceneCut {
+		elapsed = t.ElapsedFrames(d.lastSceneCut)
 	}
-
-	if d.minFrames == 0 || elapsed >= d.minFrames {
-		return []psd.FrameTimecode{d.lastFadeFrame}, nil
+	if !d.minSceneLen.MetFrames(elapsed, t.FrameRate()) {
+		return nil, nil
 	}
-	return nil, nil
+	// t is the last processed frame, so include it in the fade duration.
+	if !d.minOutLength.Met(d.lastFadeFrame, t.AddFrames(1)) {
+		return nil, nil
+	}
+	return []psd.FrameTimecode{d.lastFadeFrame}, nil
 }
 
 // LastAvgRGB returns the average_rgb value computed for the most recent frame.

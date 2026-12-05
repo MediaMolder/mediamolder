@@ -1187,8 +1187,8 @@ offers only the five streaming PySceneDetect detectors; `scene_change` and
 | `scene_change_content` | 27.0 | General-purpose; highest accuracy |
 | `scene_change_adaptive` | 3.0 | Action/sports; suppresses false positives on fast pans |
 | `scene_change_threshold` | 12.0 | Fade to/from black or white |
-| `scene_change_hash` | 0.395 | Robust to colour-grading and compression artefacts |
-| `scene_change_histogram` | 0.05 | Fast coarse filter; low memory |
+| `scene_change_hash` | 0.35 | Robust to colour-grading and compression artefacts |
+| `scene_change_histogram` | 0.20 | Fast coarse filter; low memory |
 | `scene_change_mc` | — (no threshold to tune) | Hard cuts, **dissolves & fades** with start/end bounds; robust to fast pans ([details](scene-detection.md#the-motion-compensated-detector-scene_change_mc)) |
 
 #### Wiring rules for scene detector nodes
