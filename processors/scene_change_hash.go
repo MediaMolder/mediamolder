@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/MediaMolder/MediaMolder/av"
 	psd "github.com/MediaMolder/MediaMolder/go_scene_detect"
 	"github.com/MediaMolder/MediaMolder/go_scene_detect/detectors"
-	"github.com/MediaMolder/MediaMolder/av"
 )
 
 // SceneChangeHash detects scene changes using PySceneDetect's HashDetector.
@@ -22,10 +22,10 @@ import (
 //
 // Params:
 //
-//	"threshold":     float64 — normalised Hamming distance in [0,1] (default 0.395)
-//	"size":          int     — hash dimension; hash is size×size bits (default 16)
+//	"threshold":     float64 — normalised Hamming distance in [0,1] (default 0.35)
+//	"size":          int     — hash dimension; hash is size×size bits (default 8)
 //	"lowpass":       int     — resize factor; frame resized to (size*lowpass)² (default 2)
-//	"min_scene_len": int/float64/string — min frames or duration like "0.6s" (default 15)
+//	"min_scene_len": int/string — frames (15) or a duration ("0.6s"); default 15. A fractional number is seconds.
 //	"frame_rate":    float64 — stream frame rate; auto-detected from the input stream when omitted (default 25.0 if unknown)
 type SceneChangeHash struct {
 	hook      fileWriteHook
@@ -34,8 +34,8 @@ type SceneChangeHash struct {
 }
 
 func (p *SceneChangeHash) Init(params map[string]any) error {
-	threshold := 0.395
-	size := 16
+	threshold := 0.35
+	size := 8
 	lowpass := 2
 	var minSceneLen any = 15
 	p.frameRate = 25.0
@@ -67,7 +67,11 @@ func (p *SceneChangeHash) Init(params map[string]any) error {
 			}
 			lowpass = n
 		case "min_scene_len":
-			minSceneLen = v
+			l, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_hash: min_scene_len: %w", err)
+			}
+			minSceneLen = l
 		case "frame_rate":
 			f, ok := numToFloat64(v)
 			if !ok {

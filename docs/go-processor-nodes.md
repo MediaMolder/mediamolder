@@ -370,6 +370,7 @@ See [docs/scene-detection.md](scene-detection.md#scene_change_threshold) for ful
 | `min_scene_len` | int/string | 15 | Min scene length |
 | `method` | string | `"floor"` | `"floor"` = fade to black; `"ceiling"` = fade to white |
 | `fade_bias` | float64 | 0.0 | −1 = start of fade-out, +1 = start of fade-in, 0 = midpoint |
+| `min_out_length` | int/string | 0 | Min time faded out before a cut is added; shorter fades are ignored |
 | `add_final_scene` | bool | false | Always emit a cut at the last frame |
 | `frame_rate` | float64 | 25.0 | Stream frame rate |
 
@@ -391,9 +392,9 @@ See [docs/scene-detection.md](scene-detection.md#scene_change_hash) for full det
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `threshold` | float64 | 0.395 | Normalised Hamming distance (0–1) |
+| `threshold` | float64 | 0.35 | Normalised Hamming distance (0–1) |
 | `min_scene_len` | int/string | 15 | Min scene length |
-| `size` | int | 16 | DCT low-frequency block edge length |
+| `size` | int | 8 | DCT low-frequency block edge length |
 | `lowpass` | int | 2 | Resize multiplier (`size × lowpass` pixels per side) |
 | `frame_rate` | float64 | 25.0 | Stream frame rate |
 
@@ -402,7 +403,7 @@ See [docs/scene-detection.md](scene-detection.md#scene_change_hash) for full det
   "id": "detect",
   "type": "go_processor",
   "processor": "scene_change_hash",
-  "params": { "threshold": 0.395, "size": 16, "lowpass": 2 }
+  "params": { "threshold": 0.35, "size": 8, "lowpass": 2 }
 }
 ```
 
@@ -415,9 +416,9 @@ See [docs/scene-detection.md](scene-detection.md#scene_change_histogram) for ful
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `threshold` | float64 | 0.05 | Histogram divergence (1 − Pearson correlation) |
+| `threshold` | float64 | 0.20 | Histogram divergence (1 − Pearson correlation) |
 | `min_scene_len` | int/string | 15 | Min scene length |
-| `bins` | int | 256 | Number of histogram bins |
+| `bins` | int | 128 | Number of histogram bins |
 | `frame_rate` | float64 | 25.0 | Stream frame rate |
 
 ```json
@@ -425,7 +426,7 @@ See [docs/scene-detection.md](scene-detection.md#scene_change_histogram) for ful
   "id": "detect",
   "type": "go_processor",
   "processor": "scene_change_histogram",
-  "params": { "threshold": 0.05, "bins": 256 }
+  "params": { "threshold": 0.2, "bins": 128 }
 }
 ```
 

@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/MediaMolder/MediaMolder/av"
 	psd "github.com/MediaMolder/MediaMolder/go_scene_detect"
 	"github.com/MediaMolder/MediaMolder/go_scene_detect/detectors"
-	"github.com/MediaMolder/MediaMolder/av"
 )
 
 // SceneChangeContent detects scene changes using PySceneDetect's ContentDetector.
@@ -23,10 +23,10 @@ import (
 // Params:
 //
 //	"threshold":     float64 — cut trigger score (default 27.0)
-//	"min_scene_len": int/float64/string — min frames or duration like "0.6s" (default 15)
+//	"min_scene_len": int/string — frames (15) or a duration ("0.6s"); default 15. A fractional number is seconds.
 //	"luma_only":     bool    — use luma-only weights; default false
 //	"filter_mode":   string  — "merge" (default) or "suppress"
-//	"kernel_size":   int     — dilation kernel size; 0 = auto (default)
+//	"kernel_size":   int     — dilation kernel size, odd and >= 3; 0 = auto (default)
 //	"frame_rate":    float64 — stream frame rate; auto-detected from the input stream when omitted (default 25.0 if unknown)
 type SceneChangeContent struct {
 	hook      fileWriteHook
@@ -57,7 +57,11 @@ func (p *SceneChangeContent) Init(params map[string]any) error {
 			}
 			threshold = f
 		case "min_scene_len":
-			minSceneLen = v
+			l, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_content: min_scene_len: %w", err)
+			}
+			minSceneLen = l
 		case "luma_only":
 			b, ok := v.(bool)
 			if !ok {
@@ -151,6 +155,27 @@ func (p *SceneChangeContent) Close() error {
 
 func init() {
 	Register("scene_change_content", func() Processor { return &SceneChangeContent{} })
+}
+
+// sceneLengthParam normalises a min_scene_len / min_out_length param for the
+// PySceneDetect detectors, which read an integer as frames and a float as
+// seconds. JSON has one number type, so a param of 15 arrives as float64(15):
+// whole numbers are therefore frames, and only a fractional number is
+// seconds. Strings ("15", "0.6s", "00:00:00.600") pass through unchanged.
+func sceneLengthParam(v any) (any, error) {
+	switch n := v.(type) {
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("must be finite, got %v", n)
+		}
+		if n == math.Trunc(n) && math.Abs(n) < 1<<53 {
+			return int64(n), nil
+		}
+		return n, nil
+	case int, int64, string:
+		return v, nil
+	}
+	return nil, fmt.Errorf("must be a number or string, got %T", v)
 }
 
 // numToFloat64 converts common numeric types to float64.

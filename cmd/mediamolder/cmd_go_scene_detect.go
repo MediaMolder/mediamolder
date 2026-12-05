@@ -22,6 +22,7 @@ package main
 //	--format <fmt>        output format: jsonl (default), csv, timecodes
 //	--stats <path>        write per-frame statistics CSV to this file
 //	--downscale <n>       downscale factor: 0=auto (default), 1=disabled, N=N×
+//	--opencv-build <b>    OpenCV build whose arithmetic to reproduce: generic (default), arm64
 
 import (
 	"context"
@@ -32,9 +33,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/MediaMolder/MediaMolder/av"
 	psd "github.com/MediaMolder/MediaMolder/go_scene_detect"
 	"github.com/MediaMolder/MediaMolder/go_scene_detect/detectors"
-	"github.com/MediaMolder/MediaMolder/av"
 )
 
 func cmdGoSceneDetect(args []string) error {
@@ -54,6 +55,7 @@ Flags:
   --format <fmt>        Output format: jsonl (default), csv, timecodes
   --stats <path>        Write per-frame statistics CSV to this file
   --downscale <n>       Downscale factor: 0=auto (default), 1=disabled, N=N×
+  --opencv-build <b>    Reproduce PySceneDetect on this OpenCV build: generic (default; x86-64), arm64 (OpenCV 5.0 on AArch64)
 
 `)
 	}
@@ -74,6 +76,8 @@ Flags:
 		"write per-frame statistics CSV to this file")
 	downscaleFlag := fs.Int("downscale", 0,
 		"downscale factor: 0=auto, 1=disabled, N=N×")
+	buildFlag := fs.String("opencv-build", "generic",
+		"OpenCV build whose arithmetic to reproduce: generic, arm64")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -138,6 +142,13 @@ Flags:
 
 	// ── Create scene manager ────────────────────────────────────────────────
 	sm := psd.NewSceneManager(stats)
+	switch *buildFlag {
+	case "generic":
+	case "arm64":
+		sm.SetOpenCVBuild(psd.OpenCVARM64)
+	default:
+		return fmt.Errorf("go-scene-detect: unknown --opencv-build %q (generic, arm64)", *buildFlag)
+	}
 	if *downscaleFlag > 0 {
 		if err := sm.SetDownscale(*downscaleFlag); err != nil {
 			return err
@@ -289,40 +300,44 @@ func pysdDecode(
 	}
 }
 
-// pysdCreateDetector constructs the requested SceneDetector.
-// threshold==0 means "use the detector's own default".
+// pysdCreateDetector constructs the requested SceneDetector with PySceneDetect's
+// default parameters. threshold==0 means "use the detector's own default".
 func pysdCreateDetector(name string, threshold float64, lumaOnly bool, minSceneLen any) (psd.SceneDetector, error) {
+	weights := detectors.DefaultContentWeights
+	if lumaOnly {
+		weights = detectors.LumaOnlyWeights
+	}
 	switch name {
 	case "content":
 		t := 27.0
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewContentDetector(t, minSceneLen, detectors.DefaultContentWeights, 0, psd.FlashFilterModeMerge)
+		return detectors.NewContentDetector(t, minSceneLen, weights, 0, psd.FlashFilterModeMerge)
 	case "adaptive":
 		t := 3.0
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewAdaptiveDetector(t, minSceneLen, 2, 15.0, detectors.DefaultContentWeights, lumaOnly, -1)
+		return detectors.NewAdaptiveDetector(t, minSceneLen, 2, 15.0, weights, lumaOnly, 0)
 	case "threshold":
 		t := 12.0
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewThresholdDetector(t, minSceneLen, 0.0, false, detectors.ThresholdMethodFloor)
+		return detectors.NewThresholdDetector(t, minSceneLen, 0.0, false, detectors.ThresholdMethodFloor, 0)
 	case "hash":
-		t := 0.395
+		t := 0.35
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewHashDetector(t, minSceneLen, 16, 2)
+		return detectors.NewHashDetector(t, minSceneLen, 8, 2)
 	case "histogram":
-		t := 0.05
+		t := 0.20
 		if threshold != 0 {
 			t = threshold
 		}
-		return detectors.NewHistogramDetector(t, 256, minSceneLen)
+		return detectors.NewHistogramDetector(t, 128, minSceneLen)
 	default:
 		return nil, fmt.Errorf("unknown detector %q (want: content, adaptive, threshold, hash, histogram)", name)
 	}

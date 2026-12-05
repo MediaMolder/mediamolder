@@ -14,65 +14,65 @@ package imgmath
 
 import "math"
 
-// Calc builds a normalized 256-bin histogram of a GRAY8 pixel plane.
-// The returned slice has length 256 and sums to 1.0 (unless data is empty).
+// CalcHist builds a bins-bin histogram of a GRAY8 plane over the range
+// [0, 256) and normalises it to unit L2 norm in float32.
 //
 // Equivalent to:
 //
-//	h = cv2.calcHist([channel], [0], None, [256], [0, 256])
+//	h = cv2.calcHist([channel], [0], None, [bins], [0, 256])
 //	h = cv2.normalize(h, h).flatten()
-func Calc(gray []byte) []float64 {
-	hist := make([]float64, 256)
-	for _, v := range gray {
-		hist[v]++
+func CalcHist(gray []byte, bins int) []float32 {
+	hist := make([]float32, bins)
+	if bins <= 0 {
+		return hist
 	}
-	total := float64(len(gray))
-	if total > 0 {
-		for i := range hist {
-			hist[i] /= total
-		}
+	counts := make([]int, bins)
+	for _, v := range gray {
+		// cvFloor(v * bins/256.0): exact in integers.
+		counts[int(v)*bins/256]++
+	}
+	var sumSq float64
+	for _, c := range counts {
+		sumSq += float64(c) * float64(c)
+	}
+	// cv::normalize(NORM_L2, alpha=1): scale = 1/norm, applied in float32.
+	var scale float32
+	if norm := math.Sqrt(sumSq); norm > 2.220446049250313e-16 {
+		scale = float32(1 / norm)
+	}
+	for i, c := range counts {
+		hist[i] = float32(c) * scale
 	}
 	return hist
 }
 
-// Correlation computes the Pearson correlation coefficient between two
-// normalized histograms. Returns a value in [–1, 1] where 1 means
-// identical distributions.
+// CompareHistCorrel returns the correlation between two histograms, as
+// cv2.compareHist(h1, h2, cv2.HISTCMP_CORREL) computes it:
 //
-// Equivalent to cv2.compareHist(h1, h2, cv2.HISTCMP_CORREL).
+//	num    = Σ h1·h2 − (Σh1)(Σh2)/N
+//	denom² = (Σ h1² − (Σh1)²/N) · (Σ h2² − (Σh2)²/N)
+//	result = num / sqrt(denom²), or 1 when denom² is ~0
 //
-// Formula (OpenCV definition):
-//
-//	d(H1,H2) = Σ(H1ᵢ − H̄1)(H2ᵢ − H̄2) / sqrt(Σ(H1ᵢ − H̄1)² · Σ(H2ᵢ − H̄2)²)
-//
-// where H̄k = (1/N) Σ Hkᵢ.
-func Correlation(h1, h2 []float64) float64 {
+// Two flat histograms therefore compare as identical (1), not as unrelated.
+func CompareHistCorrel(h1, h2 []float32) float64 {
 	n := len(h1)
 	if n == 0 || len(h2) != n {
 		return 0
 	}
-
-	var m1, m2 float64
+	var s1, s2, s11, s12, s22 float64
 	for i := 0; i < n; i++ {
-		m1 += h1[i]
-		m2 += h2[i]
+		a, b := float64(h1[i]), float64(h2[i])
+		s12 += float64(a * b)
+		s1 += a
+		s11 += float64(a * a)
+		s2 += b
+		s22 += float64(b * b)
 	}
-	fN := float64(n)
-	m1 /= fN
-	m2 /= fN
-
-	var num, d1sq, d2sq float64
-	for i := 0; i < n; i++ {
-		a := h1[i] - m1
-		b := h2[i] - m2
-		num += a * b
-		d1sq += a * a
-		d2sq += b * b
+	scale := 1 / float64(n)
+	num := s12 - float64(s1*s2*scale)
+	denom2 := (s11 - float64(s1*s1*scale)) * (s22 - float64(s2*s2*scale))
+	if math.Abs(denom2) > 2.220446049250313e-16 {
+		return num / math.Sqrt(denom2)
 	}
-
-	denom := math.Sqrt(d1sq * d2sq)
-	if denom == 0 {
-		return 0
-	}
-	return num / denom
+	return 1
 }

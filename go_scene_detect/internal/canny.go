@@ -12,134 +12,182 @@
 
 package imgmath
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // EstimatedKernelSize returns the morphological dilation kernel size for a
 // frame of dimensions w×h.
 //
-// Ported from PySceneDetect ContentDetector._estimated_kernel_size():
+// Ported from PySceneDetect content_detector._estimated_kernel_size():
 //
-//	round(4 + sqrt(w*h) / 192)
+//	size = 4 + round(sqrt(w*h) / 192); if size is even, size += 1
 //
-// The returned value k is used to construct a k×k rectangular kernel.
-// Returns at least 1.
+// where round is Python's (half to even). The returned value k is used to
+// construct a k×k rectangular kernel.
 func EstimatedKernelSize(w, h int) int {
-	k := int(math.Round(4.0 + math.Sqrt(float64(w*h))/192.0))
-	if k < 1 {
-		k = 1
-	}
+	k := 4 + int(math.RoundToEven(math.Sqrt(float64(w*h))/192.0))
 	if k%2 == 0 {
-		k++ // Python: "if size % 2 == 0: size += 1"
+		k++
 	}
 	return k
 }
 
-// Canny applies the Canny edge-detection algorithm to a grayscale (GRAY8)
-// image. Returns a binary edge map where edge pixels are 255 and all others
-// are 0. Equivalent to cv2.Canny(gray, lowThresh, highThresh).
-//
-// Steps: Sobel 3×3 gradient → gradient magnitude (L2) → non-maximum
-// suppression → double-threshold hysteresis.
-//
-// If autoThreshold is true, lowThresh and highThresh are ignored and instead
-// computed from the median pixel value (sigma = 0.33) as PySceneDetect does:
-//
-//	low  = max(0,   (1 - 0.33) * median)
-//	high = min(255, (1 + 0.33) * median)
-func Canny(gray []byte, w, h int, lowThresh, highThresh float64, autoThreshold bool) []byte {
-	if autoThreshold {
-		med := medianByte(gray)
-		lowThresh = math.Max(0, (1.0-0.33)*float64(med))
-		highThresh = math.Min(255, (1.0+0.33)*float64(med))
+// DetectEdges ports ContentDetector._detect_edges: Canny thresholds derived
+// from the median of the luma plane (sigma = 1/3, truncated to integers),
+// followed by dilation with a kernelSize×kernelSize kernel.
+func DetectEdges(lum []byte, w, h, kernelSize int) []byte {
+	// A variable, not a constant: 1.0-sigma must round like Python's float
+	// arithmetic, which differs from the exact constant 2/3 by one ulp.
+	var sigma float64 = 1.0 / 3.0
+	median := Median(lum)
+	low := int(math.Max(0, (1.0-sigma)*median))
+	high := int(math.Min(255, (1.0+sigma)*median))
+	return Dilate(Canny(lum, w, h, low, high), w, h, kernelSize)
+}
+
+// Median returns numpy.median(data) for a byte plane: the middle value, or
+// the mean of the two middle values when the length is even.
+func Median(data []byte) float64 {
+	n := len(data)
+	if n == 0 {
+		return 0
 	}
-
-	// Compute Sobel gradients.
-	gx := make([]float64, w*h)
-	gy := make([]float64, w*h)
-	mag := make([]float64, w*h)
-	for y := 1; y < h-1; y++ {
-		for x := 1; x < w-1; x++ {
-			// 3×3 Sobel (horizontal / vertical)
-			p00 := float64(gray[(y-1)*w+(x-1)])
-			p01 := float64(gray[(y-1)*w+x])
-			p02 := float64(gray[(y-1)*w+(x+1)])
-			p10 := float64(gray[y*w+(x-1)])
-			p12 := float64(gray[y*w+(x+1)])
-			p20 := float64(gray[(y+1)*w+(x-1)])
-			p21 := float64(gray[(y+1)*w+x])
-			p22 := float64(gray[(y+1)*w+(x+1)])
-
-			dx := -p00 + p02 - 2*p10 + 2*p12 - p20 + p22
-			dy := -p00 - 2*p01 - p02 + p20 + 2*p21 + p22
-
-			gx[y*w+x] = dx
-			gy[y*w+x] = dy
-			mag[y*w+x] = math.Sqrt(dx*dx + dy*dy)
-		}
+	var hist [256]int
+	for _, v := range data {
+		hist[v]++
 	}
-
-	// Non-maximum suppression.
-	nms := make([]float64, w*h)
-	for y := 1; y < h-1; y++ {
-		for x := 1; x < w-1; x++ {
-			idx := y*w + x
-			m := mag[idx]
-			angle := math.Atan2(gy[idx], gx[idx]) * 180 / math.Pi
-			if angle < 0 {
-				angle += 180
-			}
-
-			var q, r float64
-			switch {
-			case (0 <= angle && angle < 22.5) || (157.5 <= angle && angle <= 180):
-				q = mag[y*w+(x+1)]
-				r = mag[y*w+(x-1)]
-			case 22.5 <= angle && angle < 67.5:
-				q = mag[(y+1)*w+(x-1)]
-				r = mag[(y-1)*w+(x+1)]
-			case 67.5 <= angle && angle < 112.5:
-				q = mag[(y+1)*w+x]
-				r = mag[(y-1)*w+x]
-			default: // 112.5–157.5
-				q = mag[(y-1)*w+(x-1)]
-				r = mag[(y+1)*w+(x+1)]
-			}
-			if m >= q && m >= r {
-				nms[idx] = m
+	// kth returns the k-th smallest value (0-based).
+	kth := func(k int) float64 {
+		cum := 0
+		for i, c := range hist {
+			cum += c
+			if cum > k {
+				return float64(i)
 			}
 		}
+		return 255
 	}
+	if n%2 == 1 {
+		return kth(n / 2)
+	}
+	return (kth(n/2-1) + kth(n/2)) / 2
+}
 
-	// Double-threshold classification.
-	const strong byte = 255
-	const weak byte = 128
+// Canny applies the Canny edge detector to a GRAY8 image and returns a binary
+// edge map (255 = edge, 0 = not). It is a port of OpenCV's cv::Canny with its
+// defaults, as called by cv2.Canny(gray, low, high): a 3×3 Sobel with
+// replicated borders, the L1 gradient magnitude |dx|+|dy|, integer
+// non-maximum suppression, and hysteresis that follows weak edges
+// transitively from every strong one.
+func Canny(gray []byte, w, h, low, high int) []byte {
 	out := make([]byte, w*h)
-	for i, m := range nms {
-		if m >= highThresh {
-			out[i] = strong
-		} else if m >= lowThresh {
-			out[i] = weak
+	if w <= 0 || h <= 0 || len(gray) != w*h {
+		return out
+	}
+	if low > high {
+		low, high = high, low
+	}
+
+	// Sobel derivatives, BORDER_REPLICATE.
+	dx := make([]int32, w*h)
+	dy := make([]int32, w*h)
+	// mag is padded by one zero pixel on every side.
+	mw := w + 2
+	mag := make([]int32, mw*(h+2))
+	for y := 0; y < h; y++ {
+		ym, yp := max(y-1, 0), min(y+1, h-1)
+		for x := 0; x < w; x++ {
+			xm, xp := max(x-1, 0), min(x+1, w-1)
+			p00, p01, p02 := int32(gray[ym*w+xm]), int32(gray[ym*w+x]), int32(gray[ym*w+xp])
+			p10, p12 := int32(gray[y*w+xm]), int32(gray[y*w+xp])
+			p20, p21, p22 := int32(gray[yp*w+xm]), int32(gray[yp*w+x]), int32(gray[yp*w+xp])
+			gx := (p02 + 2*p12 + p22) - (p00 + 2*p10 + p20)
+			gy := (p20 + 2*p21 + p22) - (p00 + 2*p01 + p02)
+			dx[y*w+x], dy[y*w+x] = gx, gy
+			mag[(y+1)*mw+x+1] = abs32(gx) + abs32(gy)
 		}
 	}
 
-	// Hysteresis: promote weak pixels connected to strong pixels (8-connectivity).
-	for y := 1; y < h-1; y++ {
-		for x := 1; x < w-1; x++ {
-			if out[y*w+x] != weak {
+	// edgeMap values: 0 = might be an edge, 1 = not an edge, 2 = edge.
+	// The one-pixel border is 1 so the flood fill needs no bounds checks.
+	edgeMap := make([]byte, mw*(h+2))
+	for i := range edgeMap {
+		edgeMap[i] = 1
+	}
+	var stack []int
+
+	const (
+		cannyShift = 15
+		tg22       = 13573 // tan(22.5°) * 2^15
+	)
+	for y := 0; y < h; y++ {
+		row := (y + 1) * mw
+		for x := 0; x < w; x++ {
+			i := row + x + 1
+			m := mag[i]
+			if m <= int32(low) {
 				continue
 			}
-			if out[(y-1)*w+(x-1)] == strong || out[(y-1)*w+x] == strong ||
-				out[(y-1)*w+(x+1)] == strong || out[y*w+(x-1)] == strong ||
-				out[y*w+(x+1)] == strong || out[(y+1)*w+(x-1)] == strong ||
-				out[(y+1)*w+x] == strong || out[(y+1)*w+(x+1)] == strong {
-				out[y*w+x] = strong
+			xs, ys := dx[y*w+x], dy[y*w+x]
+			ax := abs32(xs)
+			ay := abs32(ys) << cannyShift
+			tg22x := ax * tg22
+
+			var isMax bool
+			switch {
+			case ay < tg22x: // horizontal gradient
+				isMax = m > mag[i-1] && m >= mag[i+1]
+			case ay > tg22x+(ax<<(cannyShift+1)): // vertical gradient
+				isMax = m > mag[i-mw] && m >= mag[i+mw]
+			default: // diagonal
+				s := 1
+				if (xs ^ ys) < 0 {
+					s = -1
+				}
+				isMax = m > mag[i-mw-s] && m > mag[i+mw+s]
+			}
+			if !isMax {
+				continue
+			}
+			if m > int32(high) {
+				edgeMap[i] = 2
+				stack = append(stack, i)
 			} else {
-				out[y*w+x] = 0
+				edgeMap[i] = 0
 			}
 		}
 	}
 
+	// Hysteresis: grow from strong pixels through connected candidates.
+	neighbours := [8]int{-mw - 1, -mw, -mw + 1, -1, 1, mw - 1, mw, mw + 1}
+	for len(stack) > 0 {
+		i := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, d := range neighbours {
+			if j := i + d; edgeMap[j] == 0 {
+				edgeMap[j] = 2
+				stack = append(stack, j)
+			}
+		}
+	}
+
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if edgeMap[(y+1)*mw+x+1] == 2 {
+				out[y*w+x] = 255
+			}
+		}
+	}
 	return out
+}
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // Dilate applies morphological dilation to img with a kernelSize×kernelSize
@@ -147,53 +195,35 @@ func Canny(gray []byte, w, h int, lowThresh, highThresh float64, autoThreshold b
 //
 //	cv2.dilate(img, numpy.ones((kernelSize, kernelSize), numpy.uint8))
 //
-// Each output pixel is the maximum of all input pixels within the window.
+// Each output pixel is the maximum of all input pixels within the window;
+// pixels outside the image are ignored, as with OpenCV's default border.
 func Dilate(img []byte, w, h, kernelSize int) []byte {
 	if kernelSize <= 1 {
-		out := make([]byte, len(img))
-		copy(out, img)
-		return out
+		return slices.Clone(img)
 	}
-	half := kernelSize / 2
+	// A square kernel is separable: take the row maximum, then the column
+	// maximum. The anchor is the kernel centre (kernelSize/2), so an even
+	// kernel reaches one pixel further left/up than right/down.
+	before, after := kernelSize/2, kernelSize-1-kernelSize/2
+	tmp := make([]byte, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var m byte
+			for xx := max(0, x-before); xx <= min(w-1, x+after); xx++ {
+				m = max(m, img[y*w+xx])
+			}
+			tmp[y*w+x] = m
+		}
+	}
 	out := make([]byte, w*h)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			var maxVal byte
-			for ky := -half; ky <= half; ky++ {
-				yy := y + ky
-				if yy < 0 || yy >= h {
-					continue
-				}
-				for kx := -half; kx <= half; kx++ {
-					xx := x + kx
-					if xx < 0 || xx >= w {
-						continue
-					}
-					if v := img[yy*w+xx]; v > maxVal {
-						maxVal = v
-					}
-				}
+			var m byte
+			for yy := max(0, y-before); yy <= min(h-1, y+after); yy++ {
+				m = max(m, tmp[yy*w+x])
 			}
-			out[y*w+x] = maxVal
+			out[y*w+x] = m
 		}
 	}
 	return out
-}
-
-// medianByte returns the median value of a byte slice. Uses a histogram-based
-// O(n) algorithm so it is non-destructive and suitable for large pixel planes.
-func medianByte(data []byte) byte {
-	var hist [256]int
-	for _, v := range data {
-		hist[v]++
-	}
-	mid := (len(data) + 1) / 2
-	cum := 0
-	for i, c := range hist {
-		cum += c
-		if cum >= mid {
-			return byte(i)
-		}
-	}
-	return 255
 }

@@ -396,6 +396,7 @@ mediamolder go-scene-detect [flags] <input>
 | `--format` | `jsonl` | Output format: `jsonl`, `csv`, or `timecodes` |
 | `--stats` | _(none)_ | Write per-frame detector statistics to a CSV file |
 | `--downscale` | `0` (auto) | Downscale factor: `0` = auto (based on frame width), `1` = disabled, `N` = N× |
+| `--opencv-build` | `generic` | Reproduce PySceneDetect on this OpenCV build: `generic` (x86-64) or `arm64` (OpenCV 5.0 on AArch64). See [Matching PySceneDetect](../go_scene_detect/README.md#matching-pyscenedetect) |
 
 **Quick examples:**
 
@@ -1187,8 +1188,8 @@ offers only the five streaming PySceneDetect detectors; `scene_change` and
 | `scene_change_content` | 27.0 | General-purpose; highest accuracy |
 | `scene_change_adaptive` | 3.0 | Action/sports; suppresses false positives on fast pans |
 | `scene_change_threshold` | 12.0 | Fade to/from black or white |
-| `scene_change_hash` | 0.395 | Robust to colour-grading and compression artefacts |
-| `scene_change_histogram` | 0.05 | Fast coarse filter; low memory |
+| `scene_change_hash` | 0.35 | Robust to colour-grading and compression artefacts |
+| `scene_change_histogram` | 0.20 | Fast coarse filter; low memory |
 | `scene_change_mc` | — (no threshold to tune) | Hard cuts, **dissolves & fades** with start/end bounds; robust to fast pans ([details](scene-detection.md#the-motion-compensated-detector-scene_change_mc)) |
 
 #### Wiring rules for scene detector nodes

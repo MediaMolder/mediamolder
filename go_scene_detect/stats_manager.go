@@ -117,6 +117,23 @@ func (s *StatsManager) MetricsExist(frameNum int64, keys []string) bool {
 	return true
 }
 
+// ToMap returns a copy of all stored metrics, keyed by zero-based frame number
+// and then by metric name. Unlike SaveToCSV it needs no file and includes
+// every frame that has any metric.
+//
+// Ported from scenedetect/stats_manager.py, StatsManager.to_dict.
+func (s *StatsManager) ToMap() map[int64]map[string]float64 {
+	out := make(map[int64]map[string]float64, len(s.metrics))
+	for fn, m := range s.metrics {
+		c := make(map[string]float64, len(m))
+		for k, v := range m {
+			c[k] = v
+		}
+		out[fn] = c
+	}
+	return out
+}
+
 // IsSaveRequired reports whether metrics have been written since the last
 // successful call to SaveToCSV or SaveToJSONL.
 func (s *StatsManager) IsSaveRequired() bool { return s.dirty }

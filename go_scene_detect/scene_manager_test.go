@@ -9,6 +9,7 @@
 package goscenedetect
 
 import (
+	"bytes"
 	"context"
 	"testing"
 )
@@ -40,7 +41,7 @@ func (d *fakeDetector) GetMetrics() []string     { return nil }
 func (d *fakeDetector) EventBufferLength() int64 { return 0 }
 
 // makeFD returns a minimal 8×8 BGR24 FrameData, small enough that
-// resolveDownscale returns factor=1 (no CGO resize needed).
+// no downscale is applied.
 func makeFD() *FrameData {
 	return &FrameData{Width: 8, Height: 8, BGR: make([]byte, 8*8*3)}
 }
@@ -257,4 +258,162 @@ func TestSceneManager_StatsManagerIntegration(t *testing.T) {
 	}
 	_ = md
 	_ = stats
+}
+
+// sizeRecorder records the dimensions of every frame a detector receives.
+type sizeRecorder struct {
+	fakeDetector
+	w, h int
+	bgr  []byte
+}
+
+func (d *sizeRecorder) ProcessFrame(_ FrameTimecode, f *FrameData) ([]FrameTimecode, error) {
+	d.w, d.h, d.bgr = f.Width, f.Height, f.BGR
+	return nil, nil
+}
+
+func detectOne(t *testing.T, sm *SceneManager, w, h int) (*sizeRecorder, error) {
+	t.Helper()
+	rec := &sizeRecorder{}
+	sm.AddDetector(rec)
+	bgr := make([]byte, w*h*3)
+	for i := range bgr {
+		bgr[i] = 77
+	}
+	ch := make(chan FrameImg, 1)
+	tc, _ := NewFrameTimecode(0, 25)
+	ch <- FrameImg{Timecode: tc, Data: &FrameData{Width: w, Height: h, BGR: bgr}}
+	close(ch)
+	_, err := sm.DetectScenes(context.Background(), ch)
+	return rec, err
+}
+
+// Auto-downscale divides by max(w, h)/256 as a float and rounds each
+// dimension, so the larger one lands on exactly 256.
+func TestSceneManager_AutoDownscaleSize(t *testing.T) {
+	cases := []struct{ w, h, wantW, wantH int }{
+		{1920, 1080, 256, 144},
+		{1080, 1920, 144, 256}, // portrait: the height drives the factor
+		{480, 270, 256, 144},
+		{1280, 720, 256, 144},
+		{720, 576, 256, 205}, // 204.8 → 205
+		{640, 100, 256, 40},
+		{256, 144, 256, 144}, // factor 1: untouched
+		{200, 100, 200, 100}, // below the minimum width: untouched
+	}
+	for _, c := range cases {
+		rec, err := detectOne(t, NewSceneManager(nil), c.w, c.h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.w != c.wantW || rec.h != c.wantH {
+			t.Errorf("%dx%d → %dx%d, want %dx%d", c.w, c.h, rec.w, rec.h, c.wantW, c.wantH)
+		}
+		if len(rec.bgr) != rec.w*rec.h*3 {
+			t.Errorf("%dx%d: buffer length %d", c.w, c.h, len(rec.bgr))
+		}
+		for _, v := range rec.bgr {
+			if v != 77 {
+				t.Fatalf("%dx%d: uniform frame changed value to %d", c.w, c.h, v)
+			}
+		}
+	}
+}
+
+func TestSceneManager_FixedDownscale(t *testing.T) {
+	sm := NewSceneManager(nil)
+	if err := sm.SetDownscale(3); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := detectOne(t, sm, 100, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// round(33.33) = 33, round(16.67) = 17.
+	if rec.w != 33 || rec.h != 17 {
+		t.Errorf("got %dx%d, want 33x17", rec.w, rec.h)
+	}
+
+	sm = NewSceneManager(nil)
+	sm.SetAutoDownscale(false) // factor stays 1
+	rec, _ = detectOne(t, sm, 1920, 1080)
+	if rec.w != 1920 || rec.h != 1080 {
+		t.Errorf("downscale off: got %dx%d", rec.w, rec.h)
+	}
+}
+
+func TestSceneManager_Crop(t *testing.T) {
+	sm := NewSceneManager(nil)
+	sm.SetAutoDownscale(false)
+	// Inclusive corners, given in either order; ends outside are clipped.
+	if err := sm.SetCrop(CropRegion{150, 80, 10, 20}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := detectOne(t, sm, 100, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.w != 90 || rec.h != 30 {
+		t.Errorf("got %dx%d, want 90x30", rec.w, rec.h)
+	}
+
+	sm = NewSceneManager(nil)
+	if err := sm.SetCrop(CropRegion{100, 0, 120, 10}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := detectOne(t, sm, 100, 50); err == nil {
+		t.Error("crop starting outside the frame: expected an error")
+	}
+}
+
+// buildDetector records the OpenCV build a SceneManager hands it.
+type buildDetector struct {
+	fakeDetector
+	build OpenCVBuild
+	calls int
+}
+
+func (d *buildDetector) SetOpenCVBuild(b OpenCVBuild) { d.build, d.calls = b, d.calls+1 }
+
+// The build set on the manager reaches detectors added before and after.
+func TestSceneManager_SetOpenCVBuildReachesDetectors(t *testing.T) {
+	sm := NewSceneManager(nil)
+	before := &buildDetector{}
+	sm.AddDetector(before)
+	if before.calls != 0 {
+		t.Fatalf("a detector was given a build before one was chosen")
+	}
+	sm.SetOpenCVBuild(OpenCVARM64)
+	after := &buildDetector{}
+	sm.AddDetector(after)
+	sm.AddDetector(newFakeDetector()) // one that does not take a build
+	if before.build != OpenCVARM64 || after.build != OpenCVARM64 {
+		t.Errorf("builds = %v, %v, want OpenCVARM64 for both", before.build, after.build)
+	}
+}
+
+// OpenCV 5.0 on AArch64 resizes a frame that shrinks by up to 3× with other
+// arithmetic, so the downscaled pixels must follow the chosen build. A frame
+// that shrinks by more takes the same path on every build.
+func TestSceneManager_OpenCVBuildChangesSmallFrameDownscale(t *testing.T) {
+	frame := func(w, h int) *FrameData {
+		bgr := make([]byte, w*h*3)
+		seed := uint32(1)
+		for i := range bgr {
+			seed = seed*1664525 + 1013904223
+			bgr[i] = byte(seed >> 24)
+		}
+		return &FrameData{Width: w, Height: h, BGR: bgr}
+	}
+	generic, arm := NewSceneManager(nil), NewSceneManager(nil)
+	arm.SetOpenCVBuild(OpenCVARM64)
+
+	small := frame(512, 288)
+	if bytes.Equal(generic.downscaleFrame(small).BGR, arm.downscaleFrame(small).BGR) {
+		t.Errorf("512×288: both builds gave the same downscaled frame")
+	}
+	large := frame(1280, 720)
+	if !bytes.Equal(generic.downscaleFrame(large).BGR, arm.downscaleFrame(large).BGR) {
+		t.Errorf("1280×720: the builds gave different downscaled frames")
+	}
 }

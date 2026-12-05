@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (C) 2014-2024 Brandon Castellano <http://www.bcastell.com>.
-
 package imgmath
 
 import (
@@ -8,100 +5,71 @@ import (
 	"testing"
 )
 
-func TestCalc_EmptySlice(t *testing.T) {
-	h := Calc(nil)
-	if len(h) != 256 {
-		t.Fatalf("len %d, want 256", len(h))
+func TestCalcHist_Bins(t *testing.T) {
+	// 128 bins: values 2k and 2k+1 share bin k.
+	h := CalcHist([]byte{0, 1, 2, 255}, 128)
+	if len(h) != 128 {
+		t.Fatalf("len = %d", len(h))
 	}
-	for i, v := range h {
-		if v != 0 {
-			t.Errorf("hist[%d] = %v, want 0 for empty input", i, v)
-		}
-	}
-}
-
-func TestCalc_UniformImage(t *testing.T) {
-	// 256 pixels of value 100 → hist[100]=1.0, all others 0.
-	gray := make([]byte, 256)
-	for i := range gray {
-		gray[i] = 100
-	}
-	h := Calc(gray)
-	if math.Abs(h[100]-1.0) > 1e-12 {
-		t.Errorf("hist[100] = %v, want 1.0", h[100])
-	}
-	for i, v := range h {
-		if i == 100 {
-			continue
-		}
-		if v != 0 {
-			t.Errorf("hist[%d] = %v, want 0", i, v)
-		}
+	// Counts {2, 1, ..., 1}: L2 norm = sqrt(4+1+1).
+	norm := float32(1 / math.Sqrt(6))
+	if h[0] != 2*norm || h[1] != norm || h[127] != norm {
+		t.Errorf("got h[0]=%v h[1]=%v h[127]=%v, want %v %v %v", h[0], h[1], h[127], 2*norm, norm, norm)
 	}
 }
 
-func TestCalc_SumsToOne(t *testing.T) {
-	gray := make([]byte, 256)
+func TestCalcHist_UnitL2Norm(t *testing.T) {
+	gray := make([]byte, 1000)
 	for i := range gray {
-		gray[i] = byte(i)
+		gray[i] = byte(i * 7)
 	}
-	h := Calc(gray)
 	var sum float64
-	for _, v := range h {
-		sum += v
+	for _, v := range CalcHist(gray, 256) {
+		sum += float64(v) * float64(v)
 	}
-	if math.Abs(sum-1.0) > 1e-10 {
-		t.Errorf("histogram sum = %v, want 1.0", sum)
-	}
-}
-
-func TestCorrelation_Identical(t *testing.T) {
-	// Use a non-uniform distribution (variance > 0) so Pearson is well-defined.
-	// Most pixels are dark, a few are bright.
-	gray := make([]byte, 1024)
-	for i := 0; i < 900; i++ {
-		gray[i] = 10
-	}
-	for i := 900; i < 1000; i++ {
-		gray[i] = 200
-	}
-	for i := 1000; i < 1024; i++ {
-		gray[i] = 255
-	}
-	h := Calc(gray)
-	c := Correlation(h, h)
-	if math.Abs(c-1.0) > 1e-10 {
-		t.Errorf("identical histograms: correlation = %v, want 1.0", c)
+	if math.Abs(sum-1) > 1e-6 {
+		t.Errorf("sum of squares = %v, want 1", sum)
 	}
 }
 
-func TestCorrelation_Uniform(t *testing.T) {
-	// Two different uniform histograms (all weight on one bin each).
-	// They share no common bins → correlation should be −1/(N−1) ≈ –1/255.
-	// Practically very close to –1/255.
-	h1 := make([]float64, 256)
-	h2 := make([]float64, 256)
-	h1[0] = 1.0
-	h2[255] = 1.0
-	c := Correlation(h1, h2)
-	// Both deviate from mean 1/256 at different bins; cross-term is 0
-	// for non-overlapping bins except via the mean shift.
-	// The result must be < 0 (negative correlation) and ≥ –1.
-	if c >= 0 || c < -1-1e-9 {
-		t.Errorf("non-overlapping histograms: correlation = %v, want (−1, 0)", c)
+func TestCalcHist_Empty(t *testing.T) {
+	for _, v := range CalcHist(nil, 16) {
+		if v != 0 {
+			t.Fatal("non-zero bin for empty input")
+		}
 	}
 }
 
-func TestCorrelation_LenMismatch(t *testing.T) {
-	h1 := []float64{1.0}
-	h2 := []float64{1.0, 0.0}
-	if c := Correlation(h1, h2); c != 0 {
-		t.Errorf("len mismatch should return 0, got %v", c)
+func TestCompareHistCorrel_Identical(t *testing.T) {
+	h := CalcHist([]byte{1, 2, 2, 3, 3, 3, 200}, 64)
+	if got := CompareHistCorrel(h, h); math.Abs(got-1) > 1e-12 {
+		t.Errorf("identical = %v, want 1", got)
 	}
 }
 
-func TestCorrelation_Empty(t *testing.T) {
-	if c := Correlation(nil, nil); c != 0 {
-		t.Errorf("empty should return 0, got %v", c)
+func TestCompareHistCorrel_Disjoint(t *testing.T) {
+	a := CalcHist([]byte{0, 0, 0}, 4)
+	b := CalcHist([]byte{255, 255, 255}, 4)
+	// One-hot vectors in different bins: correlation −1/(N−1).
+	if got := CompareHistCorrel(a, b); math.Abs(got-(-1.0/3)) > 1e-12 {
+		t.Errorf("disjoint = %v, want -1/3", got)
+	}
+}
+
+// OpenCV returns 1 when either histogram has no variance; a detector must not
+// read two flat histograms as a scene change.
+func TestCompareHistCorrel_FlatIsOne(t *testing.T) {
+	flat := []float32{0.5, 0.5, 0.5, 0.5}
+	if got := CompareHistCorrel(flat, flat); got != 1 {
+		t.Errorf("flat = %v, want 1", got)
+	}
+}
+
+func TestCompareHistCorrel_BadInput(t *testing.T) {
+	if got := CompareHistCorrel([]float32{1}, []float32{1, 2}); got != 0 {
+		t.Errorf("length mismatch = %v, want 0", got)
+	}
+	if got := CompareHistCorrel(nil, nil); got != 0 {
+		t.Errorf("empty = %v, want 0", got)
 	}
 }
