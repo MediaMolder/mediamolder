@@ -21,6 +21,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   CLI flag `--opencv-build arm64` reproduce OpenCV 5.0 on AArch64: its HSV
   saturation, its bilinear downscale of frames 257 to 767 pixels wide, and
   its area resize in the hash detector. The default matches x86-64.
+- **`go_scene_detect`: `NOTICE` and `LICENSE-APACHE-2.0`.** The package
+  reproduces arithmetic from OpenCV, Carotene and KleidiCV. The derived
+  files now say so, `NOTICE` lists them with the upstream copyright
+  notices, and the Apache License 2.0 text is included.
 - **`go_scene_detect`: PySceneDetect reference test.**
   `go_scene_detect/testdata/reference/gen_reference.py` runs the real
   PySceneDetect on the test's own frames; `TestReference` then compares
