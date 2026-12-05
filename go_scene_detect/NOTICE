@@ -38,7 +38,8 @@ Derived files and their sources:
                              color.simd_helpers.hpp
     internal/resize.go       modules/imgproc/src/resize.cpp
     internal/canny.go        modules/imgproc/src/canny.cpp
-    internal/histogram.go    modules/imgproc/src/histogram.cpp
+    internal/histogram.go    modules/imgproc/src/histogram.cpp,
+                             modules/core/src/norm.dispatch.cpp
 
 Three of those OpenCV sources still carry an earlier notice, which is kept
 here as their terms require.
