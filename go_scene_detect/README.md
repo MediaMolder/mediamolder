@@ -10,6 +10,11 @@ by **Brandon Castellano**, licensed under the BSD 3-Clause License.
 > Copyright (C) 2014 Brandon Castellano. All rights reserved.  
 > License: https://github.com/Breakthrough/PySceneDetect/blob/main/LICENSE
 
+To match PySceneDetect's output, `internal/` also reproduces arithmetic from
+**OpenCV** and **KleidiCV** (both Apache License 2.0) and from OpenCV's **Carotene**
+(3-clause BSD). [NOTICE](NOTICE) lists the derived files and their copyright notices;
+[LICENSE-APACHE-2.0](LICENSE-APACHE-2.0) is the Apache licence text.
+
 ---
 
 ## What this is
@@ -110,6 +115,8 @@ commands) and drop the file it writes into `testdata/reference/`.
 ```
 go_scene_detect/
   LICENSE                 BSD 3-Clause (verbatim from upstream)
+  LICENSE-APACHE-2.0      Apache License 2.0, for the code derived from OpenCV and KleidiCV
+  NOTICE                  Third-party code in internal/ and its copyright notices
   README.md               This file
   doc.go                  Package godoc
   common.go               Scene, SceneList, CutList, CropRegion, Interpolation, FrameData

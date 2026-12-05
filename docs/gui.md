@@ -1380,7 +1380,7 @@ a free-text search (type `goscenedetect`, `cuts`, `fade`, `hash`, `histogram`,
 | `scene_change_adaptive` | Rolling-window adaptive HSV ratio (AdaptiveDetector) | `adaptive_threshold` (default 3.0), `window_width`, `min_content_val` | [53](../testdata/examples/53_scene_change_adaptive.json) |
 | `scene_change_hash` | DCT perceptual hash — normalised Hamming distance (HashDetector) | `threshold` 0–1 (default 0.35), `size` (default 8), `lowpass` | [54](../testdata/examples/54_scene_change_hash.json) |
 | `scene_change_histogram` | Pearson correlation on luma histograms (HistogramDetector) | `threshold` 0–1 (default 0.20), `bins` (default 128) | [55](../testdata/examples/55_scene_change_histogram.json) |
-| `scene_change_threshold` | Average-brightness fade-in/out tracking (ThresholdDetector) | `threshold` 0–255 (default 12.0), `method` (`floor`/`ceiling`), `fade_bias`, `min_out_length` | [56](../testdata/examples/56_scene_change_threshold.json) |
+| `scene_change_threshold` | Average-brightness fade-in/out tracking (ThresholdDetector) | `threshold` 0–255 (default 12.0), `method` (`floor`/`ceiling`), `fade_bias`, `min_out_length` (text: frames, `0.2s` or a timecode) | [56](../testdata/examples/56_scene_change_threshold.json) |
 | `scene_change_mc` | Motion-compensated x264-style lookahead — hard cuts, dissolves & fades with start/end bounds; robust to fast pans (batch, graph/GUI only) | `min_scene_len`, `dissolve_max_len`; optional staged long-dissolve analysis via `coarse_prediction_distance`, `refined_prediction_distances`, `fullres_refine` — [full reference](scene-detection.md#parameters) | [guide](scene-detection.md#the-motion-compensated-detector-scene_change_mc) |
 
 The five PySceneDetect processors (and `scene_change_mc`) share:

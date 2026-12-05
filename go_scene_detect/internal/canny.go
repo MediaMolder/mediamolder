@@ -10,6 +10,12 @@
 // included LICENSE file, or visit one of the above pages for details.
 // License: https://github.com/Breakthrough/PySceneDetect/blob/main/LICENSE
 
+// Parts of this file reproduce arithmetic from OpenCV <https://opencv.org>,
+// Copyright (C) 2000-2025 Intel Corporation, Willow Garage Inc., NVIDIA
+// Corporation, Itseez Inc., OpenCV Foundation and others, licensed under the
+// Apache License 2.0. They were rewritten in Go and changed for this package.
+// See ../NOTICE and ../LICENSE-APACHE-2.0.
+
 package imgmath
 
 import (

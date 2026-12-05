@@ -10,6 +10,12 @@
 // included LICENSE file, or visit one of the above pages for details.
 // License: https://github.com/Breakthrough/PySceneDetect/blob/main/LICENSE
 
+// Parts of this file reproduce arithmetic from OpenCV <https://opencv.org>,
+// Copyright (C) 2000-2025 Intel Corporation, Willow Garage Inc., NVIDIA
+// Corporation, Itseez Inc., OpenCV Foundation and others, licensed under the
+// Apache License 2.0. They were rewritten in Go and changed for this package.
+// See ../NOTICE and ../LICENSE-APACHE-2.0.
+
 package imgmath
 
 import "math"
@@ -22,10 +28,10 @@ import "math"
 //	h = cv2.calcHist([channel], [0], None, [bins], [0, 256])
 //	h = cv2.normalize(h, h).flatten()
 func CalcHist(gray []byte, bins int) []float32 {
-	hist := make([]float32, bins)
 	if bins <= 0 {
-		return hist
+		return nil
 	}
+	hist := make([]float32, bins)
 	counts := make([]int, bins)
 	for _, v := range gray {
 		// cvFloor(v * bins/256.0): exact in integers.

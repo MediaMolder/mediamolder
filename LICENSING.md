@@ -60,6 +60,16 @@ with `--enable-gpl` or `--enable-nonfree`. You can also check with
 If you distribute a MediaMolder binary, verify the linked FFmpeg's license and
 ensure your distribution complies with the most restrictive applicable license.
 
+## Third-party code in `go_scene_detect`
+
+`go_scene_detect/` is a port of PySceneDetect (BSD 3-Clause; see
+`go_scene_detect/LICENSE`). Its `internal/` package also contains Go code
+derived from OpenCV and KleidiCV (Apache License 2.0) and from OpenCV's
+Carotene (3-clause BSD). `go_scene_detect/NOTICE` lists those files with
+their copyright notices, and `go_scene_detect/LICENSE-APACHE-2.0` is the
+Apache licence text. Keep both files with any copy of the source, and
+reproduce the notices with any binary that includes the package.
+
 ## Patent notice
 
 The LGPL license allows you to use this copyrighted source code — it does not 

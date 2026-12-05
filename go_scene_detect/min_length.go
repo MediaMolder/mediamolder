@@ -15,6 +15,7 @@ package goscenedetect
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -40,7 +41,7 @@ type MinLength struct {
 // ParseMinLength converts a TimecodeLike value:
 //   - nil                — zero (disabled)
 //   - int / int64        — frames
-//   - float64            — seconds
+//   - float64            — seconds; NaN and infinity are an error
 //   - string of digits   — frames ("15")
 //   - any other string   — seconds ("0.6s", "0.6", "00:00:00.600")
 //   - FrameTimecode      — its time in seconds
@@ -55,7 +56,7 @@ func ParseMinLength(v any) (MinLength, error) {
 	case int64:
 		return MinLength{frames: n}, nil
 	case float64:
-		return MinLength{secs: n, isSecs: true}, nil
+		return secondsLength(n)
 	case string:
 		s := strings.TrimSpace(n)
 		if isDigitString(s) {
@@ -71,11 +72,21 @@ func ParseMinLength(v any) (MinLength, error) {
 		if err != nil {
 			return MinLength{}, fmt.Errorf("invalid length %q: %w", s, err)
 		}
-		return MinLength{secs: secs, isSecs: true}, nil
+		return secondsLength(secs)
 	case FrameTimecode:
-		return MinLength{secs: n.Seconds(), isSecs: true}, nil
+		return secondsLength(n.Seconds())
 	}
 	return MinLength{}, fmt.Errorf("unsupported length type %T", v)
+}
+
+// secondsLength makes a length from a time. NaN and infinity are rejected:
+// no elapsed time compares as at least NaN, so such a length would suppress
+// every cut without an error.
+func secondsLength(secs float64) (MinLength, error) {
+	if math.IsNaN(secs) || math.IsInf(secs, 0) {
+		return MinLength{}, fmt.Errorf("length must be finite, got %v", secs)
+	}
+	return MinLength{secs: secs, isSecs: true}, nil
 }
 
 // IsSeconds reports whether the length was given as a time rather than as a

@@ -74,7 +74,8 @@ import (
 //	"threshold":        float64 — staged analysis: score surface peak threshold for seeding; default 0.50
 //	"excess_threshold": float64 — staged analysis: excess E[j][k] threshold for transition typing; default 0.15
 //	"dissolve_min_len": int     — staged analysis: min measured blend duration to call a dissolve; default 2
-//	"min_scene_len":    int/float64/string — min frames or duration like "0.5s" (default 15); a gradual
+//	"min_scene_len":    int/string — frames (15) or a duration ("0.5s"); default 15. A fractional
+//	                              number is seconds. A gradual
 //	                              transition closer than this to another transition merges with it into
 //	                              one span; two hard cuts are both reported, and so is a hard cut
 //	                              after a gradual transition has ended
@@ -305,7 +306,11 @@ func (p *SceneChangeMC) Init(params map[string]any) error {
 			}
 			p.analyzer.FadeWhiteThreshold = f
 		case "min_scene_len":
-			minSceneLenRaw = v
+			n, err := sceneLengthParam(v)
+			if err != nil {
+				return fmt.Errorf("scene_change_mc: min_scene_len: %w", err)
+			}
+			minSceneLenRaw = n
 		case "frame_rate":
 			f, ok := numToFloat64(v)
 			if !ok {

@@ -23,6 +23,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   reproduce that build's HSV saturation, its bilinear downscale of frames
   257 to 767 pixels wide, and its area resize in the hash detector. The
   default matches x86-64.
+- **`go_scene_detect`: `NOTICE` and `LICENSE-APACHE-2.0`.** The package
+  reproduces arithmetic from OpenCV, Carotene and KleidiCV. The derived
+  files now say so, `NOTICE` lists them with the upstream copyright
+  notices, and the Apache License 2.0 text is included.
 - **`go_scene_detect`: PySceneDetect reference test.**
   `go_scene_detect/testdata/reference/gen_reference.py` runs the real
   PySceneDetect on the test's own frames; `TestReference` then compares
@@ -243,6 +247,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   A JSON number arrived as a float and was taken as 15 seconds. Whole
   numbers are now frames; a fractional number or a string like `"0.6s"`
   is a time.
+- **`scene_change_mc` reads `"min_scene_len": 15` as 15 frames.** It
+  was missed when the other scene detectors were fixed, and still took a
+  whole JSON number as seconds: 15 became 375 frames at 25 fps. A
+  fractional number or a string like `"0.6s"` is still a time.
+- **`go_scene_detect` rejects a `min_scene_len` that is not finite.**
+  `ParseMinLength` accepted NaN and infinity. No elapsed time compares
+  as at least NaN, so such a length suppressed every cut without an
+  error. `FlashFilter.MaxBehind` no longer returns a negative buffer
+  length for a negative minimum.
+- **GUI: the threshold detector's minimum fade-out length takes a
+  duration.** The Inspector offered a number field, so a graph with
+  `"min_out_length": "0.2s"` showed as empty and could only be edited as
+  frames. It is now a text field that takes frames, `0.2s` or a
+  timecode, like minimum scene length. The ceiling method's label said
+  `avg > threshold`; the detector tests `avg ≥ threshold`.
 - **`mediamolder go-scene-detect --luma-only` takes effect.** The flag
   was ignored by the content detector and only renamed a metric for the
   adaptive detector.

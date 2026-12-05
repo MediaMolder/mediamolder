@@ -9,6 +9,7 @@
 package goscenedetect
 
 import (
+	"math"
 	"testing"
 )
 
@@ -348,5 +349,46 @@ func TestMinLength_Met(t *testing.T) {
 	neg, _ := ParseMinLength(-1.5)
 	if !neg.IsNegative() || !neg.IsZero() {
 		t.Error("-1.5 s should be negative and zero-or-less")
+	}
+}
+
+// NaN compares false with everything, so a NaN length would neither be
+// rejected as negative nor disable the filter, and no cut would ever meet it.
+func TestParseMinLength_RejectsNonFinite(t *testing.T) {
+	for _, v := range []any{math.NaN(), math.Inf(1), math.Inf(-1), "nans", "infs", "-infs", "NaN", "Inf"} {
+		if l, err := ParseMinLength(v); err == nil {
+			t.Errorf("ParseMinLength(%v) = %+v, want an error", v, l)
+		}
+		if _, err := NewFlashFilter(FlashFilterModeMerge, v); err == nil {
+			t.Errorf("NewFlashFilter(%v): want an error", v)
+		}
+	}
+	if l, err := ParseMinLength(0.6); err != nil || !l.IsSeconds() || l.Seconds() != 0.6 {
+		t.Errorf("ParseMinLength(0.6) = %+v, %v", l, err)
+	}
+}
+
+// A zero or negative length disables the filter, so no cut is held back.
+func TestFlashFilter_MaxBehind_NeverNegative(t *testing.T) {
+	for _, v := range []any{-15, int64(-1), -0.5, "-0.5s", 0, 0.0} {
+		f, err := NewFlashFilter(FlashFilterModeMerge, v)
+		if err != nil {
+			continue // a form the parser refuses cannot reach MaxBehind
+		}
+		if got := f.MaxBehind(); got != 0 {
+			t.Errorf("length %v: MaxBehind = %d, want 0", v, got)
+		}
+	}
+	// A length too long for int64 frames saturates.
+	f, err := NewFlashFilter(FlashFilterModeMerge, 1e300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.MaxBehind(); got != math.MaxInt64 {
+		t.Errorf("length 1e300 s: MaxBehind = %d, want MaxInt64", got)
+	}
+	f, _ = NewFlashFilter(FlashFilterModeMerge, 0.5)
+	if got := f.MaxBehind(); got != 120 {
+		t.Errorf("length 0.5 s: MaxBehind = %d, want 120", got)
 	}
 }

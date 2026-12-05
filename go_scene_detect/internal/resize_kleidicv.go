@@ -1,6 +1,8 @@
-// The arithmetic in this file follows KleidiCV,
-// Copyright 2024 - 2026 Arm Limited and/or its affiliates, licensed under
-// the Apache License 2.0: https://gitlab.arm.com/kleidi/kleidicv
+// The arithmetic in this file follows KleidiCV
+// <https://gitlab.arm.com/kleidi/kleidicv>, Copyright 2024 - 2026 Arm Limited
+// and/or its affiliates, licensed under the Apache License 2.0. It was
+// rewritten in Go and changed for this package.
+// See ../NOTICE and ../LICENSE-APACHE-2.0.
 
 package imgmath
 
