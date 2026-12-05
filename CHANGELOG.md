@@ -240,6 +240,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   A JSON number arrived as a float and was taken as 15 seconds. Whole
   numbers are now frames; a fractional number or a string like `"0.6s"`
   is a time.
+- **`scene_change_mc` reads `"min_scene_len": 15` as 15 frames.** It
+  was missed when the other scene detectors were fixed, and still took a
+  whole JSON number as seconds: 15 became 375 frames at 25 fps. A
+  fractional number or a string like `"0.6s"` is still a time.
 - **`mediamolder go-scene-detect --luma-only` takes effect.** The flag
   was ignored by the content detector and only renamed a metric for the
   adaptive detector.

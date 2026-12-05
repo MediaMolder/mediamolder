@@ -82,3 +82,44 @@ func TestSceneChangeProcessors_InitParams(t *testing.T) {
 		}
 	}
 }
+
+// scene_change_mc takes min_scene_len in the same forms as the other scene
+// detectors: a whole JSON number is frames, not seconds.
+func TestSceneChangeMC_MinSceneLenJSONNumberIsFrames(t *testing.T) {
+	cases := []struct {
+		params string
+		want   int
+	}{
+		{`{"min_scene_len": 15}`, 15},
+		{`{"min_scene_len": "15"}`, 15},
+		{`{"min_scene_len": "0.6s"}`, 15}, // 25 fps by default
+		{`{"min_scene_len": 0.6}`, 15},
+		{`{"min_scene_len": "0.6s", "frame_rate": 50}`, 30},
+		{`{"min_scene_len": 0}`, 0},
+	}
+	for _, c := range cases {
+		var params map[string]any
+		if err := json.Unmarshal([]byte(c.params), &params); err != nil {
+			t.Fatal(err)
+		}
+		p := &SceneChangeMC{}
+		if err := p.Init(params); err != nil {
+			t.Fatalf("%s: %v", c.params, err)
+		}
+		if got := p.analyzer.MinSceneLen; got != c.want {
+			t.Errorf("%s: MinSceneLen = %d frames, want %d", c.params, got, c.want)
+		}
+		_ = p.Close()
+	}
+	for _, bad := range []string{`{"min_scene_len": true}`, `{"min_scene_len": -3}`, `{"min_scene_len": "soon"}`} {
+		var params map[string]any
+		if err := json.Unmarshal([]byte(bad), &params); err != nil {
+			t.Fatal(err)
+		}
+		p := &SceneChangeMC{}
+		if err := p.Init(params); err == nil {
+			t.Errorf("%s: expected an error", bad)
+			_ = p.Close()
+		}
+	}
+}
