@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: `InputFormatContext.Duration`.** Returns the container's
+  duration (`AVFormatContext.duration`) in `AV_TIME_BASE` units, or
+  `NoPTSValue` when the container gives none. It is the value
+  `ffprobe -show_format` prints as `duration`, and can differ from each
+  stream's own duration.
 - **`go_scene_detect`: `min_out_length` for the threshold detector.**
   `NewThresholdDetector` takes a sixth argument and the
   `scene_change_threshold` processor a `min_out_length` param: a fade-out
