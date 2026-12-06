@@ -138,14 +138,16 @@ func resolveInputTiming(opts map[string]any, warn func(format string, args ...an
 //
 // `containerStartUS` is the AVFormatContext.start_time value reported
 // by libavformat after `avformat_find_stream_info` (== AV_NOPTS_VALUE
-// when unknown). Returns the absolute timestamp to seek to in
-// AV_TIME_BASE units.
-func (t inputTiming) seekTimestampUS(containerStartUS int64) int64 {
+// when unknown). `seekTimestamp` is Input.SeekTimestamp (FFmpeg's
+// `-seek_timestamp`): when set, `-ss` is already a timestamp of the
+// file and the container's start time is not added. Returns the
+// absolute timestamp to seek to in AV_TIME_BASE units.
+func (t inputTiming) seekTimestampUS(containerStartUS int64, seekTimestamp bool) int64 {
 	ts := int64(0)
 	if t.haveStart {
 		ts = t.startUS
 	}
-	if containerStartUS != av.NoPTSValue {
+	if !seekTimestamp && containerStartUS != av.NoPTSValue {
 		ts += containerStartUS
 	}
 	return ts
@@ -218,20 +220,33 @@ func (t outputTiming) startTimestampUS() int64 {
 // stopTimestampUS returns the absolute packet PTS at or after which the
 // demuxer should stop emitting, in AV_TIME_BASE units. Mirrors the
 // recording_time check in fftools/ffmpeg_demux.c::input_packet_process():
-// stop when `dts >= recording_time + start_time`, with the FFmpeg
-// default of `start_time = 0` (we don't expose `-copy_ts`).
+//
+//	int64_t start_time = 0;
+//	if (copy_ts) {
+//	    start_time += f->start_time != AV_NOPTS_VALUE ? f->start_time : 0;
+//	    start_time += start_at_zero ? 0 : f->start_time_effective;
+//	}
+//	if (ds->dts >= d->recording_time + start_time) ...
+//
+// FFmpeg makes that comparison after shifting each packet by ts_offset.
+// We compare the packet's original PTS, so the threshold here is the
+// same condition with the shift moved to the other side:
+//
+//   - Without copy_ts, ts_offset is -timestamp (the seek target), so the
+//     stop is at timestamp + recording_time. The target honours
+//     `seekTimestamp`, and so does the stop.
+//   - With copy_ts, the stop is at start_time + the container's start
+//     time + recording_time whether or not start_at_zero is set (it moves
+//     the start time from the threshold into ts_offset). FFmpeg does not
+//     consult -seek_timestamp here, so neither do we.
 //
 // Returns noLimitUS when no `-t` / `-to` is in effect.
-func (t inputTiming) stopTimestampUS(containerStartUS int64) int64 {
+func (t inputTiming) stopTimestampUS(containerStartUS int64, seekTimestamp, copyTS bool) int64 {
 	if t.recordingUS == noLimitUS {
 		return noLimitUS
 	}
-	// In non-copy_ts mode FFmpeg shifts every packet PTS by
-	// `ts_offset = -timestamp` (the seek target). After that shift, a
-	// packet's effective timestamp is `original_pts - timestamp`, and
-	// the stop condition is `effective_dts >= recording_time`. We
-	// don't apply the ts_offset to packets — instead we compare
-	// against the equivalent absolute threshold:
-	//   original_pts >= timestamp + recording_time
-	return t.seekTimestampUS(containerStartUS) + t.recordingUS
+	if copyTS {
+		seekTimestamp = false
+	}
+	return t.seekTimestampUS(containerStartUS, seekTimestamp) + t.recordingUS
 }

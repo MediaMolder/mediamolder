@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **A graph with no outputs may put filters in front of a processor.** A
+  graph with no `outputs` ran only if every node was a `go_processor` (or
+  one was a `filter_sink`). It now runs when every branch ends in a
+  `go_processor` or `filter_sink`, so `scale` and `format` filter nodes
+  can feed an analysis node. Nodes that feed such a processor are no
+  longer reported as dead. See
+  [docs/go-processor-nodes.md](docs/go-processor-nodes.md#a-graph-that-ends-in-a-processor).
 - **`av`: `InputFormatContext.Duration`.** Returns the container's
   duration (`AVFormatContext.duration`) in `AV_TIME_BASE` units, or
   `NoPTSValue` when the container gives none. It is the value
@@ -218,6 +225,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`seek_timestamp` now makes an input's `ss` an absolute timestamp.**
+  The container's start time was added to `ss` whether or not
+  `seek_timestamp` was set, so on a file that starts at 1.4 s, `ss` 1.8
+  with `seek_timestamp` sought to 3.2 s. It now seeks to 1.8 s, as
+  `ffmpeg -seek_timestamp 1 -ss 1.8` does, and `t` counts from there. A
+  graph that sets `seek_timestamp` on a file with a non-zero start time
+  reads from a different place than before. With `copy_ts` the stop time
+  is unchanged, as in FFmpeg.
 - **Software decoders in a graph use all CPU cores by default.** A source
   with no `threads` setting decoded on one thread, although the
   documentation said 0 means automatic. It now gets libavcodec's automatic

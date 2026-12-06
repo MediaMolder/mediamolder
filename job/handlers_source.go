@@ -732,9 +732,6 @@ func (r *graphRunner) openSource(cfg Input, srcNode *graph.Node, decOpts av.Deco
 	if cfg.PatternType != "" {
 		inputOpts["pattern_type"] = cfg.PatternType
 	}
-	if cfg.SeekTimestamp {
-		inputOpts["seek_timestamp"] = "1"
-	}
 	// AccurateSeek: only emit when explicitly false (FFmpeg default
 	// is true). Mapped to "noaccurate_seek" in the runtime via
 	// dropping the +start_time addition below; we still pass
@@ -754,14 +751,15 @@ func (r *graphRunner) openSource(cfg Input, srcNode *graph.Node, decOpts av.Deco
 	// Mirror fftools/ffmpeg_demux.c: compute the seek target and apply
 	// avformat_seek_file. Uses AV_TIME_BASE units (microseconds). The
 	// container's reported start_time is added in to align with FFmpeg
-	// for formats whose first PTS is non-zero (e.g. MPEG-TS). Skipped
+	// for formats whose first PTS is non-zero (e.g. MPEG-TS), unless
+	// Input.SeekTimestamp says `-ss` is already a timestamp. Skipped
 	// for lavfi inputs — virtual sources don't support seeking and
 	// always start at zero, so any -ss value is converted to the
 	// per-packet stop check via timing's recording_time path.
 	// Device inputs (dshow, v4l2, avfoundation, gdigrab, x11grab,
 	// decklink) likewise never support seeking.
 	if timing.haveStart && formatName != "lavfi" && !isDeviceFormat(formatName) {
-		targetUS := timing.seekTimestampUS(input.StartTime())
+		targetUS := timing.seekTimestampUS(input.StartTime(), cfg.SeekTimestamp)
 		if err := input.SeekFile(targetUS); err != nil {
 			input.Close()
 			return nil, fmt.Errorf("seek input %q to %d us: %w", cfg.URL, targetUS, err)
@@ -1004,7 +1002,7 @@ func (r *graphRunner) openSource(cfg Input, srcNode *graph.Node, decOpts av.Deco
 	// `-copyts` suppression).
 	var tsOffsetUS int64
 	if timing.haveStart && (!(r.cfg != nil && r.cfg.CopyTS) || (r.cfg != nil && r.cfg.StartAtZero)) {
-		tsOffsetUS = -timing.seekTimestampUS(input.StartTime())
+		tsOffsetUS = -timing.seekTimestampUS(input.StartTime(), cfg.SeekTimestamp)
 	}
 
 	// Compose `-itsoffset` additively with the seek compensation.
@@ -1043,7 +1041,7 @@ func (r *graphRunner) openSource(cfg Input, srcNode *graph.Node, decOpts av.Deco
 		trackOf:             trackOf,
 		cfg:                 cfg,
 		mediaDuration:       mediaDuration,
-		stopPTSus:           timing.stopTimestampUS(input.StartTime()),
+		stopPTSus:           timing.stopTimestampUS(input.StartTime(), cfg.SeekTimestamp, r.cfg != nil && r.cfg.CopyTS),
 		tsOffsetUS:          tsOffsetUS,
 		streamLoopRemaining: cfg.StreamLoop,
 		pacer:               pacer,

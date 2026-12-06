@@ -545,7 +545,10 @@ A graph is valid with **zero `inputs`** if it contains at least one
 | `filter_sink` | A libavfilter sink filter: `nullsink`, `anullsink`. Frames are consumed and discarded — for analyser-only graphs. |
 
 A graph is valid with **zero `outputs`** if it contains at least one
-`filter_sink` node (e.g. a loudness analysis job).
+`filter_sink` node (e.g. a loudness analysis job), or if every branch ends
+in a `go_processor` or `filter_sink` node. A `go_processor` with no outgoing
+edge consumes its frames; see
+[A graph that ends in a processor](go-processor-nodes.md#a-graph-that-ends-in-a-processor).
 
 ### Pass-through filters vs. terminal sinks
 
