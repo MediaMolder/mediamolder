@@ -38,7 +38,7 @@ func TestScaler_SizeFormatAndColor(t *testing.T) {
 	defer src.Close()
 	fillLuma(src, func(x, y int) byte { return byte(x + y) })
 	src.SetPTS(99)
-	src.setTestColor(2, 1, 1, 1, 1)
+	src.SetColor(FrameColor{Range: 2, Primaries: 1, Transfer: 1, Space: 1, ChromaLocation: 1})
 	s, err := NewScaler(ScalerOptions{Width: 16, Height: 8, PixFmt: PixFmtByName("yuv420p"), Flags: "neighbor"})
 	if err != nil {
 		t.Fatalf("NewScaler: %v", err)
@@ -55,8 +55,8 @@ func TestScaler_SizeFormatAndColor(t *testing.T) {
 	if out.PTS() != 99 {
 		t.Errorf("PTS = %d, want 99", out.PTS())
 	}
-	if rng, prim, trc, spc, loc := out.testColor(); rng != 2 || prim != 1 || trc != 1 || spc != 1 || loc != 1 {
-		t.Errorf("color = %d %d %d %d %d, want 2 1 1 1 1", rng, prim, trc, spc, loc)
+	if c := out.Color(); c != (FrameColor{Range: 2, Primaries: 1, Transfer: 1, Space: 1, ChromaLocation: 1}) {
+		t.Errorf("color = %+v, want 2 1 1 1 1", c)
 	}
 	if top, bottom, left, right := out.Crop(); top|bottom|left|right != 0 {
 		t.Errorf("crop fields set on scaled frame")
@@ -81,7 +81,7 @@ func TestScaler_FullRangeStaysFullRange(t *testing.T) {
 	}
 	defer src.Close()
 	fillLuma(src, func(int, int) byte { return 255 })
-	src.setTestColor(2, 1, 1, 6, 1) // JPEG range, bt709-ish primaries/trc, bt709 matrix
+	src.SetColor(FrameColor{Range: 2, Primaries: 1, Transfer: 1, Space: 6, ChromaLocation: 1}) // JPEG range, bt709-ish primaries/trc, bt709 matrix
 	s, err := NewScaler(ScalerOptions{Width: 4, Height: 4, PixFmt: -1, Flags: "neighbor", BitExact: true})
 	if err != nil {
 		t.Fatalf("NewScaler: %v", err)
@@ -92,7 +92,7 @@ func TestScaler_FullRangeStaysFullRange(t *testing.T) {
 		t.Fatalf("Scale: %v", err)
 	}
 	defer out.Close()
-	if rng, _, _, _, _ := out.testColor(); rng != 2 {
+	if rng := out.Color().Range; rng != 2 {
 		t.Errorf("color_range = %d, want 2 (full)", rng)
 	}
 	if got := out.Plane(0)[0]; got != 255 {
@@ -324,7 +324,7 @@ func TestScaler_CropWindowMatchesCropRect(t *testing.T) {
 	}
 	defer src.Close()
 	fillLuma(src, func(x, y int) byte { return byte((x*3 + y*5) & 255) })
-	src.setTestColor(2, 1, 1, 1, 1)
+	src.SetColor(FrameColor{Range: 2, Primaries: 1, Transfer: 1, Space: 1, ChromaLocation: 1})
 	win, err := src.CropWindow(8, 4, 32, 24)
 	if err != nil {
 		t.Fatalf("CropWindow: %v", err)
@@ -359,7 +359,7 @@ func TestScaler_CropWindowMatchesCropRect(t *testing.T) {
 	if !bytes.Equal(planeBytes(ow), planeBytes(or)) {
 		t.Fatal("scaling a CropWindow disagreed with scaling the CropRect copy")
 	}
-	if rng, _, _, _, _ := ow.testColor(); rng != 2 {
+	if rng := ow.Color().Range; rng != 2 {
 		t.Errorf("window scale color_range = %d, want 2", rng)
 	}
 }

@@ -38,7 +38,8 @@ data, err = jpegenc.EncodeBGR(bgr, width, height, 92)
 - The functions are safe to call from several goroutines at once.
 
 To encode a scaled picture, scale the frame first (a `scale` filter node, or
-`av.Scaler`) and then encode it. `jpegenc` imports neither FFmpeg nor the
+`av.Scaler`; see [Reading media from Go](go-media-api.md#scale-and-convert))
+and then encode it. `jpegenc` imports neither FFmpeg nor the
 `av` package, so a program can use it alone.
 
 ## Two engines
@@ -108,8 +109,9 @@ with `jpegenc/testdata/cv2_reference.json`.
   `IMWRITE_JPEG_SAMPLING_FACTOR` is given or when luma and chroma qualities
   differ; those cases are not reproduced.
 - `(*av.Frame).EncodeJPEG` converts YUV to BGR with libswscale's bilinear
-  scaler before encoding. To control that conversion, convert the frame
-  yourself and call `jpegenc`.
+  scaler and its default matrix, BT.601, whatever the frame's colour space.
+  For a BT.709 source, or to control the conversion, convert the frame with
+  `av.Scaler` to `rgb24` and call `jpegenc.EncodeRGB` on the result.
 
 ## Licence
 

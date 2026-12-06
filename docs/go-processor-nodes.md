@@ -40,6 +40,7 @@ Everything runs in-process: no subprocesses, no network calls, no Python. Your p
 		- [ImageToFloat32Tensor](#imagetofloat32tensor)
 		- [DrawDetections](#drawdetections)
 		- [FrameToRGBA / FrameToFloat32Tensor](#frametorgba--frametofloat32tensor)
+		- [The frame itself](#the-frame-itself)
 		- [When to use what](#when-to-use-what)
 		- [Example](#example)
 	- [Writing a custom processor](#writing-a-custom-processor)
@@ -850,6 +851,12 @@ func FrameToFloat32Tensor(frame *av.Frame, targetSize int) ([]float32, error)
 These convert an `*av.Frame` directly to an image or tensor in one call. Under the hood, `FrameToRGBA` uses `av.Frame.ToRGBA()` which delegates to libswscale — any pixel format FFmpeg can handle (YUV420P, NV12, RGB24, etc.) is supported. `FrameToFloat32Tensor` calls `FrameToRGBA`, then letterboxes and normalises into `[3, H, W]` NCHW float32 layout.
 
 > **Note**: Hardware-surface frames (CUDA, VAAPI) must be transferred to system memory first — see `HWDecoderContext.ReceiveFrame()` with `AutoTransfer`.
+
+> **Colour**: `ToRGBA` converts with libswscale's default matrix (BT.601), whatever the frame's colour space. For a conversion that uses the frame's own colour fields, or to resize in the same step, use `av.Scaler`.
+
+### The frame itself
+
+The `*av.Frame` passed to `Process()` has accessors for its colour description (`Color`), field flags (`Interlaced`), pixel planes (`Plane`) and audio samples (`SamplePlane`), and `av.DescribePixFmt` says what its pixel format is. `av.Scaler` and `av.Resampler` convert pictures and audio inside a processor. See [Reading media from Go](go-media-api.md).
 
 ### When to use what
 

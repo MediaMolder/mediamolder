@@ -30,7 +30,14 @@ package av
 // static int   mm_sample_fmt_from_name(const char *name)  { return av_get_sample_fmt(name); }
 // static int   mm_bytes_per_sample(int fmt)               { return av_get_bytes_per_sample((enum AVSampleFormat)fmt); }
 // static int   mm_sample_fmt_is_planar(int fmt)           { return av_sample_fmt_is_planar((enum AVSampleFormat)fmt); }
-// static uint8_t *mm_frame_extended_data(const AVFrame *f, int ch) { return f->extended_data[ch]; }
+// // extended_data is f->data, eight pointers, until a buffer for more than
+// // eight planes is allocated. A frame can name more channels than that
+// // and have no buffers, so a plane past the eighth is not read from there.
+// static uint8_t *mm_frame_extended_data(const AVFrame *f, int ch) {
+//     if (!f->extended_data || ch < 0) return NULL;
+//     if (f->extended_data == f->data && ch >= AV_NUM_DATA_POINTERS) return NULL;
+//     return f->extended_data[ch];
+// }
 import "C"
 
 import "unsafe"
@@ -176,4 +183,38 @@ func (f *Frame) SamplePlaneF32(ch int) []float32 {
 		return nil
 	}
 	return unsafe.Slice((*float32)(unsafe.Pointer(data)), n)
+}
+
+// SamplePlane returns the bytes of plane i of an audio frame as a slice
+// aliasing the frame's C buffer, in any sample format. A planar format has
+// one plane for each channel, NbSamples() samples long. A packed format has
+// only plane 0, which holds every channel interleaved: NbSamples() *
+// Channels() samples. Read the layout from SampleFmt with BytesPerSample and
+// SampleFmtIsPlanar; samples are in the machine's byte order. Writes through
+// the slice edit the frame in place. Returns nil for a plane the frame does
+// not have and for a frame with no samples. The slice is invalidated when
+// the frame is closed or unref'd.
+func (f *Frame) SamplePlane(i int) []byte {
+	if f == nil || f.p == nil {
+		return nil
+	}
+	n := int(C.mm_frame_nb_samples(f.p))
+	channels := int(C.mm_frame_channels(f.p))
+	sampleFmt := C.mm_frame_sample_fmt(f.p)
+	bps := int(C.mm_bytes_per_sample(sampleFmt))
+	if n <= 0 || channels <= 0 || bps <= 0 {
+		return nil
+	}
+	planes, size := 1, n*channels*bps
+	if C.mm_sample_fmt_is_planar(sampleFmt) != 0 {
+		planes, size = channels, n*bps
+	}
+	if i < 0 || i >= planes {
+		return nil
+	}
+	data := C.mm_frame_extended_data(f.p, C.int(i))
+	if data == nil {
+		return nil
+	}
+	return unsafe.Slice((*byte)(unsafe.Pointer(data)), size)
 }

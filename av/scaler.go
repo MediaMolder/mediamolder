@@ -22,20 +22,6 @@ package av
 //     if (on) f->flags |= AV_FRAME_FLAG_INTERLACED;
 //     else    f->flags &= ~AV_FRAME_FLAG_INTERLACED;
 // }
-//
-// static int mm_frame_color_range(const AVFrame *f)     { return f->color_range; }
-// static int mm_frame_color_primaries(const AVFrame *f) { return f->color_primaries; }
-// static int mm_frame_color_trc(const AVFrame *f)       { return f->color_trc; }
-// static int mm_frame_colorspace(const AVFrame *f)      { return f->colorspace; }
-// static int mm_frame_chroma_loc(const AVFrame *f)      { return f->chroma_location; }
-//
-// static void mm_frame_set_color(AVFrame *f, int range, int prim, int trc, int spc, int loc) {
-//     f->color_range = range;
-//     f->color_primaries = prim;
-//     f->color_trc = trc;
-//     f->colorspace = spc;
-//     f->chroma_location = loc;
-// }
 import "C"
 
 import "fmt"
@@ -218,13 +204,11 @@ func (s *Scaler) note(src, dst *Frame) {
 }
 
 func frameSwsFmt(f *Frame) swsFmt {
+	c := f.Color()
 	return swsFmt{
 		w: f.Width(), h: f.Height(), format: f.PixFmt(),
-		rng:        int(C.mm_frame_color_range(f.p)),
-		csp:        int(C.mm_frame_colorspace(f.p)),
-		prim:       int(C.mm_frame_color_primaries(f.p)),
-		trc:        int(C.mm_frame_color_trc(f.p)),
-		loc:        int(C.mm_frame_chroma_loc(f.p)),
+		rng: c.Range, csp: c.Space, prim: c.Primaries, trc: c.Transfer,
+		loc:        c.ChromaLocation,
 		interlaced: f.Interlaced(),
 	}
 }
@@ -251,24 +235,4 @@ func swsFlagBits(name string, bitExact bool) (int, error) {
 		bits |= int(C.SWS_BITEXACT) | int(C.SWS_ACCURATE_RND)
 	}
 	return bits, nil
-}
-
-// setTestColor writes the five colour fields. It exists for scaler tests.
-func (f *Frame) setTestColor(rng, prim, trc, spc, loc int) {
-	if f == nil || f.p == nil {
-		return
-	}
-	C.mm_frame_set_color(f.p, C.int(rng), C.int(prim), C.int(trc), C.int(spc), C.int(loc))
-}
-
-// testColor reads the five colour fields back.
-func (f *Frame) testColor() (rng, prim, trc, spc, loc int) {
-	if f == nil || f.p == nil {
-		return
-	}
-	return int(C.mm_frame_color_range(f.p)),
-		int(C.mm_frame_color_primaries(f.p)),
-		int(C.mm_frame_color_trc(f.p)),
-		int(C.mm_frame_colorspace(f.p)),
-		int(C.mm_frame_chroma_loc(f.p))
 }

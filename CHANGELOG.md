@@ -7,6 +7,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Guide: reading media from Go.**
+  [docs/go-media-api.md](docs/go-media-api.md) covers the `av` package as
+  a library: streams, frame properties, pixel formats, `av.Scaler`,
+  `av.Resampler` and audio samples, and where each differs from the
+  `ffmpeg` program.
+- **`av`: `Frame.SamplePlane`.** Returns the bytes of one plane of an
+  audio frame in any sample format: one channel of a planar format, or
+  every channel interleaved for plane 0 of a packed format.
+  `Frame.SamplePlaneF32` reads planar float only, so 16-bit samples from
+  `av.Resampler` could not be read without converting them again.
+- **`av`: stream disposition and the default audio stream.**
+  `StreamInfo.Disposition` holds a stream's `AV_DISPOSITION_*` flags, with
+  `DispositionDefault`, `DispositionAttachedPic` and the other flags as
+  constants. `InputFormatContext.AutoAudioStream` returns the audio stream
+  the `ffmpeg` program reads when no `-map` names one: it ports the
+  scoring of `map_auto_audio`, which prefers the default stream to one
+  with more channels.
+- **`av`: `DescribePixFmt`.** Returns a `PixFmtInfo` for an
+  `AVPixelFormat` value, from libavutil's pixel format descriptor: name,
+  number of components and planes, each component's bit depth, the chroma
+  subsampling shifts, and the planar, RGB, alpha, big-endian, palette,
+  bitstream, hardware, Bayer, float and XYZ flags. It reports false for a
+  value libavutil does not know.
+- **`av`: a frame's colour description.** `Frame.Color` returns a
+  `FrameColor`: the frame's colour range, primaries, transfer
+  characteristic, colour space and chroma location, as FFmpeg's enum
+  values. `Frame.SetColor` writes them. Two `FrameColor` values compare
+  with `==`. `ChromaLocationName` names a chroma location, beside the
+  existing `ColorRangeName` and its neighbours.
 - **A graph with no outputs may put filters in front of a processor.** A
   graph with no `outputs` ran only if every node was a `go_processor` (or
   one was a `filter_sink`). It now runs when every branch ends in a
@@ -234,6 +263,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`av`: `SamplePlaneF32` on a frame with no buffers.** For a frame that
+  named more than eight channels but had no sample buffers, a plane past
+  the eighth was read from the memory after the frame's built-in data
+  pointers, and could come back as a slice over it. It now returns nil,
+  as the new `SamplePlane` does.
 - **`seek_timestamp` now makes an input's `ss` an absolute timestamp.**
   The container's start time was added to `ss` whether or not
   `seek_timestamp` was set, so on a file that starts at 1.4 s, `ss` 1.8

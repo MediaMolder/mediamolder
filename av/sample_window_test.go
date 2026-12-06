@@ -33,7 +33,7 @@ func TestFillBlack_LimitedAndFullRange(t *testing.T) {
 		t.Fatalf("chroma = %d, want 128", u[0])
 	}
 
-	f.setTestColor(2, 0, 0, 0, 0) // AVCOL_RANGE_JPEG
+	f.SetColor(FrameColor{Range: 2}) // AVCOL_RANGE_JPEG
 	if err := f.FillBlack(); err != nil {
 		t.Fatal(err)
 	}
