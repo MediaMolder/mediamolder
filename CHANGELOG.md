@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: a frame's colour description.** `Frame.Color` returns a
+  `FrameColor`: the frame's colour range, primaries, transfer
+  characteristic, colour space and chroma location, as FFmpeg's enum
+  values. `Frame.SetColor` writes them. Two `FrameColor` values compare
+  with `==`. `ChromaLocationName` names a chroma location, beside the
+  existing `ColorRangeName` and its neighbours.
 - **A graph with no outputs may put filters in front of a processor.** A
   graph with no `outputs` ran only if every node was a `go_processor` (or
   one was a `filter_sink`). It now runs when every branch ends in a
