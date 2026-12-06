@@ -70,6 +70,16 @@ their copyright notices, and `go_scene_detect/LICENSE-APACHE-2.0` is the
 Apache licence text. Keep both files with any copy of the source, and
 reproduce the notices with any binary that includes the package.
 
+## libjpeg-turbo (`with_turbojpeg`)
+
+A build with the tag `with_turbojpeg` links libjpeg-turbo, which is under the
+IJG licence and the Modified (3-clause) BSD licence. MediaMolder contains none
+of its source. If you distribute a binary built with the tag, your
+documentation must say that the software is based in part on the work of the
+Independent JPEG Group, and must reproduce libjpeg-turbo's copyright notice
+and licence text; its `LICENSE.md` lists the terms. The default build does not
+link libjpeg-turbo.
+
 ## Patent notice
 
 The LGPL license allows you to use this copyrighted source code — it does not 

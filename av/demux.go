@@ -24,6 +24,9 @@ package av
 // static int64_t stream_start_time(AVFormatContext *ctx, int i) {
 //     return ctx->streams[i]->start_time;
 // }
+// static int64_t format_duration(AVFormatContext *ctx) {
+//     return ctx->duration;
+// }
 // static AVRational stream_time_base(AVFormatContext *ctx, int i) {
 //     return ctx->streams[i]->time_base;
 // }
@@ -520,6 +523,15 @@ func (f *InputFormatContext) SeekFile(targetTS int64) error {
 // (e.g. MPEG-TS streams whose first PTS is non-zero).
 func (f *InputFormatContext) StartTime() int64 {
 	return int64(f.p.start_time)
+}
+
+// Duration returns the container's AVFormatContext.duration in AV_TIME_BASE
+// units (microseconds), or NoPTSValue when the demuxer could not determine
+// it. This is the value `ffprobe -show_format` prints as `duration`.
+// libavformat derives it from every stream, so it can differ from each
+// StreamInfo.Duration when the streams have different lengths.
+func (f *InputFormatContext) Duration() int64 {
+	return int64(C.format_duration(f.p))
 }
 
 // NoPTSValue is the FFmpeg sentinel for "timestamp unknown"
