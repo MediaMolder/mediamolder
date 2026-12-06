@@ -218,11 +218,17 @@ func TestNewResampler_LayoutErrors(t *testing.T) {
 		OutSampleRate: layoutTestRate, OutSampleFmt: SampleFmtFLTP, OutChannels: 2,
 	}
 	bad := map[string]func(*ResamplerOptions){
-		"unknown input name":      func(o *ResamplerOptions) { o.InChannelLayout = "nonsense" },
-		"unknown output name":     func(o *ResamplerOptions) { o.OutChannelLayout = "nonsense" },
-		"input count disagrees":   func(o *ResamplerOptions) { o.InChannelLayout = "5.1(side)" },
-		"output count disagrees":  func(o *ResamplerOptions) { o.OutChannelLayout = "mono" },
-		"no input layout at all":  func(o *ResamplerOptions) { o.InChannels = 0 },
+		"unknown input name":     func(o *ResamplerOptions) { o.InChannelLayout = "nonsense" },
+		"unknown output name":    func(o *ResamplerOptions) { o.OutChannelLayout = "nonsense" },
+		"input count disagrees":  func(o *ResamplerOptions) { o.InChannelLayout = "5.1(side)" },
+		"output count disagrees": func(o *ResamplerOptions) { o.OutChannelLayout = "mono" },
+		"no input layout at all": func(o *ResamplerOptions) { o.InChannels = 0 },
+		"negative input count": func(o *ResamplerOptions) {
+			o.InChannelLayout, o.InChannels = "stereo", -1
+		},
+		"negative output count": func(o *ResamplerOptions) {
+			o.OutChannelLayout, o.OutChannels = "stereo", -1
+		},
 		"no output layout at all": func(o *ResamplerOptions) { o.OutChannels = 0 },
 	}
 	for name, change := range bad {

@@ -182,7 +182,7 @@ func newChannelLayout(side, name string, channels int) (*C.AVChannelLayout, erro
 	if ret := C.mm_layout_new(&l, cName, C.int(channels)); ret < 0 {
 		return nil, fmt.Errorf("av: resampler: %s channel layout %q: %w", side, name, newErr(ret))
 	}
-	if n := int(C.mm_layout_channels(l)); name != "" && channels > 0 && n != channels {
+	if n := int(C.mm_layout_channels(l)); name != "" && channels != 0 && n != channels {
 		C.mm_layout_free(&l)
 		return nil, fmt.Errorf("av: resampler: %s channel layout %q has %d channels, but the channel count given is %d", side, name, n, channels)
 	}
