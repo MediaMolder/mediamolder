@@ -301,8 +301,10 @@ func (p *Pipeline) stepForward(target State) error {
 		// Wave 7 #36d: a config may have zero Outputs when every sink
 		// is a filter_sink (nullsink/anullsink terminating a side-effect
 		// chain such as ebur128 or ametadata=mode=print).
-		if len(p.cfg.Outputs) == 0 && !configHasFilterSink(p.cfg) && !configHasOnlyGoProcessors(p.cfg) {
-			return fmt.Errorf("config has no outputs or filter_sink nodes")
+		// A config may also have zero Outputs when every branch ends in
+		// a go_processor, which consumes the frames itself.
+		if len(p.cfg.Outputs) == 0 && !configHasFilterSink(p.cfg) && !configEndsInSinks(p.cfg) {
+			return fmt.Errorf("config has no outputs, and a graph branch does not end in a go_processor or filter_sink node")
 		}
 		if len(p.cfg.Inputs) == 0 && !configHasFilterSource(p.cfg) {
 			return fmt.Errorf("config has no inputs or filter_source nodes")
@@ -965,6 +967,37 @@ func configHasOnlyGoProcessors(cfg *Config) bool {
 	return true
 }
 
+// configEndsInSinks reports whether cfg.Graph needs no AV outputs because
+// every branch ends in a node that consumes what reaches it: each node with
+// no edge to another node is a go_processor or a filter_sink, and there is
+// at least one. Filters and other nodes may sit between an input and such a
+// node. A graph of go_processor nodes alone is the simplest case. An edge to
+// anything but a graph node (an output that the config does not have) does
+// not count: the node it leaves still ends its branch.
+func configEndsInSinks(cfg *Config) bool {
+	isNode := make(map[string]bool, len(cfg.Graph.Nodes))
+	for _, n := range cfg.Graph.Nodes {
+		isNode[n.ID] = true
+	}
+	feedsNode := make(map[string]bool, len(cfg.Graph.Edges))
+	for _, e := range cfg.Graph.Edges {
+		if isNode[edgeNodeID(e.To)] {
+			feedsNode[edgeNodeID(e.From)] = true
+		}
+	}
+	sinks := 0
+	for _, n := range cfg.Graph.Nodes {
+		if feedsNode[n.ID] {
+			continue
+		}
+		if n.Type != "go_processor" && n.Type != "filter_sink" {
+			return false
+		}
+		sinks++
+	}
+	return sinks > 0
+}
+
 // eventLiveNodes returns the set of node IDs that are "live" by virtue of
 // being reachable from any AV-sink-connected node via "events" or "file"
 // edges. These edges are stripped from the graph before AV compilation, so
@@ -1188,6 +1221,13 @@ func (p *Pipeline) runGraph(ctx context.Context) (runErr error) {
 				}
 				for _, sink := range dag.Sinks {
 					markLive(sink)
+				}
+				// A go_processor that ends a branch consumes its frames,
+				// so the nodes that feed it are live too.
+				for _, n := range dag.Nodes {
+					if n.Kind == graph.KindGoProcessor && len(n.Inbound) > 0 && len(n.Outbound) == 0 {
+						markLive(n)
+					}
 				}
 				evLive = eventLiveNodes(cfg, avLive)
 			}

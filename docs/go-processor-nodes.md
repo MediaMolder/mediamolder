@@ -116,6 +116,37 @@ Edges to/from `go_processor` nodes use the same syntax as filters:
 
 When `go_processor` nodes are present, set `"schema_version": "1.1"`.
 
+### A graph that ends in a processor
+
+A `go_processor` that has no outgoing edge consumes the frames it receives.
+A graph needs no `outputs` when every branch ends in such a node (or in a
+`filter_sink`). Filters may sit between the input and the processor, so
+libavfilter can scale or convert the frames an analysis node reads:
+
+```json
+{
+  "schema_version": "1.1",
+  "inputs": [{ "id": "src", "url": "in.mp4",
+               "streams": [{ "input_index": 0, "type": "video", "track": 0 }] }],
+  "graph": {
+    "nodes": [
+      { "id": "scale", "type": "filter", "filter": "scale", "params": { "w": "640", "h": "360" } },
+      { "id": "rgb", "type": "filter", "filter": "format", "params": { "pix_fmts": "rgb24" } },
+      { "id": "analyse", "type": "go_processor", "processor": "frame_counter" }
+    ],
+    "edges": [
+      { "from": "src:v:0", "to": "scale:default", "type": "video" },
+      { "from": "scale:default", "to": "rgb:default", "type": "video" },
+      { "from": "rgb:default", "to": "analyse:default", "type": "video" }
+    ]
+  },
+  "outputs": []
+}
+```
+
+A graph with no `outputs` is refused when a branch ends in any other node,
+for example a filter whose frames would go nowhere.
+
 ---
 
 ## Go interface

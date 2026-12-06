@@ -110,21 +110,21 @@ func TestStopTimestampUS_MirrorsRecordingTimeCheck(t *testing.T) {
 		t.Fatalf("resolveInputTiming: %v", err)
 	}
 	// Container start_time = 0 (typical MP4).
-	if got := timing.seekTimestampUS(0); got != 450_000_000 {
+	if got := timing.seekTimestampUS(0, false); got != 450_000_000 {
 		t.Errorf("seekTimestampUS = %d, want 450_000_000", got)
 	}
-	if got := timing.stopTimestampUS(0); got != 460_000_000 {
+	if got := timing.stopTimestampUS(0, false, false); got != 460_000_000 {
 		t.Errorf("stopTimestampUS = %d, want 460_000_000", got)
 	}
 	// Container start_time = NOPTS → ignored.
-	if got := timing.seekTimestampUS(av.NoPTSValue); got != 450_000_000 {
+	if got := timing.seekTimestampUS(av.NoPTSValue, false); got != 450_000_000 {
 		t.Errorf("seekTimestampUS(NOPTS) = %d, want 450_000_000", got)
 	}
 	// Container start_time = 1.5s → added to seek and stop.
-	if got := timing.seekTimestampUS(1_500_000); got != 451_500_000 {
+	if got := timing.seekTimestampUS(1_500_000, false); got != 451_500_000 {
 		t.Errorf("seekTimestampUS(1.5s) = %d, want 451_500_000", got)
 	}
-	if got := timing.stopTimestampUS(1_500_000); got != 461_500_000 {
+	if got := timing.stopTimestampUS(1_500_000, false, false); got != 461_500_000 {
 		t.Errorf("stopTimestampUS(1.5s) = %d, want 461_500_000", got)
 	}
 }
@@ -135,7 +135,67 @@ func TestStopTimestampUS_NoLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveInputTiming: %v", err)
 	}
-	if got := timing.stopTimestampUS(0); got != noLimitUS {
+	if got := timing.stopTimestampUS(0, false, false); got != noLimitUS {
 		t.Errorf("stopTimestampUS = %d, want noLimitUS", got)
+	}
+}
+
+// TestSeekTimestampUS_SeekTimestamp ports the `!o->seek_timestamp` test of
+// fftools/ffmpeg_demux.c: with -seek_timestamp, -ss is a timestamp of the
+// file and the container's start time is not added to it.
+func TestSeekTimestampUS_SeekTimestamp(t *testing.T) {
+	timing, err := resolveInputTiming(map[string]any{"ss": "1.8", "t": "10"}, nil)
+	if err != nil {
+		t.Fatalf("resolveInputTiming: %v", err)
+	}
+	const start = 1_400_000
+	if got := timing.seekTimestampUS(start, false); got != 3_200_000 {
+		t.Errorf("seekTimestampUS(1.4s) = %d, want 3_200_000", got)
+	}
+	if got := timing.seekTimestampUS(start, true); got != 1_800_000 {
+		t.Errorf("seekTimestampUS(1.4s, seek_timestamp) = %d, want 1_800_000", got)
+	}
+	if got := timing.seekTimestampUS(av.NoPTSValue, true); got != 1_800_000 {
+		t.Errorf("seekTimestampUS(NOPTS, seek_timestamp) = %d, want 1_800_000", got)
+	}
+
+	// Without -ss there is nothing to make absolute: the target is 0.
+	none, err := resolveInputTiming(map[string]any{}, nil)
+	if err != nil {
+		t.Fatalf("resolveInputTiming: %v", err)
+	}
+	if got := none.seekTimestampUS(start, true); got != 0 {
+		t.Errorf("no -ss, seek_timestamp: seekTimestampUS = %d, want 0", got)
+	}
+	if got := none.seekTimestampUS(start, false); got != start {
+		t.Errorf("no -ss: seekTimestampUS = %d, want %d", got, start)
+	}
+}
+
+// TestStopTimestampUS_SeekTimestampAndCopyTS checks the stop threshold on
+// original packet timestamps for each combination FFmpeg distinguishes.
+func TestStopTimestampUS_SeekTimestampAndCopyTS(t *testing.T) {
+	timing, err := resolveInputTiming(map[string]any{"ss": "1.8", "t": "10"}, nil)
+	if err != nil {
+		t.Fatalf("resolveInputTiming: %v", err)
+	}
+	const start = 1_400_000
+	cases := []struct {
+		name                  string
+		seekTimestamp, copyTS bool
+		want                  int64
+	}{
+		// Packets are shifted by -timestamp; stop at timestamp + t.
+		{"default", false, false, 13_200_000},
+		{"seek_timestamp", true, false, 11_800_000},
+		// copy_ts: stop at ss + container start + t, with or without
+		// -seek_timestamp.
+		{"copy_ts", false, true, 13_200_000},
+		{"copy_ts and seek_timestamp", true, true, 13_200_000},
+	}
+	for _, tc := range cases {
+		if got := timing.stopTimestampUS(start, tc.seekTimestamp, tc.copyTS); got != tc.want {
+			t.Errorf("%s: stopTimestampUS = %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }
