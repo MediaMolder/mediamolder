@@ -302,3 +302,38 @@ func TestFrame_ChannelLayout(t *testing.T) {
 		t.Errorf("a video frame has layout %q", got)
 	}
 }
+
+// A layout with no standard name is described by listing its channels, which
+// runs past any short fixed buffer. The name must come back whole, because a
+// cut one names a different layout or none.
+func TestFrame_ChannelLayoutLongName(t *testing.T) {
+	const list = "FL+FR+FC+LFE+BL+BR+FLC+FRC+BC+SL+SR+TC+TFL+TFC+TFR+TBL+TBC+TBR+" +
+		"DL+DR+WL+WR+SDL+SDR+LFE2+TSL+TSR+BFC+BFL+BFR+SSL+SSR+TTL+TTR"
+	const want = "34 channels (" + list + ")"
+
+	f, err := AllocFrame()
+	if err != nil {
+		t.Fatalf("AllocFrame: %v", err)
+	}
+	defer f.Close()
+	if err := f.SetChannelLayout(list); err != nil {
+		t.Fatalf("SetChannelLayout: %v", err)
+	}
+	got := f.ChannelLayout()
+	if got != want {
+		t.Fatalf("layout name is %d bytes:\n got %q\nwant %q", len(got), got, want)
+	}
+
+	// The name is one the resampler and SetChannelLayout take.
+	other, err := AllocFrame()
+	if err != nil {
+		t.Fatalf("AllocFrame: %v", err)
+	}
+	defer other.Close()
+	if err := other.SetChannelLayout(got); err != nil {
+		t.Fatalf("SetChannelLayout(%q): %v", got, err)
+	}
+	if other.Channels() != 34 || other.ChannelLayout() != want {
+		t.Errorf("round trip: %d channels, layout %q", other.Channels(), other.ChannelLayout())
+	}
+}

@@ -175,8 +175,16 @@ func (f *Frame) ChannelLayout() string {
 	if f == nil || f.p == nil {
 		return ""
 	}
-	var buf [128]C.char
-	if C.mm_frame_layout_describe(f.p, &buf[0], C.int(len(buf))) < 0 {
+	// av_channel_layout_describe returns the size the whole name needs, and
+	// cuts the name when the buffer is smaller. A layout with no standard
+	// name lists every channel, so ask again with the size it reported.
+	buf := make([]C.char, 128)
+	need := int(C.mm_frame_layout_describe(f.p, &buf[0], C.int(len(buf))))
+	if need > len(buf) {
+		buf = make([]C.char, need)
+		need = int(C.mm_frame_layout_describe(f.p, &buf[0], C.int(len(buf))))
+	}
+	if need < 0 || need > len(buf) {
 		return ""
 	}
 	return C.GoString(&buf[0])
