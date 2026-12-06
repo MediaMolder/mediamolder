@@ -263,6 +263,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`av`: `SamplePlaneF32` on a frame with no buffers.** For a frame that
+  named more than eight channels but had no sample buffers, a plane past
+  the eighth was read from the memory after the frame's built-in data
+  pointers, and could come back as a slice over it. It now returns nil,
+  as the new `SamplePlane` does.
 - **`seek_timestamp` now makes an input's `ss` an absolute timestamp.**
   The container's start time was added to `ss` whether or not
   `seek_timestamp` was set, so on a file that starts at 1.4 s, `ss` 1.8

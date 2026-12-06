@@ -165,3 +165,52 @@ func TestSamplePlane_NotAudio(t *testing.T) {
 		t.Errorf("a video frame returned %d sample bytes", len(p))
 	}
 }
+
+// A frame that has audio parameters but no buffers still points
+// extended_data at its eight built-in data pointers. A plane past the eighth
+// must not be read from the memory that follows them.
+func TestSamplePlane_UnallocatedFrameWithManyChannels(t *testing.T) {
+	const channels = 16
+	for _, name := range []string{"fltp", "s16p"} {
+		f, err := AllocFrame()
+		if err != nil {
+			t.Fatalf("AllocFrame: %v", err)
+		}
+		f.SetAudioParams(SampleFormatFromName(name), channels, 48000)
+		f.SetNbSamples(64)
+		for i := 0; i < channels; i++ {
+			if p := f.SamplePlane(i); p != nil {
+				t.Errorf("%s: SamplePlane(%d) returned %d bytes from a frame with no buffers", name, i, len(p))
+			}
+			if p := f.SamplePlaneF32(i); p != nil {
+				t.Errorf("%s: SamplePlaneF32(%d) returned %d samples from a frame with no buffers", name, i, len(p))
+			}
+		}
+		f.Close()
+	}
+}
+
+// With more than eight channels libavutil allocates extended_data apart from
+// the built-in pointers, and every plane is readable.
+func TestSamplePlane_MoreThanEightChannels(t *testing.T) {
+	const channels, n = 16, 32
+	f, err := NewAudioFrame(SampleFmtFLTP, channels, n, 48000)
+	if err != nil {
+		t.Fatalf("NewAudioFrame: %v", err)
+	}
+	defer f.Close()
+	for i := 0; i < channels; i++ {
+		p := f.SamplePlane(i)
+		if len(p) != n*4 {
+			t.Fatalf("SamplePlane(%d): %d bytes, want %d", i, len(p), n*4)
+		}
+		for j := range p {
+			p[j] = byte(i)
+		}
+	}
+	for i := 0; i < channels; i++ {
+		if got := f.SamplePlane(i)[0]; got != byte(i) {
+			t.Errorf("plane %d reads %d after writing every plane, want %d", i, got, i)
+		}
+	}
+}

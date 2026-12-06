@@ -30,7 +30,14 @@ package av
 // static int   mm_sample_fmt_from_name(const char *name)  { return av_get_sample_fmt(name); }
 // static int   mm_bytes_per_sample(int fmt)               { return av_get_bytes_per_sample((enum AVSampleFormat)fmt); }
 // static int   mm_sample_fmt_is_planar(int fmt)           { return av_sample_fmt_is_planar((enum AVSampleFormat)fmt); }
-// static uint8_t *mm_frame_extended_data(const AVFrame *f, int ch) { return f->extended_data[ch]; }
+// // extended_data is f->data, eight pointers, until a buffer for more than
+// // eight planes is allocated. A frame can name more channels than that
+// // and have no buffers, so a plane past the eighth is not read from there.
+// static uint8_t *mm_frame_extended_data(const AVFrame *f, int ch) {
+//     if (!f->extended_data || ch < 0) return NULL;
+//     if (f->extended_data == f->data && ch >= AV_NUM_DATA_POINTERS) return NULL;
+//     return f->extended_data[ch];
+// }
 import "C"
 
 import "unsafe"
