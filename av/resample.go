@@ -35,6 +35,28 @@ package av
 // }
 // static int mm_layout_channels(const AVChannelLayout *l) { return l->nb_channels; }
 //
+// // swr_init replaces an unspecified input layout with the default for its
+// // channel count. This does the same to our copy, so that it names the
+// // layout the context ended with.
+// static void mm_layout_default_if_unspec(AVChannelLayout *l) {
+//     if (l->order == AV_CHANNEL_ORDER_UNSPEC) {
+//         int n = l->nb_channels;
+//         av_channel_layout_default(l, n);
+//     }
+// }
+//
+// // A frame whose layout is a bare channel count, when the context reads
+// // that many channels in a named layout.
+// static int mm_frame_takes_layout(const AVFrame *f, const AVChannelLayout *l) {
+//     return f->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC &&
+//            l->order != AV_CHANNEL_ORDER_UNSPEC &&
+//            f->ch_layout.nb_channels == l->nb_channels;
+// }
+// static int mm_frame_copy_layout(AVFrame *f, const AVChannelLayout *l) {
+//     av_channel_layout_uninit(&f->ch_layout);
+//     return av_channel_layout_copy(&f->ch_layout, l);
+// }
+//
 // static int swr_setup(SwrContext *swr,
 //                      int out_sample_rate, int out_sample_fmt, const AVChannelLayout *out_chl,
 //                      int in_sample_rate, int in_sample_fmt, const AVChannelLayout *in_chl,
@@ -110,6 +132,8 @@ type ResamplerOptions struct {
 type Resampler struct {
 	p    *C.SwrContext
 	opts ResamplerOptions
+	// inLayout is the input layout the context was initialised with.
+	inLayout *C.AVChannelLayout
 }
 
 // NewResampler creates and initializes an audio resampler.
@@ -118,15 +142,16 @@ func NewResampler(opts ResamplerOptions) (*Resampler, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer C.mm_layout_free(&inLayout)
 	outLayout, err := newChannelLayout("output", opts.OutChannelLayout, opts.OutChannels)
 	if err != nil {
+		C.mm_layout_free(&inLayout)
 		return nil, err
 	}
 	defer C.mm_layout_free(&outLayout)
 
 	swr := C.swr_alloc()
 	if swr == nil {
+		C.mm_layout_free(&inLayout)
 		return nil, &Err{Code: -12, Message: "swr_alloc: out of memory"}
 	}
 
@@ -136,11 +161,13 @@ func NewResampler(opts ResamplerOptions) (*Resampler, error) {
 		C.double(opts.RematrixMaxval))
 	if ret < 0 {
 		C.swr_free(&swr)
+		C.mm_layout_free(&inLayout)
 		return nil, fmt.Errorf("swr_init: %w", newErr(ret))
 	}
+	C.mm_layout_default_if_unspec(inLayout)
 
 	leakTrack(unsafe.Pointer(swr), "SwrContext")
-	return &Resampler{p: swr, opts: opts}, nil
+	return &Resampler{p: swr, opts: opts, inLayout: inLayout}, nil
 }
 
 // newChannelLayout resolves one side's layout: the named one, or the default
@@ -165,10 +192,28 @@ func newChannelLayout(side, name string, channels int) (*C.AVChannelLayout, erro
 // ConvertFrame resamples the input frame and writes the result into out.
 // The caller sets out's sample format, channel layout and rate first, with
 // SetAudioParams (and SetChannelLayout for a layout that is not the default
-// for its channel count); the resampler allocates the sample buffer. An
-// input frame in another layout than the resampler's is an error.
+// for its channel count); the resampler allocates the sample buffer.
+//
+// An input frame whose layout is a bare channel count, as PCM decoders often
+// give, is read in the resampler's input layout when the count matches. The
+// ffmpeg program does the same when it guesses a layout for such a stream
+// (guess_input_channel_layout in fftools/ffmpeg_demux.c). The frame itself
+// is not changed. A frame in any other layout than the resampler's is an
+// error.
 func (r *Resampler) ConvertFrame(out, in *Frame) error {
-	ret := C.swr_convert_frame(r.p, out.raw(), in.raw())
+	src := in
+	if r.inLayout != nil && in != nil && in.p != nil && C.mm_frame_takes_layout(in.p, r.inLayout) != 0 {
+		ref, err := in.Clone()
+		if err != nil {
+			return err
+		}
+		defer ref.Close()
+		if ret := C.mm_frame_copy_layout(ref.p, r.inLayout); ret < 0 {
+			return newErr(ret)
+		}
+		src = ref
+	}
+	ret := C.swr_convert_frame(r.p, out.raw(), src.raw())
 	return newErr(ret)
 }
 
@@ -186,5 +231,6 @@ func (r *Resampler) Close() error {
 		C.swr_free(&r.p)
 		r.p = nil
 	}
+	C.mm_layout_free(&r.inLayout)
 	return nil
 }

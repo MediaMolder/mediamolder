@@ -117,8 +117,8 @@ func TestResampler_NamedLayoutAcceptsItsFrames(t *testing.T) {
 	}
 }
 
-// A frame in another layout than the resampler's is refused, with or without
-// a name.
+// A frame in another layout than the resampler's is still refused, with or
+// without a name: only a bare channel count is filled in.
 func TestResampler_OtherLayoutIsRefused(t *testing.T) {
 	side := hotFrame(t, 6, "5.1(side)", 4, 0.5)
 	defer side.Close()
@@ -129,6 +129,48 @@ func TestResampler_OtherLayoutIsRefused(t *testing.T) {
 	defer back.Close()
 	if _, _, err := toStereo(t, stereoFrom(t, ResamplerOptions{InChannelLayout: "5.1(side)"}), back); err == nil {
 		t.Error("a 5.1 frame was accepted by a resampler set up for 5.1(side)")
+	}
+}
+
+// A frame whose layout is a bare channel count is read in the resampler's
+// input layout. It used to be refused as changed input.
+func TestResampler_BareChannelCountTakesTheInputLayout(t *testing.T) {
+	const v = 0.5
+	centre := float32(v * math.Sqrt2 / 2)
+	cases := []struct {
+		name string
+		opts ResamplerOptions
+		want float32
+	}{
+		{"count only", ResamplerOptions{InChannels: 3}, 0},                            // read as 2.1
+		{"named", ResamplerOptions{InChannelLayout: "3.0"}, centre},                   // read as 3.0
+		{"named as a bare count", ResamplerOptions{InChannelLayout: "3 channels"}, 0}, // swr_init takes the default
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := hotFrame(t, 3, "3 channels", 2, v)
+			defer in.Close()
+			if in.ChannelLayoutSpecified() {
+				t.Fatal("test frame has a named layout")
+			}
+			l, r, err := toStereo(t, stereoFrom(t, tc.opts), in)
+			if err != nil {
+				t.Fatalf("ConvertFrame: %v", err)
+			}
+			if !near(l, tc.want) || !near(r, tc.want) {
+				t.Errorf("left %v right %v, want %v in both", l, r, tc.want)
+			}
+			if in.ChannelLayoutSpecified() || in.ChannelLayout() != "3 channels" {
+				t.Errorf("ConvertFrame changed the source frame's layout to %q", in.ChannelLayout())
+			}
+		})
+	}
+
+	// The count must match: a 3-channel frame is not read as stereo.
+	in := hotFrame(t, 3, "3 channels", 2, v)
+	defer in.Close()
+	if _, _, err := toStereo(t, stereoFrom(t, ResamplerOptions{InChannels: 2}), in); err == nil {
+		t.Error("a 3-channel frame was accepted by a stereo resampler")
 	}
 }
 

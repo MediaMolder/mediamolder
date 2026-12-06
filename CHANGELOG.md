@@ -174,6 +174,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`av.Resampler` accepts frames with a bare channel count.**
+  `ConvertFrame` returned "Input changed" for a frame whose channel layout
+  is only a count, as PCM decoders often give, unless the caller relabelled
+  it first. Such a frame is now read in the resampler's input layout when
+  the count matches, as the `ffmpeg` program does when it guesses a layout.
+  The frame is not modified.
 - **`av.Scaler` scales interlaced frames.** `Scale` returned an error for
   a frame flagged interlaced. It now does what FFmpeg's `scale` filter
   does, chosen by the new `ScalerOptions.Interlace`: `InterlaceOff`, the
