@@ -491,6 +491,33 @@ jobs:
           path: mediamolder
           if-no-files-found: error
 
+  # Gated leg for the libjpeg-turbo JPEG encoder. The jpegenc package has no
+  # FFmpeg dependency, so this needs only the distribution's libjpeg-turbo.
+  # TestMatchesOpenCV compares its bytes with recorded cv2.imencode output.
+  # The default (image/jpeg) build is covered by build-and-test.
+  turbojpeg:
+    name: JPEG encode (with_turbojpeg)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y build-essential pkg-config libturbojpeg0-dev
+
+      - name: Build and test (with_turbojpeg)
+        run: |
+          pkg-config --modversion libturbojpeg
+          go build -tags with_turbojpeg ./jpegenc/...
+          go vet -tags with_turbojpeg ./jpegenc/...
+          go test -tags with_turbojpeg -count=1 ./jpegenc/...
+
   # Gated leg for camera-RAW develop. The raw package links the bundled LibRaw
   # statically and has NO FFmpeg/ONNX dependency, so this needs only zlib for the
   # bundle build — no FFmpeg-from-source. The default (stub) build stays green in

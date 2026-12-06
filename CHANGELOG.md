@@ -12,6 +12,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `NoPTSValue` when the container gives none. It is the value
   `ffprobe -show_format` prints as `duration`, and can differ from each
   stream's own duration.
+- **`jpegenc`: JPEG encoding in memory.** `jpegenc.EncodeRGB` and
+  `jpegenc.EncodeBGR` encode packed 8-bit pixels as a baseline 4:2:0 JPEG
+  at a quality from 1 to 100, and `Frame.EncodeJPEG` does the same for a
+  decoded frame. Built with the new tag `with_turbojpeg`, the package
+  uses libjpeg-turbo and returns the bytes of OpenCV's `cv2.imencode`;
+  without it, Go's `image/jpeg`. `jpegenc.Engine` reports which. See
+  [docs/jpeg-encoding.md](docs/jpeg-encoding.md).
 - **`go_scene_detect`: `min_out_length` for the threshold detector.**
   `NewThresholdDetector` takes a sixth argument and the
   `scene_change_threshold` processor a `min_out_length` param: a fade-out

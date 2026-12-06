@@ -110,6 +110,11 @@ building or running, including environment variables.
 | `twelvelabs_*` (cloud understanding) | *(none)* | TwelveLabs cloud API | [twelvelabs.io](https://twelvelabs.io) | `TWELVELABS_API_KEY` env (or `api_key` param / `~/.config/mediamolder/twelvelabs.json`) |
 | `raw_decode` (camera-RAW develop) | `with_libraw` | LibRaw (bundled, static) | built from pinned source by `scripts/bundle-libraw.sh` | none — linked statically, no runtime lib; `input` param → RAW file path |
 
+One tag selects a library, not a node: `with_turbojpeg` makes the
+[`jpegenc`](jpeg-encoding.md) package encode with libjpeg-turbo (install
+`libturbojpeg0-dev` on Debian or Ubuntu, `jpeg-turbo` with Homebrew; found through
+`pkg-config` as `libturbojpeg`). Without it the package uses Go's `image/jpeg`.
+
 > **`whisper_stt` uses whisper.cpp, not the OpenAI Python `whisper` package.**
 > The node is a cgo binding to `libwhisper`; `github.com/openai/whisper` is the
 > PyTorch implementation and does **not** produce the library/headers this build
