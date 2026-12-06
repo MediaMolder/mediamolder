@@ -9,17 +9,40 @@ package av
 // #include "libavutil/frame.h"
 // #include "libavutil/opt.h"
 //
+// // mm_layout_new returns a layout parsed from a libavutil layout name, or
+// // the default layout for a channel count when the name is empty. The
+// // caller frees it with mm_layout_free.
+// static int mm_layout_new(AVChannelLayout **out, const char *name, int channels) {
+//     AVChannelLayout *l = av_mallocz(sizeof(*l));
+//     int ret = 0;
+//     if (!l) return AVERROR(ENOMEM);
+//     if (name && *name)
+//         ret = av_channel_layout_from_string(l, name);
+//     else
+//         av_channel_layout_default(l, channels);
+//     if (ret < 0) {
+//         av_free(l);
+//         return ret;
+//     }
+//     *out = l;
+//     return 0;
+// }
+// static void mm_layout_free(AVChannelLayout **l) {
+//     if (*l) {
+//         av_channel_layout_uninit(*l);
+//         av_freep(l);
+//     }
+// }
+// static int mm_layout_channels(const AVChannelLayout *l) { return l->nb_channels; }
+//
 // static int swr_setup(SwrContext *swr,
-//                      int out_sample_rate, int out_sample_fmt, int out_channels,
-//                      int in_sample_rate, int in_sample_fmt, int in_channels,
+//                      int out_sample_rate, int out_sample_fmt, const AVChannelLayout *out_chl,
+//                      int in_sample_rate, int in_sample_fmt, const AVChannelLayout *in_chl,
 //                      double rematrix_maxval) {
-//     AVChannelLayout in_chl = {0}, out_chl = {0};
-//     av_channel_layout_default(&in_chl, in_channels);
-//     av_channel_layout_default(&out_chl, out_channels);
 //     int ret;
-//     ret = av_opt_set_chlayout(swr, "in_chlayout", &in_chl, 0);
+//     ret = av_opt_set_chlayout(swr, "in_chlayout", in_chl, 0);
 //     if (ret < 0) return ret;
-//     ret = av_opt_set_chlayout(swr, "out_chlayout", &out_chl, 0);
+//     ret = av_opt_set_chlayout(swr, "out_chlayout", out_chl, 0);
 //     if (ret < 0) return ret;
 //     ret = av_opt_set_int(swr, "in_sample_rate", in_sample_rate, 0);
 //     if (ret < 0) return ret;
@@ -33,8 +56,6 @@ package av
 //         ret = av_opt_set_double(swr, "rematrix_maxval", rematrix_maxval, 0);
 //         if (ret < 0) return ret;
 //     }
-//     av_channel_layout_uninit(&in_chl);
-//     av_channel_layout_uninit(&out_chl);
 //     return swr_init(swr);
 // }
 import "C"
@@ -52,6 +73,24 @@ type ResamplerOptions struct {
 	OutSampleRate int
 	OutSampleFmt  int // AVSampleFormat
 	OutChannels   int
+
+	// InChannelLayout and OutChannelLayout name the channel layouts, as
+	// libavutil spells them: "stereo", "3.0", "5.1(side)", "FL+FR+LFE".
+	// Frame.ChannelLayout returns a frame's. Empty (the zero value) means
+	// the default layout for InChannels or OutChannels, which is not always
+	// the stream's, and that matters in two ways:
+	//
+	//   - A frame in one layout is refused by a resampler set up for
+	//     another of the same channel count: a "5.1(side)" frame by one set
+	//     up for 6 channels, which is "5.1".
+	//   - The mix follows the layout. 3 channels default to "2.1", whose
+	//     third channel is LFE and is left out of a stereo mix; in "3.0" it
+	//     is the centre and is mixed into both sides.
+	//
+	// When a name is given the channel count may be left 0; if both are
+	// given they must agree.
+	InChannelLayout  string
+	OutChannelLayout string
 
 	// RematrixMaxval caps the downmix matrix so a channel-count reduction cannot exceed
 	// full scale. 0 (the zero value) leaves libswresample's default, which is NOT the same
@@ -75,14 +114,25 @@ type Resampler struct {
 
 // NewResampler creates and initializes an audio resampler.
 func NewResampler(opts ResamplerOptions) (*Resampler, error) {
+	inLayout, err := newChannelLayout("input", opts.InChannelLayout, opts.InChannels)
+	if err != nil {
+		return nil, err
+	}
+	defer C.mm_layout_free(&inLayout)
+	outLayout, err := newChannelLayout("output", opts.OutChannelLayout, opts.OutChannels)
+	if err != nil {
+		return nil, err
+	}
+	defer C.mm_layout_free(&outLayout)
+
 	swr := C.swr_alloc()
 	if swr == nil {
 		return nil, &Err{Code: -12, Message: "swr_alloc: out of memory"}
 	}
 
 	ret := C.swr_setup(swr,
-		C.int(opts.OutSampleRate), C.int(opts.OutSampleFmt), C.int(opts.OutChannels),
-		C.int(opts.InSampleRate), C.int(opts.InSampleFmt), C.int(opts.InChannels),
+		C.int(opts.OutSampleRate), C.int(opts.OutSampleFmt), outLayout,
+		C.int(opts.InSampleRate), C.int(opts.InSampleFmt), inLayout,
 		C.double(opts.RematrixMaxval))
 	if ret < 0 {
 		C.swr_free(&swr)
@@ -93,9 +143,30 @@ func NewResampler(opts ResamplerOptions) (*Resampler, error) {
 	return &Resampler{p: swr, opts: opts}, nil
 }
 
+// newChannelLayout resolves one side's layout: the named one, or the default
+// for the channel count when no name is given.
+func newChannelLayout(side, name string, channels int) (*C.AVChannelLayout, error) {
+	var cName *C.char
+	if name != "" {
+		cName = C.CString(name)
+		defer C.free(unsafe.Pointer(cName))
+	}
+	var l *C.AVChannelLayout
+	if ret := C.mm_layout_new(&l, cName, C.int(channels)); ret < 0 {
+		return nil, fmt.Errorf("av: resampler: %s channel layout %q: %w", side, name, newErr(ret))
+	}
+	if n := int(C.mm_layout_channels(l)); name != "" && channels > 0 && n != channels {
+		C.mm_layout_free(&l)
+		return nil, fmt.Errorf("av: resampler: %s channel layout %q has %d channels, but the channel count given is %d", side, name, n, channels)
+	}
+	return l, nil
+}
+
 // ConvertFrame resamples the input frame and writes the result into out.
-// The caller should pre-allocate out via AllocFrame; the resampler fills
-// sample data, format, rate, and layout fields.
+// The caller sets out's sample format, channel layout and rate first, with
+// SetAudioParams (and SetChannelLayout for a layout that is not the default
+// for its channel count); the resampler allocates the sample buffer. An
+// input frame in another layout than the resampler's is an error.
 func (r *Resampler) ConvertFrame(out, in *Frame) error {
 	ret := C.swr_convert_frame(r.p, out.raw(), in.raw())
 	return newErr(ret)
