@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: stream disposition and the default audio stream.**
+  `StreamInfo.Disposition` holds a stream's `AV_DISPOSITION_*` flags, with
+  `DispositionDefault`, `DispositionAttachedPic` and the other flags as
+  constants. `InputFormatContext.AutoAudioStream` returns the audio stream
+  the `ffmpeg` program reads when no `-map` names one: it ports the
+  scoring of `map_auto_audio`, which prefers the default stream to one
+  with more channels.
 - **`av`: `DescribePixFmt`.** Returns a `PixFmtInfo` for an
   `AVPixelFormat` value, from libavutil's pixel format descriptor: name,
   number of components and planes, each component's bit depth, the chroma

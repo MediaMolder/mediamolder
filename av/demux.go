@@ -27,6 +27,9 @@ package av
 // static int64_t format_duration(AVFormatContext *ctx) {
 //     return ctx->duration;
 // }
+// static int stream_disposition(AVFormatContext *ctx, int i) {
+//     return ctx->streams[i]->disposition;
+// }
 // static AVRational stream_time_base(AVFormatContext *ctx, int i) {
 //     return ctx->streams[i]->time_base;
 // }
@@ -140,6 +143,7 @@ type StreamInfo struct {
 	Duration           int64  // in stream timebase units
 	StartTime          int64  // in stream timebase units (AV_NOPTS_VALUE if unknown)
 	Rotation           int    // clockwise degrees to display upright, from the display matrix (0 if none)
+	Disposition        int    // AVStream.disposition: the Disposition* flags
 }
 
 // InputFormatContext opens a media file for reading and demuxing.
@@ -372,6 +376,7 @@ func (f *InputFormatContext) StreamInfo(i int) (StreamInfo, error) {
 		Duration:           int64(C.stream_duration(f.p, C.int(i))),
 		StartTime:          int64(C.stream_start_time(f.p, C.int(i))),
 		Rotation:           int(C.stream_display_rotation(f.p, C.int(i))),
+		Disposition:        int(C.stream_disposition(f.p, C.int(i))),
 	}, nil
 }
 
