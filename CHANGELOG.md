@@ -136,6 +136,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`av.Scaler` scales interlaced frames.** `Scale` returned an error for
+  a frame flagged interlaced. It now does what FFmpeg's `scale` filter
+  does, chosen by the new `ScalerOptions.Interlace`: `InterlaceOff`, the
+  zero value and the filter's default (`interl=0`), scales the frame as
+  one picture; `InterlaceAuto` (`interl=-1`) scales a flagged frame field
+  by field; `InterlaceOn` (`interl=1`) scales every frame field by field.
+  The source frame is not changed and the result keeps its field flags.
+  A caller that relied on the error to detect interlaced video must test
+  `Frame.Interlaced` itself.
 - **`go_scene_detect` tracks PySceneDetect `main` (after v0.7.3).**
   Defaults follow upstream: the hash detector is now threshold 0.35,
   size 8 (was 0.395, 16) and the histogram detector threshold 0.20,
