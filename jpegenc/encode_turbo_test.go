@@ -20,6 +20,14 @@ func TestEngine(t *testing.T) {
 	}
 }
 
+func swapRB(pix []byte) []byte {
+	out := make([]byte, len(pix))
+	for i := 0; i < len(pix); i += 3 {
+		out[i], out[i+1], out[i+2] = pix[i+2], pix[i+1], pix[i]
+	}
+	return out
+}
+
 // TestMatchesOpenCV compares the encoder with what cv2.imencode returned for
 // the same pixels, as recorded by testdata/gen_reference.py.
 func TestMatchesOpenCV(t *testing.T) {

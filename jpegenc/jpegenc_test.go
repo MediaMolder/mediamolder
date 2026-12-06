@@ -37,14 +37,6 @@ func testImage(name string, w, h int) []byte {
 	return pix
 }
 
-func swapRB(pix []byte) []byte {
-	out := make([]byte, len(pix))
-	for i := 0; i < len(pix); i += 3 {
-		out[i], out[i+1], out[i+2] = pix[i+2], pix[i+1], pix[i]
-	}
-	return out
-}
-
 func decode(t *testing.T, data []byte) image.Image {
 	t.Helper()
 	img, err := jpeg.Decode(bytes.NewReader(data))
