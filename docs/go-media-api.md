@@ -350,12 +350,12 @@ s16 := av.SampleFormatFromName("s16")
 
 // Create the resampler from the first decoded frame.
 resampler, err := av.NewResampler(av.ResamplerOptions{
-    InSampleRate:  frame.SampleRate(),
-    InSampleFmt:   frame.SampleFmt(),
-    InChannels:    frame.Channels(),
-    OutSampleRate: 16000,
-    OutSampleFmt:  s16,
-    OutChannels:   1,
+    InSampleRate:    frame.SampleRate(),
+    InSampleFmt:     frame.SampleFmt(),
+    InChannelLayout: frame.ChannelLayout(), // the stream's own layout
+    OutSampleRate:   16000,
+    OutSampleFmt:    s16,
+    OutChannels:     1,
 })
 if err != nil {
     return err
@@ -401,16 +401,44 @@ any sample format.
 - `SamplePlaneF32(ch)` is a shortcut for planar float frames only: it
   returns the channel as `[]float32`.
 
-### Limits of the resampler
+### Channel layouts
 
-- **Channel layout.** `ResamplerOptions` takes channel counts, and the
-  resampler assumes FFmpeg's default layout for each count. A decoded frame
-  with no named layout (common for PCM) is refused until you label it:
-  `frame.SetAudioParams(frame.SampleFmt(), frame.Channels(), frame.SampleRate())`.
-  `frame.ChannelLayoutSpecified()` tells you whether a frame needs that.
-- **Downmix to float.** For float output, set `RematrixMaxval: 1.0` to get
-  the downmix levels the `ffmpeg` program uses; see the comment on
-  `ResamplerOptions`.
+A channel count does not say which channels a stream has. Three channels
+can be `2.1` (left, right, LFE) or `3.0` (left, right, centre), and six can
+be `5.1` or `5.1(side)`. libswresample mixes by layout, so name it:
+
+| Option | Meaning |
+| --- | --- |
+| `InChannelLayout`, `OutChannelLayout` | A layout name as libavutil spells it: `stereo`, `3.0`, `5.1(side)`, `FL+FR+LFE`. |
+| `InChannels`, `OutChannels` | A channel count. Used alone, it means FFmpeg's default layout for that count. |
+
+- **Give the input layout from the frame:** `frame.ChannelLayout()` returns
+  the name. This is what the `ffmpeg` program mixes from.
+- **A count alone can mix the wrong channels.** The default for 3 channels
+  is `2.1`, whose third channel is LFE and is left out of a stereo mix. A
+  `3.0` stream read that way loses its centre channel.
+- **A frame in another layout is an error.** A `5.1(side)` frame is refused
+  by a resampler set up for 6 channels, which is `5.1`.
+- **A frame with a bare channel count is accepted.** PCM decoders often
+  give frames with no named layout; `ChannelLayout()` then reads
+  `"3 channels"`. Such a frame is read in the resampler's input layout when
+  the count matches. With `InChannelLayout: frame.ChannelLayout()` that is
+  the default for the count, which is also what the `ffmpeg` program
+  guesses.
+- **If you give a name and a count, they must agree.** With a name, the
+  count can be left 0.
+- **Output frames.** `out.SetAudioParams` labels the frame with the default
+  layout for its count. For any other output layout, also call
+  `out.SetChannelLayout(name)` before `ConvertFrame`.
+
+Checked against an `ffmpeg` 8.1 program on 16-bit PCM in `3.0`, in
+`5.1(side)` and with no layout: with the frame's layout name, 16 kHz stereo
+and mono output is byte-identical to `-ac 2` and `-ac 1`.
+
+### Downmix to float
+
+For float output, set `RematrixMaxval: 1.0` to get the downmix levels the
+`ffmpeg` program uses; see the comment on `ResamplerOptions`.
 
 ## Differences from the ffmpeg program
 
