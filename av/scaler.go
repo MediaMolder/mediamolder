@@ -18,6 +18,11 @@ package av
 //     f->crop_top = f->crop_bottom = f->crop_left = f->crop_right = 0;
 // }
 //
+// static void mm_frame_set_interlaced(AVFrame *f, int on) {
+//     if (on) f->flags |= AV_FRAME_FLAG_INTERLACED;
+//     else    f->flags &= ~AV_FRAME_FLAG_INTERLACED;
+// }
+//
 // static int mm_frame_color_range(const AVFrame *f)     { return f->color_range; }
 // static int mm_frame_color_primaries(const AVFrame *f) { return f->color_primaries; }
 // static int mm_frame_color_trc(const AVFrame *f)       { return f->color_trc; }
@@ -39,13 +44,29 @@ import "fmt"
 // are the destination size. PixFmt is the destination AVPixelFormat; a
 // negative value keeps the source format. Flags names the swscale algorithm
 // the same way the scale filter does. BitExact adds SWS_BITEXACT and
-// SWS_ACCURATE_RND.
+// SWS_ACCURATE_RND. Interlace says how a frame's interlaced flag is treated.
 type ScalerOptions struct {
 	Width, Height int
 	PixFmt        int
 	Flags         string
 	BitExact      bool
+	Interlace     Interlace
 }
+
+// Interlace says how Scale treats a frame's interlaced flag. It is the
+// scale filter's interl option (libavfilter/vf_scale.c).
+type Interlace int
+
+const (
+	// InterlaceOff scales every frame as one picture, whatever its flag
+	// says. It is interl=0, the filter's default.
+	InterlaceOff Interlace = iota
+	// InterlaceAuto scales a frame flagged interlaced field by field and
+	// any other frame as one picture. It is interl=-1.
+	InterlaceAuto
+	// InterlaceOn scales every frame field by field. It is interl=1.
+	InterlaceOn
+)
 
 // Scaler is one SwsContext kept for a run. Dynamic-mode sws_scale_frame reads
 // both geometries from the frames, so the context stores only flags and an
@@ -77,6 +98,9 @@ func NewScaler(o ScalerOptions) (*Scaler, error) {
 	flags, err := swsFlagBits(o.Flags, o.BitExact)
 	if err != nil {
 		return nil, err
+	}
+	if o.Interlace < InterlaceOff || o.Interlace > InterlaceOn {
+		return nil, fmt.Errorf("av: scaler: unknown interlace mode %d", o.Interlace)
 	}
 	p := C.sws_alloc_context()
 	if p == nil {
@@ -110,8 +134,13 @@ func (s *Scaler) ReinitCount() int {
 // sws_scale_frame, because an unspecified destination range is treated as
 // limited and would convert a full-range source. Properties are copied
 // afterwards and those five fields are written again. The result carries no
-// crop. An interlaced source is an error: the destination is progressive and
-// sws_frame_setup rejects the pair. The caller closes the result.
+// crop.
+//
+// The interlaced flag is handled as the scale filter handles it. The
+// Interlace option decides whether this call scales one picture or two
+// fields, and source and destination are given the same flag for the call,
+// because sws_scale_frame refuses a pair that differs. src is not changed,
+// and the result carries src's own flags. The caller closes the result.
 func (s *Scaler) Scale(src *Frame) (*Frame, error) {
 	if s == nil || s.p == nil {
 		return nil, fmt.Errorf("av: scaler: closed")
@@ -122,8 +151,22 @@ func (s *Scaler) Scale(src *Frame) (*Frame, error) {
 	if src.Hardware() {
 		return nil, fmt.Errorf("av: scaler: %s frames are not supported", PixFmtName(src.PixFmt()))
 	}
-	if src.Interlaced() {
-		return nil, fmt.Errorf("av: scaler: interlaced frames are not supported")
+	byField := src.Interlaced()
+	switch s.opt.Interlace {
+	case InterlaceOff:
+		byField = false
+	case InterlaceOn:
+		byField = true
+	}
+	in := src
+	if byField != src.Interlaced() {
+		ref, err := src.Clone()
+		if err != nil {
+			return nil, err
+		}
+		defer ref.Close()
+		C.mm_frame_set_interlaced(ref.p, boolInt(byField))
+		in = ref
 	}
 	w, h := s.opt.Width, s.opt.Height
 	if w <= 0 || h <= 0 {
@@ -140,9 +183,10 @@ func (s *Scaler) Scale(src *Frame) (*Frame, error) {
 	dst.p.width = C.int(w)
 	dst.p.height = C.int(h)
 	dst.p.format = C.int(format)
-	C.mm_frame_copy_color(dst.p, src.p)
-	s.note(src, dst)
-	if ret := C.sws_scale_frame(s.p, dst.p, src.p); ret < 0 {
+	C.mm_frame_copy_color(dst.p, in.p)
+	C.mm_frame_set_interlaced(dst.p, boolInt(byField))
+	s.note(in, dst)
+	if ret := C.sws_scale_frame(s.p, dst.p, in.p); ret < 0 {
 		dst.Close()
 		return nil, fmt.Errorf("av: scaler: %w", newErr(ret))
 	}
@@ -153,6 +197,13 @@ func (s *Scaler) Scale(src *Frame) (*Frame, error) {
 	C.mm_frame_copy_color(dst.p, src.p)
 	C.mm_frame_clear_crop(dst.p)
 	return dst, nil
+}
+
+func boolInt(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func (s *Scaler) note(src, dst *Frame) {
