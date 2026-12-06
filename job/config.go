@@ -1476,8 +1476,10 @@ func validate(cfg *Config) error {
 				break
 			}
 		}
-		if !hasFilterSink && !configHasOnlyGoProcessors(cfg) {
-			return fmt.Errorf("config must have at least one output")
+		// A graph in which every branch ends in a go_processor needs
+		// none either: the processor consumes the frames itself.
+		if !hasFilterSink && !configEndsInSinks(cfg) {
+			return fmt.Errorf("config must have at least one output, or end every graph branch in a go_processor or filter_sink node")
 		}
 	}
 	if cfg.StartAtZero && !cfg.CopyTS {

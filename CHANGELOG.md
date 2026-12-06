@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **A graph with no outputs may put filters in front of a processor.** A
+  graph with no `outputs` ran only if every node was a `go_processor` (or
+  one was a `filter_sink`). It now runs when every branch ends in a
+  `go_processor` or `filter_sink`, so `scale` and `format` filter nodes
+  can feed an analysis node. Nodes that feed such a processor are no
+  longer reported as dead. See
+  [docs/go-processor-nodes.md](docs/go-processor-nodes.md#a-graph-that-ends-in-a-processor).
 - **`av`: `InputFormatContext.Duration`.** Returns the container's
   duration (`AVFormatContext.duration`) in `AV_TIME_BASE` units, or
   `NoPTSValue` when the container gives none. It is the value
