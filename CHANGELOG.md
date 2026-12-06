@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Guide: reading media from Go.**
+  [docs/go-media-api.md](docs/go-media-api.md) covers the `av` package as
+  a library: streams, frame properties, pixel formats, `av.Scaler`,
+  `av.Resampler` and audio samples, and where each differs from the
+  `ffmpeg` program.
 - **`av`: `Frame.SamplePlane`.** Returns the bytes of one plane of an
   audio frame in any sample format: one channel of a planar format, or
   every channel interleaved for plane 0 of a packed format.
