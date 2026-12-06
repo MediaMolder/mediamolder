@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: `Frame.SamplePlane`.** Returns the bytes of one plane of an
+  audio frame in any sample format: one channel of a planar format, or
+  every channel interleaved for plane 0 of a packed format.
+  `Frame.SamplePlaneF32` reads planar float only, so 16-bit samples from
+  `av.Resampler` could not be read without converting them again.
 - **`av`: stream disposition and the default audio stream.**
   `StreamInfo.Disposition` holds a stream's `AV_DISPOSITION_*` flags, with
   `DispositionDefault`, `DispositionAttachedPic` and the other flags as

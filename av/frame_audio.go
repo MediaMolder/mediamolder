@@ -177,3 +177,37 @@ func (f *Frame) SamplePlaneF32(ch int) []float32 {
 	}
 	return unsafe.Slice((*float32)(unsafe.Pointer(data)), n)
 }
+
+// SamplePlane returns the bytes of plane i of an audio frame as a slice
+// aliasing the frame's C buffer, in any sample format. A planar format has
+// one plane for each channel, NbSamples() samples long. A packed format has
+// only plane 0, which holds every channel interleaved: NbSamples() *
+// Channels() samples. Read the layout from SampleFmt with BytesPerSample and
+// SampleFmtIsPlanar; samples are in the machine's byte order. Writes through
+// the slice edit the frame in place. Returns nil for a plane the frame does
+// not have and for a frame with no samples. The slice is invalidated when
+// the frame is closed or unref'd.
+func (f *Frame) SamplePlane(i int) []byte {
+	if f == nil || f.p == nil {
+		return nil
+	}
+	n := int(C.mm_frame_nb_samples(f.p))
+	channels := int(C.mm_frame_channels(f.p))
+	sampleFmt := C.mm_frame_sample_fmt(f.p)
+	bps := int(C.mm_bytes_per_sample(sampleFmt))
+	if n <= 0 || channels <= 0 || bps <= 0 {
+		return nil
+	}
+	planes, size := 1, n*channels*bps
+	if C.mm_sample_fmt_is_planar(sampleFmt) != 0 {
+		planes, size = channels, n*bps
+	}
+	if i < 0 || i >= planes {
+		return nil
+	}
+	data := C.mm_frame_extended_data(f.p, C.int(i))
+	if data == nil {
+		return nil
+	}
+	return unsafe.Slice((*byte)(unsafe.Pointer(data)), size)
+}
