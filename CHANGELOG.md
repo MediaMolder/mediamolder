@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: `DescribePixFmt`.** Returns a `PixFmtInfo` for an
+  `AVPixelFormat` value, from libavutil's pixel format descriptor: name,
+  number of components and planes, each component's bit depth, the chroma
+  subsampling shifts, and the planar, RGB, alpha, big-endian, palette,
+  bitstream, hardware, Bayer, float and XYZ flags. It reports false for a
+  value libavutil does not know.
 - **`av`: a frame's colour description.** `Frame.Color` returns a
   `FrameColor`: the frame's colour range, primaries, transfer
   characteristic, colour space and chroma location, as FFmpeg's enum
