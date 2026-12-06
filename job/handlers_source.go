@@ -732,9 +732,6 @@ func (r *graphRunner) openSource(cfg Input, srcNode *graph.Node, decOpts av.Deco
 	if cfg.PatternType != "" {
 		inputOpts["pattern_type"] = cfg.PatternType
 	}
-	if cfg.SeekTimestamp {
-		inputOpts["seek_timestamp"] = "1"
-	}
 	// AccurateSeek: only emit when explicitly false (FFmpeg default
 	// is true). Mapped to "noaccurate_seek" in the runtime via
 	// dropping the +start_time addition below; we still pass
