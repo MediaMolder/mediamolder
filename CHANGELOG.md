@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.Resampler`: mix levels.** `ResamplerOptions.MixLevels` sets the
+  levels at which centre, surround and LFE channels are mixed into the
+  others when the output has no such channel, and a matrix encoding; nil
+  keeps libswresample's.
 - **`av.Resampler`: channel layouts by name.**
   `ResamplerOptions.InChannelLayout` and `OutChannelLayout` take a
   libavutil layout name (`3.0`, `5.1(side)`) in place of a channel count,

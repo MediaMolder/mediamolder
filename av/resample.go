@@ -60,7 +60,8 @@ package av
 // static int swr_setup(SwrContext *swr,
 //                      int out_sample_rate, int out_sample_fmt, const AVChannelLayout *out_chl,
 //                      int in_sample_rate, int in_sample_fmt, const AVChannelLayout *in_chl,
-//                      double rematrix_maxval) {
+//                      double rematrix_maxval,
+//                      int has_mix, double clev, double slev, double lfe, int matrix_encoding) {
 //     int ret;
 //     ret = av_opt_set_chlayout(swr, "in_chlayout", in_chl, 0);
 //     if (ret < 0) return ret;
@@ -78,12 +79,25 @@ package av
 //         ret = av_opt_set_double(swr, "rematrix_maxval", rematrix_maxval, 0);
 //         if (ret < 0) return ret;
 //     }
+//     // The options, and the order, of config_output in
+//     // libavfilter/af_aresample.c. The levels are stored as float.
+//     if (has_mix) {
+//         ret = av_opt_set_double(swr, "clev", clev, 0);
+//         if (ret < 0) return ret;
+//         ret = av_opt_set_double(swr, "slev", slev, 0);
+//         if (ret < 0) return ret;
+//         ret = av_opt_set_double(swr, "lfe_mix_level", lfe, 0);
+//         if (ret < 0) return ret;
+//         ret = av_opt_set_int(swr, "matrix_encoding", matrix_encoding, 0);
+//         if (ret < 0) return ret;
+//     }
 //     return swr_init(swr);
 // }
 import "C"
 
 import (
 	"fmt"
+	"math"
 	"unsafe"
 )
 
@@ -114,6 +128,14 @@ type ResamplerOptions struct {
 	InChannelLayout  string
 	OutChannelLayout string
 
+	// MixLevels sets the levels at which centre, surround and LFE channels
+	// are mixed into the others when the output has no such channel. nil
+	// (the zero value) keeps libswresample's: 1/√2 for centre and surround,
+	// and LFE left out.
+	//
+	// The levels are fixed when the resampler is made.
+	MixLevels *MixLevels
+
 	// RematrixMaxval caps the downmix matrix so a channel-count reduction cannot exceed
 	// full scale. 0 (the zero value) leaves libswresample's default, which is NOT the same
 	// for every output format: 1.0 for integer output, but UNBOUNDED for float. A stereo →
@@ -126,6 +148,30 @@ type ResamplerOptions struct {
 	// the same amplitude-preserving downmix the ffmpeg CLI performs.
 	RematrixMaxval float64
 }
+
+// MixLevels are the levels a Resampler mixes centre, surround and LFE
+// channels at when the output has no such channel (libswresample's
+// center_mix_level, surround_mix_level, lfe_mix_level and matrix_encoding).
+type MixLevels struct {
+	Center   float64
+	Surround float64
+	LFE      float64
+
+	// MatrixEncoding other than MatrixEncodingNone mixes the surround
+	// channels into stereo out of phase, for a matrix decoder to recover.
+	MatrixEncoding MatrixEncoding
+}
+
+// MatrixEncoding is the matrixed stereo encoding libswresample mixes the
+// surround channels with (the three values of enum AVMatrixEncoding it
+// acts on).
+type MatrixEncoding int
+
+const (
+	MatrixEncodingNone  MatrixEncoding = C.AV_MATRIX_ENCODING_NONE
+	MatrixEncodingDolby MatrixEncoding = C.AV_MATRIX_ENCODING_DOLBY
+	MatrixEncodingDPLII MatrixEncoding = C.AV_MATRIX_ENCODING_DPLII
+)
 
 // Resampler wraps a libswresample SwrContext for audio format conversion.
 // It must be closed via Close().
@@ -149,6 +195,28 @@ func NewResampler(opts ResamplerOptions) (*Resampler, error) {
 	}
 	defer C.mm_layout_free(&outLayout)
 
+	var hasMix C.int
+	var mix MixLevels
+	if opts.MixLevels != nil {
+		hasMix, mix = 1, *opts.MixLevels
+		for _, l := range []struct {
+			name  string
+			value float64
+		}{{"center", mix.Center}, {"surround", mix.Surround}, {"LFE", mix.LFE}} {
+			// libswresample takes -32 to 32, and lets a NaN through.
+			if math.IsNaN(l.value) || l.value < -32 || l.value > 32 {
+				C.mm_layout_free(&inLayout)
+				return nil, fmt.Errorf("av: resampler: %s mix level %v is outside -32 to 32", l.name, l.value)
+			}
+		}
+		switch mix.MatrixEncoding {
+		case MatrixEncodingNone, MatrixEncodingDolby, MatrixEncodingDPLII:
+		default:
+			C.mm_layout_free(&inLayout)
+			return nil, fmt.Errorf("av: resampler: unknown matrix encoding %d", mix.MatrixEncoding)
+		}
+	}
+
 	swr := C.swr_alloc()
 	if swr == nil {
 		C.mm_layout_free(&inLayout)
@@ -158,7 +226,8 @@ func NewResampler(opts ResamplerOptions) (*Resampler, error) {
 	ret := C.swr_setup(swr,
 		C.int(opts.OutSampleRate), C.int(opts.OutSampleFmt), outLayout,
 		C.int(opts.InSampleRate), C.int(opts.InSampleFmt), inLayout,
-		C.double(opts.RematrixMaxval))
+		C.double(opts.RematrixMaxval),
+		hasMix, C.double(mix.Center), C.double(mix.Surround), C.double(mix.LFE), C.int(mix.MatrixEncoding))
 	if ret < 0 {
 		C.swr_free(&swr)
 		C.mm_layout_free(&inLayout)
