@@ -349,14 +349,18 @@ This example makes 16 kHz mono 16-bit samples, the ones
 s16 := av.SampleFormatFromName("s16")
 
 // Create the resampler from the first decoded frame.
-resampler, err := av.NewResampler(av.ResamplerOptions{
+opts := av.ResamplerOptions{
     InSampleRate:    frame.SampleRate(),
     InSampleFmt:     frame.SampleFmt(),
     InChannelLayout: frame.ChannelLayout(), // the stream's own layout
     OutSampleRate:   16000,
     OutSampleFmt:    s16,
     OutChannels:     1,
-})
+}
+if di, ok := frame.DownmixInfo(); ok {
+    opts.MixLevels = di.MixLevels() // the stream's own mix levels
+}
+resampler, err := av.NewResampler(opts)
 if err != nil {
     return err
 }
@@ -435,6 +439,40 @@ Checked against an `ffmpeg` 8.1 program on 16-bit PCM in `3.0`, in
 `5.1(side)` and with no layout: with the frame's layout name, 16 kHz stereo
 and mono output is byte-identical to `-ac 2` and `-ac 1`.
 
+### Mix levels from the stream
+
+When the output has fewer channels, libswresample mixes the centre and
+surround channels into left and right at 1/√2 and leaves LFE out. An AC-3
+or E-AC-3 stream carries its own levels, and its decoder puts them on every
+frame with more than two channels as downmix information. The `ffmpeg`
+program has mixed with those since FFmpeg 8.0, so default levels give other
+samples than `ffmpeg -ac 2` or `-ac 1` for such a stream.
+
+| Call | Gives |
+| --- | --- |
+| `frame.DownmixInfo()` | The frame's `DownmixInfo` and whether it has one: the preferred downmix type, centre and surround levels for a plain and for an Lt/Rt downmix, and the LFE level. |
+| `DownmixInfo.MixLevels()` | The `MixLevels` FFmpeg's `aresample` filter uses for it, for `ResamplerOptions.MixLevels`. |
+| `frame.SetDownmixInfo(d)` | Puts downmix information on a frame. |
+
+- **`ResamplerOptions.MixLevels` is a pointer.** nil keeps libswresample's
+  levels. Zero is a real level: a stream can ask for its surround channels
+  to be left out.
+- **Lt/Rt and Pro Logic II.** A stream that asks for one of these gets its
+  Lt/Rt levels and a matrix encoding, which mixes the surround channels
+  into both sides, out of phase on the left. Any other stream gets its
+  plain levels.
+- **The levels are fixed when the resampler is made.** `DownmixInfo`
+  compares with `==`. If a later frame's differs, flush the resampler and
+  make a new one; the program sets its filters up again.
+- **Most frames carry none.** AAC, MP3, PCM and two-channel AC-3 frames
+  have no downmix information, and `MixLevels` stays nil.
+
+Checked against an `ffmpeg` 8.1 program on AC-3 and E-AC-3 in `5.1(side)`
+with default levels, with other levels, and asking for Lo/Ro, Lt/Rt and
+Pro Logic II downmixes: with the frame's levels, 16 kHz stereo and mono
+output is byte-identical to `-ac 2` and `-ac 1`. With default levels it
+differs on every one of those clips.
+
 ### Downmix to float
 
 For float output, set `RematrixMaxval: 1.0` to get the downmix levels the
@@ -446,7 +484,7 @@ For float output, set `RematrixMaxval: 1.0` to get the downmix levels the
 | --- | --- | --- |
 | `av.Scaler` on 4:2:0 video | It uses the frame's chroma location. The program's `scale` filter replaces it with its `in_chroma_loc` option, which is unspecified by default. | Clear the chroma location on a reference to the frame before scaling; see below. |
 | `Frame.ToRGBA`, `Frame.ToBGR24`, `Frame.EncodeJPEG` | They convert with libswscale's default matrix, BT.601, whatever the frame's colour space. | Convert with `av.Scaler`, which uses the frame's colour fields. |
-| `av.Resampler` | It uses libswresample's default mix levels. FFmpeg's `aresample` filter also reads the downmix levels an AC-3 stream carries. | No option yet. |
+| `av.Resampler` | It uses libswresample's default mix levels unless given others. The program, from FFmpeg 8.0, mixes an AC-3 or E-AC-3 stream with the levels the stream carries. | Set `MixLevels` from the frame; see [Mix levels from the stream](#mix-levels-from-the-stream). |
 | `AutoAudioStream` | It looks at one file. | Compare the files yourself when there are several. |
 
 The scaler's own result is byte-identical to the program's

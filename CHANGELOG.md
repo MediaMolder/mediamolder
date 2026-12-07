@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.Resampler`: mix levels, and the ones a stream carries.**
+  `ResamplerOptions.MixLevels` sets the levels at which centre, surround
+  and LFE channels are mixed into the others, and a matrix encoding; nil
+  keeps libswresample's. `Frame.DownmixInfo` reads the downmix information
+  the AC-3 and E-AC-3 decoders put on a frame, and `DownmixInfo.MixLevels`
+  turns it into those levels the way FFmpeg's `aresample` filter does.
+  Without them a 5.1 AC-3 stream mixed to stereo or mono gave other
+  samples than the `ffmpeg` program, which has used the stream's levels
+  since FFmpeg 8.0. `Frame.SetDownmixInfo` writes the information. See
+  [docs/go-media-api.md](docs/go-media-api.md#mix-levels-from-the-stream).
 - **`av.Resampler`: channel layouts by name.**
   `ResamplerOptions.InChannelLayout` and `OutChannelLayout` take a
   libavutil layout name (`3.0`, `5.1(side)`) in place of a channel count,
