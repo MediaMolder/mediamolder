@@ -267,6 +267,8 @@ mediamolder.RegisterProcessor("scene-detector", func() processors.Processor {
 
 `moving_crop_scale` changes the picture size. It implements `FrameTransformInfo`, and `resolveEdgeStreamInfo` reports that output width and height to the encoder and to downstream filters. `ProcessorContext.TimeBase` is the input edge time base, `{numerator, denominator}`, filled by the go_processor handler. Both live in `processors/processor.go`.
 
+**Mix levels in audio filters.** Each filter node is its own libavfilter graph, made before the run from the stream's parameters. A stream's downmix levels (AC-3, E-AC-3) come with its decoded frames, and a filter takes them when its graph is configured. So the filter handlers in `job/handlers_filter.go` call `FilterGraph.SyncDownmixInfoAt` before each audio push: it sets the graph up again, in place, when a frame's downmix information is not what the input has, as the `ffmpeg` program does. A filter with several inputs first holds its messages until each audio input has delivered a frame or ended (`primeFilterDownmix`), so that no frame already pushed is lost. Each pulled frame is stamped with the information the graph's output carries (`StampDownmixInfo`), so it reaches the next node past a filter such as `amix` that makes new frames.
+
 **Pipeline Lifecycle (high-level):**
 ```go
 p, _ := pipeline.New(ctx, config)   // parse + validate

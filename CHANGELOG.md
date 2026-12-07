@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.FilterGraph`: downmix information.** `DownmixInfo` on
+  `AudioFilterGraphConfig` and `FilterPadConfig` gives an audio input the
+  downmix information of its frames, which is where a filter reads its mix
+  levels from. `SyncDownmixInfo` and `SyncDownmixInfoAt` set a graph up
+  again, in place, for the information a frame carries.
+  `InputDownmixInfo`, `OutputDownmixInfo`, `StampDownmixInfo` and
+  `IsAudioInput` report and pass it on. See
+  [docs/go-media-api.md](docs/go-media-api.md#mix-levels-from-the-stream).
 - **`av`: channel layout of a stream and of a filter graph.**
   `StreamInfo.ChannelLayout` is the name of an audio stream's layout.
   `AudioFilterGraphConfig.ChannelLayout` and `FilterPadConfig.ChannelLayout`
@@ -293,6 +301,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   both register it.
 
 ### Fixed
+
+- **A filter that mixes an AC-3 or E-AC-3 stream down now uses the
+  stream's mix levels.** `aformat`, `aresample`, `amix` with inputs in
+  different layouts, and any filter libavfilter adds a downmix to, mixed
+  5.1 audio with libswresample's default levels, 1/√2 for centre and
+  surround. The stream carries its own, and the `ffmpeg` program has used
+  them since FFmpeg 8.0, so the output differed from the program's. Each
+  filter node's graph is made before the first frame and the levels come
+  with the frames; the graph is now set up again when a frame's downmix
+  information is not what it has, including when it changes partway. A
+  filter with several inputs waits for the first frame of each audio input
+  before it starts. Output is byte-identical to an `ffmpeg` 8.1 program's
+  on AC-3 and E-AC-3 5.1 with each downmix type.
 
 - **Audio filters on a stream in a layout that is not the default for its
   channel count.** A graph with any audio filter failed on such an input
