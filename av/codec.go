@@ -66,9 +66,6 @@ package av
 //     av_channel_layout_uninit(&l);
 //     return ret;
 // }
-// static int encoder_variable_frame_size(const AVCodec *codec) {
-//     return (codec->capabilities & AV_CODEC_CAP_VARIABLE_FRAME_SIZE) != 0;
-// }
 import "C"
 
 import (
