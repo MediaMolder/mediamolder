@@ -82,6 +82,8 @@ func drainTypedInputDemuxer(in *job.Input, opts map[string]any) {
 		in.SampleFormat = anyToString(v)
 		delete(opts, "sample_fmt")
 	}
+	// An input-side `-channel_layout` has no field to land in.
+	delete(opts, "channel_layout")
 	if v, ok := opts["thread_queue_size"]; ok {
 		if n, err := strconv.Atoi(anyToString(v)); err == nil {
 			in.ThreadQueueSize = n
@@ -123,11 +125,11 @@ func drainTypedInputDemuxer(in *job.Input, opts map[string]any) {
 // drainTypedOutputDemuxer extracts the output-side meanings of the
 // per-file flags from opts and routes them onto the canonical
 // destination: `__format` → Output.Format, `__r` / `pix_fmt` →
-// videoEncOpts, `ar` / `ac` → audioEncOpts. Input-only keys
-// (framerate, pixel_format, video_size, thread_queue_size,
-// protocol_whitelist, pattern_type, accurate_seek, seek_timestamp,
-// sample_fmt) that landed in opts because the user wrote them after
-// the last `-i` are silently dropped — they don't have an
+// videoEncOpts, `ar` / `ac` / `channel_layout` / `sample_fmt` →
+// audioEncOpts. Input-only keys (framerate, pixel_format, video_size,
+// thread_queue_size, protocol_whitelist, pattern_type, accurate_seek,
+// seek_timestamp) that landed in opts because the user wrote them
+// after the last `-i` are silently dropped — they don't have an
 // output-side meaning in our schema.
 func drainTypedOutputDemuxer(out *job.Output, vEnc, aEnc map[string]any, opts map[string]any) {
 	if opts == nil {
@@ -153,9 +155,17 @@ func drainTypedOutputDemuxer(out *job.Output, vEnc, aEnc map[string]any, opts ma
 		aEnc["ac"] = anyToString(v)
 		delete(opts, "ac")
 	}
+	if v, ok := opts["channel_layout"]; ok {
+		aEnc["channel_layout"] = anyToString(v)
+		delete(opts, "channel_layout")
+	}
+	if v, ok := opts["sample_fmt"]; ok {
+		aEnc["sample_fmt"] = anyToString(v)
+		delete(opts, "sample_fmt")
+	}
 	// Input-only leftovers — drop silently.
 	for _, k := range []string{
-		"framerate", "pixel_format", "video_size", "sample_fmt",
+		"framerate", "pixel_format", "video_size",
 		"thread_queue_size", "protocol_whitelist", "pattern_type",
 		"accurate_seek", "seek_timestamp",
 		// Wave 11 #67: network-protocol AVOptions (input-only).

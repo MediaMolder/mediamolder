@@ -134,3 +134,48 @@ func TestParse_OutputFlagsStillRouted(t *testing.T) {
 		t.Errorf("ar missing on encoder: %#v", out.EncoderParamsAudio)
 	}
 }
+
+// `-channel_layout` (alias `-ch_layout`) and `-sample_fmt` on an output
+// used to be lost: the first was taken for an unknown global option and the
+// second dropped as an input-only flag. They are the audio encoder's.
+func TestParse_OutputChannelLayoutAndSampleFmt(t *testing.T) {
+	for _, flag := range []string{"-channel_layout", "-ch_layout"} {
+		cfg, err := Parse(`ffmpeg -i in.wav ` + flag + ` stereo -sample_fmt s32 -c:a flac out.flac`)
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", flag, err)
+		}
+		enc := cfg.Outputs[0].EncoderParamsAudio
+		if v := enc["channel_layout"]; v != "stereo" {
+			t.Errorf("%s: channel_layout on encoder = %#v, want stereo (%#v)", flag, v, enc)
+		}
+		if v := enc["sample_fmt"]; v != "s32" {
+			t.Errorf("%s: sample_fmt on encoder = %#v, want s32 (%#v)", flag, v, enc)
+		}
+	}
+
+	// Before `-i` they describe the input: the format has a field, the
+	// layout has none, and neither reaches the encoder.
+	cfg, err := Parse(`ffmpeg -f s16le -ar 48000 -ac 6 -channel_layout 5.1 -sample_fmt s16 -i in.pcm out.wav`)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := cfg.Inputs[0].SampleFormat; got != "s16" {
+		t.Errorf("input sample format = %q, want s16", got)
+	}
+	if _, ok := cfg.Inputs[0].Options["channel_layout"]; ok {
+		t.Errorf("channel_layout left in the input options: %#v", cfg.Inputs[0].Options)
+	}
+	if enc := cfg.Outputs[0].EncoderParamsAudio; len(enc) != 0 {
+		t.Errorf("input flags reached the encoder: %#v", enc)
+	}
+
+	// `-channel_layout:a:0` is one stream's.
+	cfg, err = Parse(`ffmpeg -i in.wav -channel_layout:a:0 mono -c:a flac out.flac`)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(cfg.Outputs[0].Streams) != 1 || cfg.Outputs[0].Streams[0].Encoder == nil ||
+		cfg.Outputs[0].Streams[0].Encoder.Options["channel_layout"] != "mono" {
+		t.Errorf("per-stream channel_layout not on the stream's encoder: %#v", cfg.Outputs[0].Streams)
+	}
+}

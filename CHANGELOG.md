@@ -340,6 +340,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - **Validation no longer reports a source sample rate the encoder does
   not take as an error**, nor warns of a missing downmix when the encoder
   node asks for the channels itself: the runtime converts both.
+- **`convert-cmd` keeps `-channel_layout` and `-sample_fmt` on an
+  output.** `-channel_layout` (and `-ch_layout`) was taken for an unknown
+  global option and `-sample_fmt` was dropped. Both now reach the audio
+  encoder, as `-ar` and `-ac` do, and `-channel_layout:a:N` is one
+  stream's.
 - **A filter that mixes an AC-3 or E-AC-3 stream down now uses the
   stream's mix levels.** `aformat`, `aresample`, `amix` with inputs in
   different layouts, and any filter libavfilter adds a downmix to, mixed
