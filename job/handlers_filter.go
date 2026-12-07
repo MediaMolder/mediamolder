@@ -26,6 +26,72 @@ func filterInternalThreads(node *graph.Node) int {
 
 // ---------- Filter handler ----------
 
+// filterMsg is one event on an input of a filter with several inputs.
+type filterMsg struct {
+	padIdx int
+	frame  *av.Frame // nil = this input is exhausted
+}
+
+// primeFilterDownmix prepares a filter graph with several inputs for the
+// downmix information its audio frames carry. It holds back every message
+// until each audio input has delivered its first frame or ended, sets the
+// graph up for what those frames carry, and returns the held messages in
+// the order they came, for the caller to handle as usual.
+//
+// A stream's mix levels come with its decoded frames, and a filter takes
+// them when its graph is configured, so the graph made before the run
+// cannot have them. Setting it up again once frames have been pushed would
+// drop the ones it still holds for its other inputs, hence the hold. The
+// ffmpeg program queues frames the same way until every input of a graph
+// has its first (ifilter_send_frame in fftools/ffmpeg_filter.c). A graph
+// with no audio input holds nothing.
+func primeFilterDownmix(ctx context.Context, fg *av.FilterGraph, msgCh <-chan filterMsg) ([]filterMsg, error) {
+	n := fg.NumInputs()
+	waiting := 0
+	for i := 0; i < n; i++ {
+		if fg.IsAudioInput(i) {
+			waiting++
+		}
+	}
+	if waiting == 0 {
+		return nil, nil
+	}
+
+	var held []filterMsg
+	drop := func() {
+		for _, m := range held {
+			if m.frame != nil {
+				m.frame.Close()
+			}
+		}
+	}
+	first := make([]*av.Frame, n)
+	seen := make([]bool, n)
+	for waiting > 0 {
+		select {
+		case msg, ok := <-msgCh:
+			if !ok {
+				waiting = 0
+				break
+			}
+			held = append(held, msg)
+			if fg.IsAudioInput(msg.padIdx) && !seen[msg.padIdx] {
+				seen[msg.padIdx] = true
+				first[msg.padIdx] = msg.frame // nil when the input ended with no frame
+				waiting--
+			}
+		case <-ctx.Done():
+			drop()
+			return nil, ctx.Err()
+		}
+	}
+	if _, err := fg.SyncDownmixInfo(first); err != nil {
+		drop()
+		return nil, err
+	}
+	return held, nil
+}
+
 func (r *graphRunner) handleFilter(ctx context.Context, node *graph.Node, ins []<-chan any, outs []chan<- any) error {
 	fg := r.filters[node.ID]
 	if fg == nil {
@@ -40,11 +106,6 @@ func (r *graphRunner) handleFilter(ctx context.Context, node *graph.Node, ins []
 	// Multi-input / multi-output: serialise all filter-graph operations
 	// through a single goroutine to satisfy FFmpeg's thread-safety contract.
 	t := perfTrackerFrom(ctx)
-
-	type filterMsg struct {
-		padIdx int
-		frame  *av.Frame // nil = this input is exhausted
-	}
 
 	msgCh := make(chan filterMsg, 8*len(ins))
 
@@ -79,6 +140,10 @@ func (r *graphRunner) handleFilter(ctx context.Context, node *graph.Node, ins []
 					}
 					return err
 				}
+				if err := fg.StampDownmixInfo(oi, f); err != nil {
+					f.Close()
+					return err
+				}
 				if perfSend(ctx, outs[oi], f, t) {
 					f.Close()
 					return ctx.Err()
@@ -86,6 +151,61 @@ func (r *graphRunner) handleFilter(ctx context.Context, node *graph.Node, ins []
 			}
 		}
 		return nil
+	}
+
+	handle := func(msg filterMsg) error {
+		if msg.frame == nil {
+			// Flush this input pad.
+			if err := fg.FlushAt(msg.padIdx); err != nil && !av.IsEOF(err) {
+				return err
+			}
+		} else {
+			// The outputs were pulled after the last message, so nothing
+			// that is ready is lost if the graph is set up again here.
+			if _, err := fg.SyncDownmixInfoAt(msg.padIdx, msg.frame); err != nil {
+				msg.frame.Close()
+				return err
+			}
+			if err := fg.PushFrameAt(msg.padIdx, msg.frame); err != nil {
+				msg.frame.Close()
+				// EOF from a buffersrc means the filter has decided it
+				// no longer wants frames on this pad (e.g. xfade after
+				// the transition window has fully consumed an input,
+				// or any "trim"-style filter past its endpoint). Mirror
+				// fftools/ffmpeg_filter.c's behaviour: treat the pad as
+				// drained and continue pulling outputs / feeding other
+				// pads. EAGAIN is also benign — the buffersrc is full
+				// and downstream needs to pull first; we'll get a
+				// pullOutputs() pass below.
+				if !av.IsEOF(err) && !av.IsEAgain(err) {
+					return err
+				}
+			} else {
+				msg.frame.Close()
+			}
+		}
+		return pullOutputs()
+	}
+
+	held, err := primeFilterDownmix(ctx, fg, msgCh)
+	if err != nil {
+		return err
+	}
+	for i, msg := range held {
+		err := ctx.Err()
+		if err != nil {
+			i-- // this message was not handled either
+		} else {
+			err = handle(msg)
+		}
+		if err != nil {
+			for _, m := range held[i+1:] {
+				if m.frame != nil {
+					m.frame.Close()
+				}
+			}
+			return err
+		}
 	}
 
 	for {
@@ -109,31 +229,7 @@ func (r *graphRunner) handleFilter(ctx context.Context, node *graph.Node, ins []
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if msg.frame == nil {
-			// Flush this input pad.
-			if err := fg.FlushAt(msg.padIdx); err != nil && !av.IsEOF(err) {
-				return err
-			}
-		} else {
-			if err := fg.PushFrameAt(msg.padIdx, msg.frame); err != nil {
-				msg.frame.Close()
-				// EOF from a buffersrc means the filter has decided it
-				// no longer wants frames on this pad (e.g. xfade after
-				// the transition window has fully consumed an input,
-				// or any "trim"-style filter past its endpoint). Mirror
-				// fftools/ffmpeg_filter.c's behaviour: treat the pad as
-				// drained and continue pulling outputs / feeding other
-				// pads. EAGAIN is also benign — the buffersrc is full
-				// and downstream needs to pull first; we'll get a
-				// pullOutputs() pass below.
-				if !av.IsEOF(err) && !av.IsEAgain(err) {
-					return err
-				}
-			} else {
-				msg.frame.Close()
-			}
-		}
-		if err := pullOutputs(); err != nil {
+		if err := handle(msg); err != nil {
 			return err
 		}
 	}
@@ -150,6 +246,10 @@ func (r *graphRunner) handleFilter(ctx context.Context, node *graph.Node, ins []
 				if av.IsEOF(err) || av.IsEAgain(err) {
 					break
 				}
+				return err
+			}
+			if err := fg.StampDownmixInfo(oi, f); err != nil {
+				f.Close()
 				return err
 			}
 			if perfSend(ctx, outs[oi], f, t) {
@@ -177,6 +277,10 @@ func (r *graphRunner) handleSimpleFilter(ctx context.Context, node *graph.Node, 
 				}
 				return err
 			}
+			if err := fg.StampDownmixInfo(0, f); err != nil {
+				f.Close()
+				return err
+			}
 			if perfSend(ctx, out, f, t) {
 				f.Close()
 				return ctx.Err()
@@ -191,6 +295,13 @@ func (r *graphRunner) handleSimpleFilter(ctx context.Context, node *graph.Node, 
 		}
 		recv := time.Now()
 		f := v.(*av.Frame)
+		// The mix levels a stream carries come with its frames: set the
+		// graph up again if this one's differ from what it has. Everything
+		// ready was pulled after the last frame.
+		if _, err := fg.SyncDownmixInfoAt(0, f); err != nil {
+			f.Close()
+			return err
+		}
 		if err := fg.PushFrame(f); err != nil {
 			f.Close()
 			// EOF/EAGAIN from the buffersrc means the filter chain has decided
@@ -321,6 +432,10 @@ func (r *graphRunner) handleFilterSink(ctx context.Context, node *graph.Node, in
 	if len(ins) == 1 {
 		for v := range ins[0] {
 			f := v.(*av.Frame)
+			if _, err := fg.SyncDownmixInfoAt(0, f); err != nil {
+				f.Close()
+				return err
+			}
 			if err := fg.PushFrame(f); err != nil {
 				f.Close()
 				if av.IsEOF(err) || av.IsEAgain(err) {
@@ -341,10 +456,6 @@ func (r *graphRunner) handleFilterSink(ctx context.Context, node *graph.Node, in
 
 	// Multi-input: serialise all filter-graph operations through a
 	// single goroutine (mirrors handleFilter).
-	type filterMsg struct {
-		padIdx int
-		frame  *av.Frame // nil = this input is exhausted
-	}
 	msgCh := make(chan filterMsg, 8*len(ins))
 
 	var wg sync.WaitGroup
@@ -364,15 +475,16 @@ func (r *graphRunner) handleFilterSink(ctx context.Context, node *graph.Node, in
 		close(msgCh)
 	}()
 
-	for msg := range msgCh {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	handle := func(msg filterMsg) error {
 		if msg.frame == nil {
 			if err := fg.FlushAt(msg.padIdx); err != nil && !av.IsEOF(err) {
 				return err
 			}
-			continue
+			return nil
+		}
+		if _, err := fg.SyncDownmixInfoAt(msg.padIdx, msg.frame); err != nil {
+			msg.frame.Close()
+			return err
 		}
 		if err := fg.PushFrameAt(msg.padIdx, msg.frame); err != nil {
 			msg.frame.Close()
@@ -381,6 +493,39 @@ func (r *graphRunner) handleFilterSink(ctx context.Context, node *graph.Node, in
 			}
 		} else {
 			msg.frame.Close()
+		}
+		return nil
+	}
+
+	held, err := primeFilterDownmix(ctx, fg, msgCh)
+	if err != nil {
+		return err
+	}
+	for i, msg := range held {
+		err := ctx.Err()
+		if err != nil {
+			i-- // this message was not handled either
+		} else {
+			err = handle(msg)
+		}
+		if err != nil {
+			for _, m := range held[i+1:] {
+				if m.frame != nil {
+					m.frame.Close()
+				}
+			}
+			return err
+		}
+	}
+	for msg := range msgCh {
+		if err := ctx.Err(); err != nil {
+			if msg.frame != nil {
+				msg.frame.Close()
+			}
+			return err
+		}
+		if err := handle(msg); err != nil {
+			return err
 		}
 	}
 	return nil
