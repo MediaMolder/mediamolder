@@ -426,6 +426,20 @@ func (e *EncoderContext) TimeBase() [2]int {
 	return [2]int{int(e.p.time_base.num), int(e.p.time_base.den)}
 }
 
+// InitialPadding returns the number of samples an audio encoder puts in
+// front of the audio it is given (AVCodecContext.initial_padding): its
+// first packets carry PTS down to minus this many samples. 0 for an
+// encoder with no such delay, and for one that is not audio.
+func (e *EncoderContext) InitialPadding() int {
+	if e.p.codec_type != C.AVMEDIA_TYPE_AUDIO || e.p.initial_padding < 0 {
+		return 0
+	}
+	return int(e.p.initial_padding)
+}
+
+// SampleRate returns the sample rate an audio encoder was opened with.
+func (e *EncoderContext) SampleRate() int { return int(e.p.sample_rate) }
+
 // FrameRate returns the encoder context's configured framerate as
 // {num, den}. Returns {0,0} when unset (typical for audio encoders).
 func (e *EncoderContext) FrameRate() [2]int {

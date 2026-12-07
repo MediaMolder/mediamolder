@@ -209,3 +209,30 @@ func TestFilterGraph_SetOutputFrameSize(t *testing.T) {
 	fg.Close()
 	fg.SetOutputFrameSize(0, 100)
 }
+
+func TestEncoderContext_InitialPadding(t *testing.T) {
+	for _, c := range []struct {
+		opts EncoderOptions
+		want int
+	}{
+		{EncoderOptions{CodecName: "ac3", SampleFmt: SampleFmtFLTP, SampleRate: 48000, Channels: 2}, 256},
+		{EncoderOptions{CodecName: "pcm_s16le", SampleFmt: SampleFormatFromName("s16"), SampleRate: 44100, Channels: 2}, 0},
+		{EncoderOptions{CodecName: "mpeg2video", Width: 320, Height: 240, FrameRate: [2]int{25, 1}}, 0},
+	} {
+		if !FindEncoder(c.opts.CodecName) {
+			t.Logf("%s encoder not available", c.opts.CodecName)
+			continue
+		}
+		enc, err := OpenEncoder(c.opts)
+		if err != nil {
+			t.Fatalf("OpenEncoder(%s): %v", c.opts.CodecName, err)
+		}
+		if got := enc.InitialPadding(); got != c.want {
+			t.Errorf("%s: initial padding %d, want %d", c.opts.CodecName, got, c.want)
+		}
+		if got := enc.SampleRate(); got != c.opts.SampleRate {
+			t.Errorf("%s: sample rate %d, want %d", c.opts.CodecName, got, c.opts.SampleRate)
+		}
+		enc.Close()
+	}
+}

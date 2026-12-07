@@ -41,7 +41,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   in place of the default for the channel count. `EncoderChannelLayouts`
   lists the layouts an encoder accepts, `ChannelLayoutChannels` gives a
   layout name's channel count, `EncoderContext.ChannelLayout` and
-  `FrameSize` report what an encoder was opened with, and
+  `FrameSize` report what an encoder was opened with, `InitialPadding`
+  and `SampleRate` give its delay in samples and its rate, and
   `FilterGraph.SetOutputFrameSize` makes a graph give audio frames of a
   fixed size.
 - **`av.FilterGraph`: downmix information.** `DownmixInfo` on
