@@ -133,7 +133,17 @@ type ResamplerOptions struct {
 	// (the zero value) keeps libswresample's: 1/√2 for centre and surround,
 	// and LFE left out.
 	//
-	// The levels are fixed when the resampler is made.
+	// An AC-3 or E-AC-3 stream carries its own levels, and the ffmpeg
+	// program, from FFmpeg 8.0, mixes with those. To do the same, take them
+	// from the first frame:
+	//
+	//	if di, ok := frame.DownmixInfo(); ok {
+	//		opts.MixLevels = di.MixLevels()
+	//	}
+	//
+	// The levels are fixed when the resampler is made. If a later frame's
+	// DownmixInfo differs, make a new resampler, as the program sets its
+	// filters up again.
 	MixLevels *MixLevels
 
 	// RematrixMaxval caps the downmix matrix so a channel-count reduction cannot exceed
