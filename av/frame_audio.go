@@ -27,6 +27,18 @@ package av
 // static int   mm_frame_channels(const AVFrame *f)        { return f->ch_layout.nb_channels; }
 // static int   mm_frame_layout_specified(const AVFrame *f){ return f->ch_layout.order != AV_CHANNEL_ORDER_UNSPEC; }
 // static int   mm_frame_sample_fmt(const AVFrame *f)      { return f->format; }
+// static int   mm_frame_layout_describe(const AVFrame *f, char *buf, int n) {
+//     if (f->ch_layout.nb_channels <= 0) return -1;
+//     return av_channel_layout_describe(&f->ch_layout, buf, n);
+// }
+// static int   mm_frame_layout_from_string(AVFrame *f, const char *name) {
+//     AVChannelLayout l = {0};
+//     int ret = av_channel_layout_from_string(&l, name);
+//     if (ret < 0) return ret;
+//     av_channel_layout_uninit(&f->ch_layout);
+//     f->ch_layout = l;
+//     return 0;
+// }
 // static int   mm_sample_fmt_from_name(const char *name)  { return av_get_sample_fmt(name); }
 // static int   mm_bytes_per_sample(int fmt)               { return av_get_bytes_per_sample((enum AVSampleFormat)fmt); }
 // static int   mm_sample_fmt_is_planar(int fmt)           { return av_sample_fmt_is_planar((enum AVSampleFormat)fmt); }
@@ -40,7 +52,10 @@ package av
 // }
 import "C"
 
-import "unsafe"
+import (
+	"fmt"
+	"unsafe"
+)
 
 // AV_SAMPLE_FMT_FLTP — planar 32-bit float, the working format the sequence
 // editor's audio mixer/crossfade engine operates in. Exposed so callers don't
@@ -150,6 +165,44 @@ func (f *Frame) ChannelLayoutSpecified() bool {
 		return false
 	}
 	return C.mm_frame_layout_specified(f.p) != 0
+}
+
+// ChannelLayout returns the name of the frame's channel layout as libavutil
+// spells it ("stereo", "5.1(side)"), the form ResamplerOptions takes. A
+// layout that is a bare channel count reads "2 channels". Returns "" for a
+// frame with no channels.
+func (f *Frame) ChannelLayout() string {
+	if f == nil || f.p == nil {
+		return ""
+	}
+	// av_channel_layout_describe returns the size the whole name needs, and
+	// cuts the name when the buffer is smaller. A layout with no standard
+	// name lists every channel, so ask again with the size it reported.
+	buf := make([]C.char, 128)
+	need := int(C.mm_frame_layout_describe(f.p, &buf[0], C.int(len(buf))))
+	if need > len(buf) {
+		buf = make([]C.char, need)
+		need = int(C.mm_frame_layout_describe(f.p, &buf[0], C.int(len(buf))))
+	}
+	if need < 0 || need > len(buf) {
+		return ""
+	}
+	return C.GoString(&buf[0])
+}
+
+// SetChannelLayout sets the frame's channel layout from a libavutil layout
+// name, without touching its samples. SetAudioParams gives a frame the
+// default layout for a channel count; use this for any other one.
+func (f *Frame) SetChannelLayout(name string) error {
+	if f == nil || f.p == nil {
+		return &Err{Code: -22, Message: "av: SetChannelLayout called on nil frame"}
+	}
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	if ret := C.mm_frame_layout_from_string(f.p, cName); ret < 0 {
+		return fmt.Errorf("av: channel layout %q: %w", name, newErr(ret))
+	}
+	return nil
 }
 
 // SampleFmt returns the frame's AVSampleFormat (audio only).

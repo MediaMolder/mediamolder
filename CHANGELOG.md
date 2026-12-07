@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.Resampler`: channel layouts by name.**
+  `ResamplerOptions.InChannelLayout` and `OutChannelLayout` take a
+  libavutil layout name (`3.0`, `5.1(side)`) in place of a channel count,
+  which meant the default layout for that count. A stream in another
+  layout was refused, or had to be relabelled and was then mixed as the
+  wrong channels: 3 channels default to `2.1`, so a `3.0` stream lost its
+  centre in a stereo mix. `Frame.ChannelLayout` returns a frame's layout
+  name and `Frame.SetChannelLayout` sets one. See
+  [docs/go-media-api.md](docs/go-media-api.md#channel-layouts).
 - **Guide: reading media from Go.**
   [docs/go-media-api.md](docs/go-media-api.md) covers the `av` package as
   a library: streams, frame properties, pixel formats, `av.Scaler`,
@@ -165,6 +174,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`av.Resampler` accepts frames with a bare channel count.**
+  `ConvertFrame` returned "Input changed" for a frame whose channel layout
+  is only a count, as PCM decoders often give, unless the caller relabelled
+  it first. Such a frame is now read in the resampler's input layout when
+  the count matches, as the `ffmpeg` program does when it guesses a layout.
+  The frame is not modified.
 - **`av.Scaler` scales interlaced frames.** `Scale` returned an error for
   a frame flagged interlaced. It now does what FFmpeg's `scale` filter
   does, chosen by the new `ScalerOptions.Interlace`: `InterlaceOff`, the
