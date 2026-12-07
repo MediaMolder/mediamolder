@@ -294,6 +294,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Audio filters on a stream in a layout that is not the default for its
+  channel count.** A graph with any audio filter failed on such an input
+  with "Changing audio frame properties on the fly is not supported" and
+  `Invalid argument`. Each filter's source was set up from the channel
+  count, which means the default layout: `5.1` for six channels. AC-3,
+  E-AC-3 and DTS decode to `5.1(side)`, so 5.1 audio in those codecs could
+  not pass through a filter, and neither could FLAC, WAV or MOV audio
+  stored in such a layout. The source now takes the stream's own layout,
+  and a filter fed by another filter takes the layout that filter gives.
+  A stream with only a channel count still gets the default, as the
+  `ffmpeg` program guesses one.
+
 - **`av`: `SamplePlaneF32` on a frame with no buffers.** For a frame that
   named more than eight channels but had no sample buffers, a plane past
   the eighth was read from the memory after the frame's built-in data
