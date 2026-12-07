@@ -443,11 +443,12 @@ func (r *graphRunner) createFilter(dag *graph.Graph, node *graph.Node) (*av.Filt
 			})
 		}
 		return av.NewAudioFilterGraph(av.AudioFilterGraphConfig{
-			SampleFmt:  si.SampleFmt,
-			SampleRate: si.SampleRate,
-			Channels:   si.Channels,
-			FilterSpec: filterSpec,
-			Threads:    threads,
+			SampleFmt:     si.SampleFmt,
+			SampleRate:    si.SampleRate,
+			Channels:      si.Channels,
+			ChannelLayout: si.ChannelLayout,
+			FilterSpec:    filterSpec,
+			Threads:       threads,
 		})
 	}
 
@@ -459,20 +460,21 @@ func (r *graphRunner) createFilter(dag *graph.Graph, node *graph.Node) (*av.Filt
 			return nil, fmt.Errorf("filter %q input %d: %w", node.ID, i, err)
 		}
 		inputs[i] = av.FilterPadConfig{
-			Label:      fmt.Sprintf("in%d", i),
-			MediaType:  portTypeToAVMediaType(e.Type),
-			Width:      si.Width,
-			Height:     si.Height,
-			PixFmt:     si.PixFmt,
-			TBNum:      si.TimeBase[0],
-			TBDen:      si.TimeBase[1],
-			SARNum:     1,
-			SARDen:     1,
-			FRNum:      si.FrameRate[0],
-			FRDen:      si.FrameRate[1],
-			SampleFmt:  si.SampleFmt,
-			SampleRate: si.SampleRate,
-			Channels:   si.Channels,
+			Label:         fmt.Sprintf("in%d", i),
+			MediaType:     portTypeToAVMediaType(e.Type),
+			Width:         si.Width,
+			Height:        si.Height,
+			PixFmt:        si.PixFmt,
+			TBNum:         si.TimeBase[0],
+			TBDen:         si.TimeBase[1],
+			SARNum:        1,
+			SARDen:        1,
+			FRNum:         si.FrameRate[0],
+			FRDen:         si.FrameRate[1],
+			SampleFmt:     si.SampleFmt,
+			SampleRate:    si.SampleRate,
+			Channels:      si.Channels,
+			ChannelLayout: si.ChannelLayout,
 		}
 	}
 
@@ -556,20 +558,21 @@ func (r *graphRunner) createFilterSink(dag *graph.Graph, node *graph.Node) (*av.
 			return nil, fmt.Errorf("filter_sink %q input %d: %w", node.ID, i, err)
 		}
 		inputs[i] = av.FilterPadConfig{
-			Label:      fmt.Sprintf("in%d", i),
-			MediaType:  portTypeToAVMediaType(e.Type),
-			Width:      si.Width,
-			Height:     si.Height,
-			PixFmt:     si.PixFmt,
-			TBNum:      si.TimeBase[0],
-			TBDen:      si.TimeBase[1],
-			SARNum:     1,
-			SARDen:     1,
-			FRNum:      si.FrameRate[0],
-			FRDen:      si.FrameRate[1],
-			SampleFmt:  si.SampleFmt,
-			SampleRate: si.SampleRate,
-			Channels:   si.Channels,
+			Label:         fmt.Sprintf("in%d", i),
+			MediaType:     portTypeToAVMediaType(e.Type),
+			Width:         si.Width,
+			Height:        si.Height,
+			PixFmt:        si.PixFmt,
+			TBNum:         si.TimeBase[0],
+			TBDen:         si.TimeBase[1],
+			SARNum:        1,
+			SARDen:        1,
+			FRNum:         si.FrameRate[0],
+			FRDen:         si.FrameRate[1],
+			SampleFmt:     si.SampleFmt,
+			SampleRate:    si.SampleRate,
+			Channels:      si.Channels,
+			ChannelLayout: si.ChannelLayout,
 		}
 	}
 

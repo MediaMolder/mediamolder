@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: channel layout of a stream and of a filter graph.**
+  `StreamInfo.ChannelLayout` is the name of an audio stream's layout.
+  `AudioFilterGraphConfig.ChannelLayout` and `FilterPadConfig.ChannelLayout`
+  set the layout of the frames a filter graph is fed, in place of the
+  default for the channel count, and `FilterGraph.OutputChannelLayout`
+  returns the layout a graph gives.
 - **`av.Resampler`: mix levels, and the ones a stream carries.**
   `ResamplerOptions.MixLevels` sets the levels at which centre, surround
   and LFE channels are mixed into the others, and a matrix encoding; nil
@@ -287,6 +293,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   both register it.
 
 ### Fixed
+
+- **Audio filters on a stream in a layout that is not the default for its
+  channel count.** A graph with any audio filter failed on such an input
+  with "Changing audio frame properties on the fly is not supported" and
+  `Invalid argument`. Each filter's source was set up from the channel
+  count, which means the default layout: `5.1` for six channels. AC-3,
+  E-AC-3 and DTS decode to `5.1(side)`, so 5.1 audio in those codecs could
+  not pass through a filter, and neither could FLAC, WAV or MOV audio
+  stored in such a layout. The source now takes the stream's own layout,
+  and a filter fed by another filter takes the layout that filter gives.
+  A stream with only a channel count still gets the default, as the
+  `ffmpeg` program guesses one.
 
 - **`av`: `SamplePlaneF32` on a frame with no buffers.** For a frame that
   named more than eight channels but had no sample buffers, a plane past

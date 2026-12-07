@@ -123,6 +123,8 @@ func (r *graphRunner) resolveEdgeStreamInfo(dag *graph.Graph, e *graph.Edge) (av
 				}
 				if ch := fg.OutputChannels(padIdx); ch > 0 {
 					si.Channels = ch
+					// The source's layout no longer describes these frames.
+					si.ChannelLayout = fg.OutputChannelLayout(padIdx)
 				}
 				if sf := fg.OutputSampleFmt(padIdx); sf >= 0 {
 					si.SampleFmt = sf
@@ -168,6 +170,8 @@ func (r *graphRunner) resolveEdgeStreamInfo(dag *graph.Graph, e *graph.Edge) (av
 			}
 			if ch := fg.OutputChannels(padIdx); ch > 0 {
 				si.Channels = ch
+				// The source's layout no longer describes these frames.
+				si.ChannelLayout = fg.OutputChannelLayout(padIdx)
 			}
 			if sf := fg.OutputSampleFmt(padIdx); sf >= 0 {
 				si.SampleFmt = sf

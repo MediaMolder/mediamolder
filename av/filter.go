@@ -35,20 +35,40 @@ package av
 //         width, height, pix_fmt, tb_num, tb_den, sar_num, sar_den);
 // }
 // // Helper: build the buffersrc args string for an audio stream.
+// // Returns a negative AVERROR when the layout name is unknown, disagrees
+// // with the channel count, or does not fit the buffer.
 // static int make_audio_src_args(char *buf, int buf_size,
 //                                int sample_fmt, int sample_rate,
-//                                int nb_channels,
+//                                int nb_channels, const char *layout_name,
 //                                int tb_num, int tb_den) {
-//     // Derive a default channel layout for the channel count and emit
-//     // it as a string so the abuffer source matches incoming frames
-//     // whose ch_layout has the canonical mask set (e.g. stereo = 0x3).
-//     // Without this, libavfilter rejects the first frame with
-//     // "Changing audio frame properties on the fly is not supported."
-//     AVChannelLayout layout;
-//     av_channel_layout_default(&layout, nb_channels);
-//     char layout_str[128];
-//     av_channel_layout_describe(&layout, layout_str, sizeof(layout_str));
+//     // The abuffer source refuses a frame whose layout is not its own
+//     // ("Changing audio frame properties on the fly is not supported."),
+//     // so it takes the stream's layout when the stream names one: 5.1(side)
+//     // is not the default for 6 channels. A stream with a bare channel
+//     // count gets the default layout for that count, which is what the
+//     // ffmpeg program guesses (guess_input_channel_layout in
+//     // fftools/ffmpeg_demux.c) and which matches frames with a bare count
+//     // and frames with the default layout alike.
+//     AVChannelLayout layout = {0};
+//     char layout_str[256];
+//     int ret, n;
+//     if (layout_name && *layout_name) {
+//         ret = av_channel_layout_from_string(&layout, layout_name);
+//         if (ret < 0) return ret;
+//         if (nb_channels != 0 && layout.nb_channels != nb_channels) {
+//             av_channel_layout_uninit(&layout);
+//             return AVERROR(EINVAL);
+//         }
+//         nb_channels = layout.nb_channels;
+//     }
+//     if (layout.order == AV_CHANNEL_ORDER_UNSPEC) {
+//         av_channel_layout_uninit(&layout);
+//         av_channel_layout_default(&layout, nb_channels);
+//     }
+//     ret = av_channel_layout_describe(&layout, layout_str, sizeof(layout_str));
 //     av_channel_layout_uninit(&layout);
+//     if (ret < 0) return ret;
+//     if (ret > (int)sizeof(layout_str)) return AVERROR(EINVAL);
 //     // time_base must match the source frame's time_base. Otherwise the
 //     // buffer source defaults to 1/sample_rate, which silently corrupts
 //     // pts when the decoder uses a coarser tick (e.g. AVI MP3 audio
@@ -57,9 +77,19 @@ package av
 //         tb_num = 1;
 //         tb_den = sample_rate > 0 ? sample_rate : 1;
 //     }
-//     return snprintf(buf, buf_size,
+//     n = snprintf(buf, buf_size,
 //         "sample_fmt=%d:sample_rate=%d:channels=%d:channel_layout=%s:time_base=%d/%d",
 //         sample_fmt, sample_rate, nb_channels, layout_str, tb_num, tb_den);
+//     if (n < 0 || n >= buf_size) return AVERROR(EINVAL);
+//     return 0;
+// }
+// static int mm_sink_layout_describe(AVFilterContext *sink, char *buf, int n) {
+//     AVChannelLayout l = {0};
+//     int ret = av_buffersink_get_ch_layout(sink, &l);
+//     if (ret < 0) return ret;
+//     ret = l.nb_channels > 0 ? av_channel_layout_describe(&l, buf, n) : AVERROR(EINVAL);
+//     av_channel_layout_uninit(&l);
+//     return ret;
 // }
 import "C"
 
@@ -99,8 +129,15 @@ type AudioFilterGraphConfig struct {
 	SampleFmt  int // AVSampleFormat
 	SampleRate int
 	Channels   int
-	FilterSpec string // e.g. "aresample=44100"
-	Threads    int    // 0 = libavfilter default; otherwise written to graph->nb_threads (Wave 7 #38)
+	// ChannelLayout names the layout of the frames the graph will be fed,
+	// as libavutil spells it ("5.1(side)"); StreamInfo.ChannelLayout and
+	// Frame.ChannelLayout return it. Empty, or a bare channel count, means
+	// the default layout for Channels. The source refuses a frame in any
+	// other layout. With a name, Channels may be 0; if both are given they
+	// must agree.
+	ChannelLayout string
+	FilterSpec    string // e.g. "aresample=44100"
+	Threads       int    // 0 = libavfilter default; otherwise written to graph->nb_threads (Wave 7 #38)
 }
 
 // NewVideoFilterGraph creates a video filter graph with a single filter chain.
@@ -328,6 +365,28 @@ func (fg *FilterGraph) OutputChannels(idx int) int {
 	return int(C.av_buffersink_get_channels(fg.bufSinks[idx]))
 }
 
+// OutputChannelLayout returns the name of the channel layout of the sink at
+// the given index, as libavutil spells it ("stereo", "5.1(side)"). Returns
+// "" when the index is out of range or the sink is not audio.
+func (fg *FilterGraph) OutputChannelLayout(idx int) string {
+	if idx < 0 || idx >= len(fg.bufSinks) {
+		return ""
+	}
+	if C.av_buffersink_get_type(fg.bufSinks[idx]) != C.AVMEDIA_TYPE_AUDIO {
+		return ""
+	}
+	buf := make([]C.char, 256)
+	need := int(C.mm_sink_layout_describe(fg.bufSinks[idx], &buf[0], C.int(len(buf))))
+	if need > len(buf) {
+		buf = make([]C.char, need)
+		need = int(C.mm_sink_layout_describe(fg.bufSinks[idx], &buf[0], C.int(len(buf))))
+	}
+	if need < 0 || need > len(buf) {
+		return ""
+	}
+	return C.GoString(&buf[0])
+}
+
 // OutputFrameRate returns the output frame rate of the video sink at the
 // given index, as (num, den). Returns (0, 0) when the sink does not advertise
 // a frame rate (e.g. audio sinks, or video graphs whose final filter has
@@ -371,6 +430,22 @@ func (fg *FilterGraph) SendCommand(target, cmd, arg string) error {
 	return nil
 }
 
+// audioSrcArgs writes the abuffer source arguments for an audio input.
+func audioSrcArgs(buf *[512]C.char, sampleFmt, sampleRate, channels int, layout string, tbNum, tbDen int) error {
+	var cLayout *C.char
+	if layout != "" {
+		cLayout = C.CString(layout)
+		defer C.free(unsafe.Pointer(cLayout))
+	}
+	ret := C.make_audio_src_args(&buf[0], C.int(len(buf)),
+		C.int(sampleFmt), C.int(sampleRate), C.int(channels), cLayout,
+		C.int(tbNum), C.int(tbDen))
+	if ret < 0 {
+		return fmt.Errorf("audio source: channel layout %q for %d channels: %w", layout, channels, newErr(ret))
+	}
+	return nil
+}
+
 // NewAudioFilterGraph creates an audio filter graph with a single filter chain.
 // The FilterSpec is an ffmpeg audio filter string, e.g. "aresample=44100" or "anull".
 func NewAudioFilterGraph(cfg AudioFilterGraphConfig) (*FilterGraph, error) {
@@ -395,9 +470,11 @@ func NewAudioFilterGraph(cfg AudioFilterGraphConfig) (*FilterGraph, error) {
 	}
 
 	var argsBuf [512]C.char
-	C.make_audio_src_args(&argsBuf[0], 512,
-		C.int(cfg.SampleFmt), C.int(cfg.SampleRate), C.int(cfg.Channels),
-		1, C.int(cfg.SampleRate))
+	if err := audioSrcArgs(&argsBuf, cfg.SampleFmt, cfg.SampleRate, cfg.Channels,
+		cfg.ChannelLayout, 1, cfg.SampleRate); err != nil {
+		C.avfilter_graph_free(&graph)
+		return nil, err
+	}
 
 	cIn := C.CString("in")
 	defer C.free(unsafe.Pointer(cIn))
@@ -483,6 +560,10 @@ type FilterPadConfig struct {
 
 	// Audio parameters (only when MediaType == MediaTypeAudio).
 	SampleFmt, SampleRate, Channels int
+	// ChannelLayout is as in AudioFilterGraphConfig: the name of the
+	// layout of the frames this pad will be fed; empty means the default
+	// for Channels.
+	ChannelLayout string
 }
 
 // FilterOutputConfig describes one output pad of a complex filter graph.
@@ -548,9 +629,11 @@ func NewComplexFilterGraph(cfg ComplexFilterGraphConfig) (*FilterGraph, error) {
 				C.avfilter_graph_free(&graph)
 				return nil, fmt.Errorf("abuffer filter not found")
 			}
-			C.make_audio_src_args(&argsBuf[0], 512,
-				C.int(inp.SampleFmt), C.int(inp.SampleRate), C.int(inp.Channels),
-				C.int(inp.TBNum), C.int(inp.TBDen))
+			if err := audioSrcArgs(&argsBuf, inp.SampleFmt, inp.SampleRate, inp.Channels,
+				inp.ChannelLayout, inp.TBNum, inp.TBDen); err != nil {
+				C.avfilter_graph_free(&graph)
+				return nil, fmt.Errorf("pad %q: %w", inp.Label, err)
+			}
 
 		default:
 			C.avfilter_graph_free(&graph)
@@ -846,9 +929,11 @@ func NewSinkFilterGraph(cfg SinkFilterGraphConfig) (*FilterGraph, error) {
 				C.avfilter_graph_free(&graph)
 				return nil, fmt.Errorf("abuffer filter not found")
 			}
-			C.make_audio_src_args(&argsBuf[0], 512,
-				C.int(inp.SampleFmt), C.int(inp.SampleRate), C.int(inp.Channels),
-				C.int(inp.TBNum), C.int(inp.TBDen))
+			if err := audioSrcArgs(&argsBuf, inp.SampleFmt, inp.SampleRate, inp.Channels,
+				inp.ChannelLayout, inp.TBNum, inp.TBDen); err != nil {
+				C.avfilter_graph_free(&graph)
+				return nil, fmt.Errorf("pad %q: %w", inp.Label, err)
+			}
 
 		default:
 			C.avfilter_graph_free(&graph)

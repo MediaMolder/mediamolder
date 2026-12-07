@@ -68,6 +68,11 @@ for _, s := range streams {
 - **`StreamInfo`** describes one stream: its type, codec, size, pixel or
   sample format, frame rate, time base, colour fields, bit depth and
   rotation.
+- **`StreamInfo.ChannelLayout`** is the name of an audio stream's channel
+  layout, as libavutil spells it (`stereo`, `5.1(side)`), or `6 channels`
+  when the stream gives only a count. It comes from the stream's
+  parameters; a decoded frame's own is `frame.ChannelLayout()`. See
+  [Channel layouts](#channel-layouts).
 - **`StreamInfo.Disposition`** holds the stream's `AV_DISPOSITION_*` flags.
   Test a flag with `&`:
 
