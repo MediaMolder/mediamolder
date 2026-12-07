@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: an encoder's channel layouts and frame size.**
+  `EncoderOptions.ChannelLayout` opens an audio encoder in a named layout,
+  in place of the default for the channel count. `EncoderChannelLayouts`
+  lists the layouts an encoder accepts, `ChannelLayoutChannels` gives a
+  layout name's channel count, `EncoderContext.ChannelLayout` and
+  `FrameSize` report what an encoder was opened with, and
+  `FilterGraph.SetOutputFrameSize` makes a graph give audio frames of a
+  fixed size.
 - **`av.FilterGraph`: downmix information.** `DownmixInfo` on
   `AudioFilterGraphConfig` and `FilterPadConfig` gives an audio input the
   downmix information of its frames, which is where a filter reads its mix

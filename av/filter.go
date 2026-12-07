@@ -174,6 +174,10 @@ type FilterGraph struct {
 	// from, with the given downmix information for each input. nil for a
 	// graph with no audio input.
 	rebuild func(downmix []*DownmixInfo) (*FilterGraph, error)
+	// frameSizes holds, for each sink, the frame size set with
+	// SetOutputFrameSize (0 for none). Set again on a graph that replaces
+	// this one.
+	frameSizes []int
 	// commands are the commands sent to the graph, the last argument for
 	// each target and command, in the order first sent. They are sent again
 	// to a graph that replaces this one.
@@ -468,6 +472,26 @@ func (fg *FilterGraph) OutputChannelLayout(idx int) string {
 	return C.GoString(&buf[0])
 }
 
+// SetOutputFrameSize makes the audio sink at the given index give frames of
+// exactly n samples, except the last, which may be shorter. The ffmpeg
+// program does the same for an encoder with a fixed frame size. n <= 0, an
+// index out of range and a sink that is not audio are ignored.
+func (fg *FilterGraph) SetOutputFrameSize(idx, n int) {
+	fg.mu.Lock()
+	defer fg.mu.Unlock()
+	if fg.graph == nil || n <= 0 || idx < 0 || idx >= len(fg.bufSinks) {
+		return
+	}
+	if C.av_buffersink_get_type(fg.bufSinks[idx]) != C.AVMEDIA_TYPE_AUDIO {
+		return
+	}
+	C.av_buffersink_set_frame_size(fg.bufSinks[idx], C.uint(n))
+	if fg.frameSizes == nil {
+		fg.frameSizes = make([]int, len(fg.bufSinks))
+	}
+	fg.frameSizes[idx] = n
+}
+
 // OutputFrameRate returns the output frame rate of the video sink at the
 // given index, as (num, den). Returns (0, 0) when the sink does not advertise
 // a frame rate (e.g. audio sinks, or video graphs whose final filter has
@@ -753,6 +777,11 @@ func (fg *FilterGraph) replace(downmix []*DownmixInfo) error {
 	fg.bufSrcs, fg.bufSinks = next.bufSrcs, next.bufSinks
 	fg.downmix = next.downmix
 	fg.outDownmix, fg.outDownmixRead = nil, false
+	for i, n := range fg.frameSizes {
+		if n > 0 && i < len(fg.bufSinks) {
+			C.av_buffersink_set_frame_size(fg.bufSinks[i], C.uint(n))
+		}
+	}
 	// next is now an empty shell: its graph belongs to fg.
 	next.graph, next.tctx, next.bufSrcs, next.bufSinks = nil, nil, nil, nil
 	return nil
