@@ -461,8 +461,12 @@ func (e *EncoderContext) MediaType() MediaType {
 // (enc_open) hands to the scheduler.
 func (e *EncoderContext) FrameSize() int { return int(C.fixed_frame_size(e.p)) }
 
-// ChannelLayout returns the name of the layout the encoder was opened in.
+// ChannelLayout returns the name of the layout the encoder was opened in,
+// or "" for an encoder that is not audio.
 func (e *EncoderContext) ChannelLayout() string {
+	if e.p.codec_type != C.AVMEDIA_TYPE_AUDIO || e.p.ch_layout.nb_channels <= 0 {
+		return ""
+	}
 	buf := make([]C.char, 256)
 	need := int(C.av_channel_layout_describe(&e.p.ch_layout, &buf[0], C.size_t(len(buf))))
 	if need > len(buf) {

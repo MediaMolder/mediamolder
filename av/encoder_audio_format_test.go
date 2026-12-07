@@ -107,6 +107,26 @@ func TestOpenEncoder_ChannelLayout(t *testing.T) {
 	}
 }
 
+// A video encoder has no channel layout; it read "0 channels".
+func TestEncoderContext_ChannelLayoutNotAudio(t *testing.T) {
+	if !FindEncoder("mpeg2video") {
+		t.Skip("mpeg2video encoder not available")
+	}
+	enc, err := OpenEncoder(EncoderOptions{
+		CodecName: "mpeg2video", Width: 320, Height: 240, FrameRate: [2]int{25, 1},
+	})
+	if err != nil {
+		t.Fatalf("OpenEncoder(mpeg2video): %v", err)
+	}
+	defer enc.Close()
+	if got := enc.ChannelLayout(); got != "" {
+		t.Errorf("video encoder: channel layout %q, want none", got)
+	}
+	if got := enc.FrameSize(); got != 0 {
+		t.Errorf("video encoder: frame size %d, want 0", got)
+	}
+}
+
 func TestEncoderContext_FrameSize(t *testing.T) {
 	for _, c := range []struct {
 		codec string
