@@ -64,10 +64,10 @@ func checkProbeSampleFmt(node *graph.Node, g *graph.Graph, codec string, stream 
 	if !known || len(required) == 0 {
 		return
 	}
-	// The graph-build pass spliceAudioAdaptersForEncoders unconditionally
-	// inserts an aformat node before every codec in audioEncoderRequirements,
+	// The graph-build pass spliceAudioAdaptersForEncoders inserts an aformat
+	// node before every encoder that lists the sample formats it accepts,
 	// so a mismatch here will always be resolved at runtime — skip.
-	if _, autoAdapted := audioEncoderRequirements[codec]; autoAdapted {
+	if len(av.EncoderSampleFmts(codec)) > 0 {
 		return
 	}
 	// Also skip when the user has already placed an aformat or aresample
@@ -121,14 +121,14 @@ func checkProbeSampleRate(node *graph.Node, codec string, stream av.StreamInfo, 
 	if stream.SampleRate <= 0 {
 		return
 	}
-	// Prefer live query over static table.
-	liveRates := av.EncoderSampleRates(codec)
-	var allowed []int
-	if len(liveRates) > 0 {
-		allowed = liveRates
-	} else {
-		allowed = audioEncoderAllowedRates[codec]
+	// The graph-build pass spliceAudioAdaptersForEncoders offers the
+	// encoder's own list of rates to an aformat node in front of it, so a
+	// rate outside the list is converted at runtime — skip. The static
+	// table only stands in for an encoder this build cannot ask.
+	if len(av.EncoderSampleRates(codec)) > 0 {
+		return
 	}
+	allowed := audioEncoderAllowedRates[codec]
 	if len(allowed) == 0 {
 		return // encoder accepts any rate
 	}
@@ -166,6 +166,11 @@ func checkMultichannelNoDownmix(node *graph.Node, g *graph.Graph, codec string, 
 	outputChannels := nodeOutputChannels(node, codec)
 	if outputChannels != 1 && outputChannels != 2 {
 		return // output is not mono/stereo — no mismatch
+	}
+	// An encoder node that asks for the layout itself (ac, channel_layout)
+	// has the mix-down done for it by spliceAudioAdaptersForEncoders.
+	if audioEncoderChannelLayout(codec, node.Params) != "" {
+		return
 	}
 	sourceNode := findSourceAncestor(g, node)
 	if pathContainsFilter(g, sourceNode, node, downmixFilters) {

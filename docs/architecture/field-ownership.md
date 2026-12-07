@@ -46,7 +46,7 @@ The `__async__*` audio-sync filter splice (synthesised by
 `spliceAudioSyncForOutputs`) is recovered by
 `recoverAudioSyncFromGraph` parsing the `aresample=async=N` spec
 back to `N` and emitting `-async:a:<idx> N`. The `__aspl__*`
-sample-format adapter splice and the loudnorm two-pass shuttle
+audio format adapter splice and the loudnorm two-pass shuttle
 collapse silently — they are graph-internal lowerings of a single
 authoring-side field that already round-trips cleanly.
 
