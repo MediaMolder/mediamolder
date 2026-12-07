@@ -5,6 +5,7 @@ package av
 
 // #include "libavformat/avformat.h"
 // #include "libavcodec/avcodec.h"
+// #include "libavutil/channel_layout.h"
 // #include "libavutil/dict.h"
 // #include "libavutil/mem.h"
 // #include "mm_packet_guard.h"
@@ -29,6 +30,11 @@ package av
 // }
 // static int stream_disposition(AVFormatContext *ctx, int i) {
 //     return ctx->streams[i]->disposition;
+// }
+// static int stream_layout_describe(AVFormatContext *ctx, int i, char *buf, int n) {
+//     const AVChannelLayout *l = &ctx->streams[i]->codecpar->ch_layout;
+//     if (l->nb_channels <= 0) return -1;
+//     return av_channel_layout_describe(l, buf, n);
 // }
 // static AVRational stream_time_base(AVFormatContext *ctx, int i) {
 //     return ctx->streams[i]->time_base;
@@ -139,6 +145,7 @@ type StreamInfo struct {
 	SampleRate         int
 	SampleFmt          int // AVSampleFormat (audio only)
 	Channels           int
+	ChannelLayout      string // layout name as libavutil spells it ("5.1(side)"); "6 channels" for a bare count; "" when not audio
 	TimeBase           [2]int // {num, den}
 	Duration           int64  // in stream timebase units
 	StartTime          int64  // in stream timebase units (AV_NOPTS_VALUE if unknown)
@@ -328,6 +335,24 @@ func (f *InputFormatContext) NumStreams() int {
 	return int(f.p.nb_streams)
 }
 
+// streamChannelLayout returns the name of an audio stream's channel layout,
+// in the form Frame.ChannelLayout gives a frame's.
+func (f *InputFormatContext) streamChannelLayout(i int, mediaType MediaType) string {
+	if mediaType != MediaTypeAudio {
+		return ""
+	}
+	buf := make([]C.char, 256)
+	need := int(C.stream_layout_describe(f.p, C.int(i), &buf[0], C.int(len(buf))))
+	if need > len(buf) {
+		buf = make([]C.char, need)
+		need = int(C.stream_layout_describe(f.p, C.int(i), &buf[0], C.int(len(buf))))
+	}
+	if need < 0 || need > len(buf) {
+		return ""
+	}
+	return C.GoString(&buf[0])
+}
+
 // StreamInfo returns metadata about stream index i.
 func (f *InputFormatContext) StreamInfo(i int) (StreamInfo, error) {
 	if i < 0 || i >= f.NumStreams() {
@@ -372,6 +397,7 @@ func (f *InputFormatContext) StreamInfo(i int) (StreamInfo, error) {
 		SampleRate:         int(cp.sample_rate),
 		SampleFmt:          int(cp.format),
 		Channels:           int(cp.ch_layout.nb_channels),
+		ChannelLayout:      f.streamChannelLayout(i, mediaType),
 		TimeBase:           [2]int{int(tb.num), int(tb.den)},
 		Duration:           int64(C.stream_duration(f.p, C.int(i))),
 		StartTime:          int64(C.stream_start_time(f.p, C.int(i))),

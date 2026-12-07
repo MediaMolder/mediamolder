@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: channel layout of a stream and of a filter graph.**
+  `StreamInfo.ChannelLayout` is the name of an audio stream's layout.
+  `AudioFilterGraphConfig.ChannelLayout` and `FilterPadConfig.ChannelLayout`
+  set the layout of the frames a filter graph is fed, in place of the
+  default for the channel count, and `FilterGraph.OutputChannelLayout`
+  returns the layout a graph gives.
 - **`av.Resampler`: mix levels, and the ones a stream carries.**
   `ResamplerOptions.MixLevels` sets the levels at which centre, surround
   and LFE channels are mixed into the others, and a matrix encoding; nil
