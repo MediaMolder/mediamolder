@@ -5,6 +5,7 @@ package av
 
 // #include <string.h>
 // #include "libavcodec/avcodec.h"
+// #include "libavutil/channel_layout.h"
 // #include "libavutil/cpu.h"
 // #include "libavutil/mem.h"
 // #include "libavutil/opt.h"
@@ -23,6 +24,41 @@ package av
 //     av_freep(&ctx->stats_in);
 //     ctx->stats_in = buf;
 //     return 0;
+// }
+//
+// // set_ch_layout gives the encoder the named layout, or the default layout
+// // for the channel count when there is no name or the name is a bare count.
+// // Returns AVERROR(EINVAL) when the name and a non-zero count disagree.
+// static int set_ch_layout(AVCodecContext *ctx, const char *name, int channels) {
+//     AVChannelLayout l = { 0 };
+//     int ret;
+//     if (!name || !*name) {
+//         av_channel_layout_uninit(&ctx->ch_layout);
+//         av_channel_layout_default(&ctx->ch_layout, channels);
+//         return 0;
+//     }
+//     ret = av_channel_layout_from_string(&l, name);
+//     if (ret < 0) return ret;
+//     if (channels != 0 && l.nb_channels != channels) {
+//         av_channel_layout_uninit(&l);
+//         return AVERROR(EINVAL);
+//     }
+//     if (l.order == AV_CHANNEL_ORDER_UNSPEC) {
+//         int n = l.nb_channels;
+//         av_channel_layout_uninit(&l);
+//         av_channel_layout_default(&l, n);
+//     }
+//     av_channel_layout_uninit(&ctx->ch_layout);
+//     ctx->ch_layout = l;
+//     return 0;
+// }
+//
+// // fixed_frame_size returns the number of samples every frame but the last
+// // must hold, or 0 when the encoder takes frames of any size.
+// static int fixed_frame_size(const AVCodecContext *ctx) {
+//     if (ctx->codec_type != AVMEDIA_TYPE_AUDIO || !ctx->codec) return 0;
+//     if (ctx->codec->capabilities & AV_CODEC_CAP_VARIABLE_FRAME_SIZE) return 0;
+//     return ctx->frame_size;
 // }
 //
 // // select_supported_sample_fmt ensures ctx->sample_fmt is in the encoder's
@@ -117,6 +153,11 @@ type EncoderOptions struct {
 	SampleFmt  int // AVSampleFormat
 	SampleRate int
 	Channels   int
+	// ChannelLayout names the channel layout the encoder is opened in, as
+	// libavutil spells it ("stereo", "5.1(side)"). Empty, or a bare count
+	// such as "6 channels", gives the default layout for Channels. A layout
+	// whose channel count differs from a non-zero Channels is an error.
+	ChannelLayout string
 
 	// GlobalHeader instructs the encoder to place codec extradata in the global
 	// header (required for MP4/MOV/MKV containers).
@@ -249,8 +290,10 @@ func OpenEncoder(opts EncoderOptions) (*EncoderContext, error) {
 		// first format in the codec's supported list.
 		C.select_supported_sample_fmt(ctx, codec)
 		ctx.time_base = C.AVRational{num: 1, den: C.int(opts.SampleRate)}
-		// Channel layout: use the default layout for the given channel count.
-		C.av_channel_layout_default(&ctx.ch_layout, C.int(opts.Channels))
+		if err := setEncoderChannelLayout(ctx, opts.ChannelLayout, opts.Channels); err != nil {
+			C.avcodec_free_context(&ctx)
+			return nil, err
+		}
 	}
 
 	if opts.BitRate > 0 {
@@ -410,6 +453,43 @@ func (e *EncoderContext) StatsOut() string {
 // enforcement (`Output.FPSMode`) to gate CFR logic to video streams.
 func (e *EncoderContext) MediaType() MediaType {
 	return MediaType(e.p.codec_type)
+}
+
+// FrameSize returns the number of samples every audio frame but the last
+// must hold, or 0 when the encoder takes frames of any size (and for an
+// encoder that is not audio). Mirrors the frame size fftools/ffmpeg_enc.c
+// (enc_open) hands to the scheduler.
+func (e *EncoderContext) FrameSize() int { return int(C.fixed_frame_size(e.p)) }
+
+// ChannelLayout returns the name of the layout the encoder was opened in,
+// or "" for an encoder that is not audio.
+func (e *EncoderContext) ChannelLayout() string {
+	if e.p.codec_type != C.AVMEDIA_TYPE_AUDIO || e.p.ch_layout.nb_channels <= 0 {
+		return ""
+	}
+	buf := make([]C.char, 256)
+	need := int(C.av_channel_layout_describe(&e.p.ch_layout, &buf[0], C.size_t(len(buf))))
+	if need > len(buf) {
+		buf = make([]C.char, need)
+		need = int(C.av_channel_layout_describe(&e.p.ch_layout, &buf[0], C.size_t(len(buf))))
+	}
+	if need <= 0 {
+		return ""
+	}
+	return C.GoString(&buf[0])
+}
+
+// setEncoderChannelLayout resolves EncoderOptions.ChannelLayout and Channels.
+func setEncoderChannelLayout(ctx *C.AVCodecContext, layout string, channels int) error {
+	var cName *C.char
+	if layout != "" {
+		cName = C.CString(layout)
+		defer C.free(unsafe.Pointer(cName))
+	}
+	if ret := C.set_ch_layout(ctx, cName, C.int(channels)); ret < 0 {
+		return fmt.Errorf("encoder channel layout %q for %d channels: %w", layout, channels, newErr(ret))
+	}
+	return nil
 }
 
 // Width returns the coded width the encoder was opened with.

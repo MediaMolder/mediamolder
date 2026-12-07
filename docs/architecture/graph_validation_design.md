@@ -163,11 +163,11 @@ These require probe results to be certain but can be flagged as warnings without
 | Code | Severity | Condition |
 |---|---|---|
 | `AUDIO_SAMPLE_FMT_MISMATCH` | ERROR | Sample format reaching an encoder is not accepted (e.g. `s16` → `aac`, which requires `fltp`) |
-| `AUDIO_SAMPLE_RATE_MISMATCH` | ERROR | Sample rate not in the encoder's accepted set (e.g. 22050 Hz → `aac` without an `aresample` node) |
+| `AUDIO_SAMPLE_RATE_MISMATCH` | ERROR | Sample rate set on the encoder node is not in the encoder's accepted set. A source rate outside the set is not an error: the runtime resamples in front of the encoder |
 | `AUDIO_CHANNEL_LAYOUT_INVALID` | ERROR | Channel count does not match the channel layout (e.g. 5 channels with a stereo layout) |
 | `AUDIO_MISSING_RESAMPLER` | WARNING | Audio source sample rate differs from the encoder's expected rate and no `aresample` or `aformat` node is present |
 | `AUDIO_MISSING_FORMAT_CONV` | WARNING | Audio source sample format differs from encoder requirement and no `aformat` node is present |
-| `AUDIO_MULTICHANNEL_NO_DOWNMIX` | WARNING | Source is multichannel (e.g. 5.1) but output stream is stereo and no `pan`, `amerge`, or `adownmix` filter is present |
+| `AUDIO_MULTICHANNEL_NO_DOWNMIX` | WARNING | Source is multichannel (e.g. 5.1) but output stream is stereo and no `pan`, `amerge`, or `adownmix` filter is present. Not raised when the encoder node asks for the channels itself (`ac`, `channel_layout`): the runtime then mixes down |
 | `AUDIO_CLIPPING_RISK` | INFO | Lossy audio encoder present with no loudnorm, dynaudnorm, or compand filter; peaks may clip |
 
 **Audio encoder sample format reference:**

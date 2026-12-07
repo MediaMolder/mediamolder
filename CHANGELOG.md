@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av`: an encoder's channel layouts and frame size.**
+  `EncoderOptions.ChannelLayout` opens an audio encoder in a named layout,
+  in place of the default for the channel count. `EncoderChannelLayouts`
+  lists the layouts an encoder accepts, `ChannelLayoutChannels` gives a
+  layout name's channel count, `EncoderContext.ChannelLayout` and
+  `FrameSize` report what an encoder was opened with, and
+  `FilterGraph.SetOutputFrameSize` makes a graph give audio frames of a
+  fixed size.
 - **`av.FilterGraph`: downmix information.** `DownmixInfo` on
   `AudioFilterGraphConfig` and `FilterPadConfig` gives an audio input the
   downmix information of its frames, which is where a filter reads its mix
@@ -302,6 +310,41 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`ar`, `ac`, `channel_layout` and `sample_fmt` on an audio encoder now
+  convert the audio.** They only relabelled it: `-ac 2` on a 5.1 source
+  wrote the six channels out under a header of its own choosing, and
+  `-ar 16000` wrote every 48 kHz sample into a file marked 16 kHz, so it
+  played at a third of the speed. The `aformat` node the runtime puts in
+  front of an audio encoder now carries what the encoder node asks for,
+  as the `ffmpeg` program's does, with or without a filter of yours
+  before it. A channel count is resolved to a layout the encoder lists
+  before FFmpeg's default for the count, and a mix-down uses the stream's
+  own mix levels.
+- **Audio is conformed to what its encoder accepts.** Where the encoder
+  node asks for nothing, the same node offers the encoder's own lists of
+  sample formats, rates and layouts, and libavfilter picks the closest.
+  A 5.1 source to an encoder that only takes stereo (MP2, MP3), or a rate
+  the encoder does not take (44.1 kHz to Opus), failed when the encoder
+  was opened. This replaces a table of one sample format for each of
+  thirteen encoders; any other encoder got no conversion at all. An
+  encoder that takes more than one format is now given the one closest to
+  the source, so FLAC from a 24-bit source stays 24-bit.
+- **An audio encoder is opened in the layout of the audio it is given.**
+  It was opened in the default layout for the channel count, so a
+  `5.1(side)` source was written as `5.1`.
+- **An audio encoder's frame size comes from the encoder.** The size was
+  a per-codec constant, wrong where it depends on the rate: MP3 below
+  32 kHz takes 576 samples, not 1152, and Opus takes 20 ms at its rate.
+  The opened encoder's size is now set on the filter graph in front of
+  it, and the `asetnsamples` filter that node ended with is gone.
+- **Validation no longer reports a source sample rate the encoder does
+  not take as an error**, nor warns of a missing downmix when the encoder
+  node asks for the channels itself: the runtime converts both.
+- **`convert-cmd` keeps `-channel_layout` and `-sample_fmt` on an
+  output.** `-channel_layout` (and `-ch_layout`) was taken for an unknown
+  global option and `-sample_fmt` was dropped. Both now reach the audio
+  encoder, as `-ar` and `-ac` do, and `-channel_layout:a:N` is one
+  stream's.
 - **A filter that mixes an AC-3 or E-AC-3 stream down now uses the
   stream's mix levels.** `aformat`, `aresample`, `amix` with inputs in
   different layouts, and any filter libavfilter adds a downmix to, mixed

@@ -425,6 +425,39 @@ func TestCheckMultichannelNoDownmix_5_1(t *testing.T) {
 	}
 }
 
+// An encoder node that asks for the channels itself has the mix-down done
+// for it, so there is nothing to warn about.
+func TestCheckMultichannelNoDownmix_EncoderAsksForChannels(t *testing.T) {
+	for _, params := range []map[string]any{
+		{"ac": "2"},
+		{"channel_layout": "stereo"},
+	} {
+		g, node := buildMinimalAudioGraph(t, "aac")
+		for k, v := range params {
+			node.Params[k] = v
+		}
+		r := &ValidationReport{}
+		checkMultichannelNoDownmix(node, g, "aac", av.StreamInfo{Type: av.MediaTypeAudio, Channels: 6}, r)
+		if hasCode(r, "AUDIO_MULTICHANNEL_NO_DOWNMIX") {
+			t.Errorf("%v: unexpected AUDIO_MULTICHANNEL_NO_DOWNMIX", params)
+		}
+	}
+}
+
+// A rate outside the encoder's list is converted by the adapter in front
+// of it, so it is not an error.
+func TestCheckProbeSampleRate_EncoderListsRates(t *testing.T) {
+	if len(av.EncoderSampleRates("ac3")) == 0 {
+		t.Skip("ac3 encoder not available")
+	}
+	_, node := buildMinimalAudioGraph(t, "ac3")
+	r := &ValidationReport{}
+	checkProbeSampleRate(node, "ac3", av.StreamInfo{Type: av.MediaTypeAudio, SampleRate: 22050}, r)
+	if hasCode(r, "AUDIO_SAMPLE_RATE_MISMATCH") {
+		t.Error("unexpected AUDIO_SAMPLE_RATE_MISMATCH: the rate is converted at runtime")
+	}
+}
+
 func TestCheckMultichannelNoDownmix_Stereo(t *testing.T) {
 	g, node := buildMinimalAudioGraph(t, "aac")
 	stream := av.StreamInfo{

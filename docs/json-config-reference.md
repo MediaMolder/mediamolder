@@ -101,6 +101,17 @@ selectors append, negate selectors remove. See
 
 For `"encoder"` nodes, every key in `params` other than `codec`, `width`, `height`, `bitrate`, `threads`, and `thread_type` is forwarded verbatim to the encoder via `av_dict_set` → `avcodec_open2`. This is how codec-specific options like `preset`, `crf`, `maxrate`, `bufsize`, or `x264-params` reach libavcodec. `b` is accepted as an alias for `bitrate`; `g` maps to GOP size.
 
+For an audio encoder, four keys say what audio it is to be given. They are not forwarded; the audio is converted to match, as FFmpeg's `-sample_fmt`, `-ar`, `-ac` and `-channel_layout` do:
+
+| Key | Meaning |
+|---|---|
+| `sample_fmt` | Sample format, e.g. `s16`, `fltp`. |
+| `ar` | Sample rate in Hz. |
+| `ac` | Channel count. The layout is the first one with that many channels in the encoder's own list, else FFmpeg's default for the count. |
+| `channel_layout` (or `ch_layout`) | Channel layout by name, e.g. `stereo`, `5.1(side)`. Wins over `ac`. |
+
+Where a key is absent, the audio is conformed to what the encoder accepts: a 5.1 stream sent to an encoder that only takes stereo is mixed down, and a rate the encoder does not take is resampled to the nearest it does. A mix-down uses the stream's own mix levels when it carries them (AC-3, E-AC-3). The conversion is an `aformat` filter node placed in front of the encoder, after any filter of yours.
+
 For `"copy"` nodes, no `params` are required — the inbound edge type tells the runtime which input stream to forward. See [Stream-copy nodes](#stream-copy-nodes-type-copy).
 
 ### EdgeDef
@@ -184,7 +195,7 @@ between them, see [Graph Basics](concepts-and-graph-basics.md).
 | `loudnorm_statsfile` | string | no | Prefix for the per-loudnorm-node JSON stats file rendered as `<prefix>-<idx>.json`, where `<idx>` is the per-run loudnorm-node ordinal (so multiple loudnorm filters in one job get unique stats files). Empty defaults to `mm-loudnorm`. Honoured only when `loudnorm_pass != 0`. |
 | `force_key_frames` | string | no | FFmpeg `-force_key_frames SPEC`. Three grammars: `expr:EXPR` (libavutil expression evaluated per video frame; vars `n` / `n_forced` / `prev_forced_n` / `prev_forced_t` / `t` — canonical idiom `expr:gte(t,n_forced*2)` for a 2 s GOP), `source` (copy keyframes from input frames whose `pict_type` is I), or comma-separated time list (`3.0,7.5,10.25`, float seconds). On match the runtime stamps `frame.pict_type = AV_PICTURE_TYPE_I` before sending to the encoder, which honours it as an IDR request regardless of GOP cadence. Required for HLS / DASH segmenters. Honoured only on video encoders. |
 | `encoder_params_video`    | object | no | Codec-specific options forwarded to the implicit video encoder (`crf`, `preset`, …). |
-| `encoder_params_audio`    | object | no | Codec-specific options forwarded to the implicit audio encoder. |
+| `encoder_params_audio`    | object | no | Codec-specific options forwarded to the implicit audio encoder. `sample_fmt`, `ar`, `ac` and `channel_layout` convert the audio; see [NodeDef](#nodedef). |
 | `encoder_params_subtitle` | object | no | Codec-specific options forwarded to the implicit subtitle encoder. |
 | `options`        | object | no       | Muxer options. Includes per-output timing flags `ss` (start), `t` (duration), `to` (end), accepting seconds or `HH:MM:SS[.ms]`. These restrict what the muxer writes (the full source still flows through the graph), which is the typical place to trim a stream-copy job. Surfaced as the **Timing** section on the Output form in the GUI. For a **re-encoded audio** stream the trim is **sample-accurate**: an `atrim` filter is auto-inserted in front of the encoder (mirroring FFmpeg's filter-graph trim), so the boundary lands on the exact sample rather than the nearest packet (~21 ms), followed by `asetpts=PTS-STARTPTS` (unless `copy_ts`) so the stream starts at zero; the sink passes every encoder packet of that stream through, including the codec's negative-PTS priming packet, so the output carries the same edit list FFmpeg writes. Stream-copy audio remains packet-accurate. |
 

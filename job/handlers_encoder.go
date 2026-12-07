@@ -520,12 +520,12 @@ func (r *graphRunner) createEncoder(dag *graph.Graph, node *graph.Node) (*av.Enc
 	case graph.PortAudio:
 		opts.SampleFmt = si.SampleFmt
 		opts.SampleRate = si.SampleRate
+		// The encoder is opened for the audio that reaches it, as in
+		// fftools/ffmpeg_enc.c (enc_open). What the node asks for (ar, ac,
+		// channel_layout, sample_fmt) is applied by the adapter in front of
+		// it (spliceAudioAdaptersForEncoders), which converts the audio.
 		opts.Channels = si.Channels
-		if v := paramString(node.Params, "channel_layout"); v != "" {
-			if n := audioLayoutChannels(v); n > 0 {
-				opts.Channels = n
-			}
-		}
+		opts.ChannelLayout = si.ChannelLayout
 	}
 
 	// Allow explicit param overrides.
@@ -673,6 +673,13 @@ func (r *graphRunner) createEncoder(dag *graph.Graph, node *graph.Node) (*av.Enc
 	if err != nil {
 		return nil, err
 	}
+	// An encoder with a fixed frame size is given frames of that size by the
+	// filter graph in front of it, as the ffmpeg program's scheduler does.
+	if n := enc.FrameSize(); n > 0 {
+		if fg := r.upstreamFilterGraph(dag, node); fg != nil {
+			fg.SetOutputFrameSize(edgeFilterPad(node.Inbound[0]), n)
+		}
+	}
 	// Store the options for potential first-frame reopen (anamorphic sources
 	// may report display width in AVCodecParameters; the real coded dimensions
 	// are only known from the first decoded frame).
@@ -699,6 +706,10 @@ var encoderReservedParams = map[string]bool{
 	"threads":           true,
 	"thread_type":       true,
 	"channel_layout":    true,
+	"ch_layout":         true,
+	"ac":                true,
+	"ar":                true,
+	"sample_fmt":        true,
 	"multi_input_audio": true,
 	"audio_inputs":      true,
 }

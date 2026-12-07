@@ -444,6 +444,14 @@ Checked against an `ffmpeg` 8.1 program on 16-bit PCM in `3.0`, in
 `5.1(side)` and with no layout: with the frame's layout name, 16 kHz stereo
 and mono output is byte-identical to `-ac 2` and `-ac 1`.
 
+**Encoders.** `av.EncoderOptions.ChannelLayout` opens an encoder in a named
+layout; without it the layout is the default for `Channels`.
+`av.EncoderChannelLayouts(name)` lists the layouts an encoder accepts, in
+its own order (nil when it takes any), and `av.ChannelLayoutChannels(name)`
+gives a layout name's channel count. An encoder with a fixed frame size
+reports it as `EncoderContext.FrameSize()`; `FilterGraph.SetOutputFrameSize`
+makes a filter graph give frames of that size.
+
 ### Mix levels from the stream
 
 When the output has fewer channels, libswresample mixes the centre and

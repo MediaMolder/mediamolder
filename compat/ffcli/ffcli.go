@@ -1208,6 +1208,17 @@ func (p *parser) parse() (*job.Config, error) {
 				p.pendingFileOpts = make(map[string]any)
 			}
 			p.pendingFileOpts["ac"] = p.next()
+		case arg == "-channel_layout" || arg == "-ch_layout":
+			// `-channel_layout NAME` (alias `-ch_layout`) is per-file;
+			// on an output it is the encoder's channel layout
+			// (fftools/ffmpeg_opt.c, audio_ch_layouts). Latch.
+			if !p.hasMore() {
+				return nil, fmt.Errorf("%s requires an argument", arg)
+			}
+			if p.pendingFileOpts == nil {
+				p.pendingFileOpts = make(map[string]any)
+			}
+			p.pendingFileOpts["channel_layout"] = p.next()
 		case arg == "-t" || arg == "-ss" || arg == "-to":
 			if !p.hasMore() {
 				return nil, fmt.Errorf("%s requires an argument", arg)

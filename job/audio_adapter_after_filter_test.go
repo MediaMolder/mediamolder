@@ -11,11 +11,11 @@ import (
 )
 
 // TestSpliceAudioAdapters_FilterUpstreamOfEncoder verifies that
-// spliceAudioAdaptersForEncoders inserts the aformat+asetnsamples chain even
-// when the immediate upstream node is a user-placed filter (e.g. amerge).
+// spliceAudioAdaptersForEncoders inserts the aformat adapter even when the
+// immediate upstream node is a user-placed filter (e.g. amerge).
 // Regression test for the bug where any filter upstream suppressed the adapter,
-// causing format/frame-size mismatches for codecs like AAC that require fltp
-// at exactly 1024 samples/frame.
+// causing format mismatches for codecs like AAC that require fltp. (The
+// frame size AAC needs is set on the adapter when the encoder is opened.)
 func TestSpliceAudioAdapters_FilterUpstreamOfEncoder(t *testing.T) {
 	def := &graph.Def{
 		Nodes: []graph.NodeDef{
@@ -43,11 +43,8 @@ func TestSpliceAudioAdapters_FilterUpstreamOfEncoder(t *testing.T) {
 	if adapterNode == nil {
 		t.Fatal("expected __aspl__ adapter node between amerge and aac encoder, none found")
 	}
-	if !strings.Contains(adapterNode.Filter, "aformat") {
-		t.Errorf("adapter spec %q missing aformat", adapterNode.Filter)
-	}
-	if !strings.Contains(adapterNode.Filter, "asetnsamples") {
-		t.Errorf("adapter spec %q missing asetnsamples (required for aac)", adapterNode.Filter)
+	if !strings.Contains(adapterNode.Filter, "aformat=sample_fmts=fltp") {
+		t.Errorf("adapter spec %q missing aformat=sample_fmts=fltp (required for aac)", adapterNode.Filter)
 	}
 
 	// The encoder's inbound edge should now come from the adapter, not amerge.
@@ -68,7 +65,7 @@ func TestSpliceAudioAdapters_SyntheticAdapterNotDoubled(t *testing.T) {
 	existingAdapter := graph.NodeDef{
 		ID:     "__aspl__enc_3",
 		Type:   "filter",
-		Filter: "aformat=sample_fmts=fltp,asetnsamples=n=1024:p=0",
+		Filter: "aformat=sample_fmts=fltp",
 	}
 	def := &graph.Def{
 		Nodes: []graph.NodeDef{

@@ -5,8 +5,10 @@ package job
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/MediaMolder/MediaMolder/av"
 	"github.com/MediaMolder/MediaMolder/graph"
 )
 
@@ -133,35 +135,75 @@ func configToGraphDef(cfg *Config) *graph.Def {
 	return def
 }
 
-// audioEncoderRequirement describes the sample format and per-frame
-// sample count a fixed-frame-size audio encoder requires on its input.
-// Used by spliceAudioAdaptersForEncoders to insert an aformat +
-// asetnsamples chain in front of the encoder when the upstream is a
-// raw decoder (no user-supplied filter chain).
-type audioEncoderRequirement struct {
-	sampleFmt  string // libavfilter sample-fmt name (e.g. "fltp", "s16")
-	frameSize  int    // exact samples per frame the encoder demands
-	hasFrameSz bool   // whether frameSize must be enforced (some codecs accept variable n)
+// audioEncoderFormatSpec returns the aformat filter that conforms audio to
+// what an encoder node asks for and what its encoder accepts, or "" when
+// there is nothing to conform to. It ports choose_sample_fmts,
+// choose_sample_rates and choose_channel_layouts in fftools/ffmpeg_filter.c:
+// for the sample format, the sample rate and the channel layout in turn, a
+// value the node asks for (sample_fmt, ar, ac / channel_layout) is the only
+// one offered; otherwise the encoder's own list of supported values is
+// offered, when it has one, and libavfilter picks the closest to the input.
+func audioEncoderFormatSpec(codec string, params map[string]any) string {
+	var args []string
+	if v := paramString(params, "sample_fmt"); v != "" {
+		args = append(args, "sample_fmts="+v)
+	} else if fmts := av.EncoderSampleFmts(codec); len(fmts) > 0 {
+		names := make([]string, 0, len(fmts))
+		for _, f := range fmts {
+			names = append(names, av.SampleFmtName(f))
+		}
+		args = append(args, "sample_fmts="+strings.Join(names, "|"))
+	}
+	if v := paramInt(params, "ar"); v > 0 {
+		args = append(args, "sample_rates="+strconv.Itoa(v))
+	} else if rates := av.EncoderSampleRates(codec); len(rates) > 0 {
+		names := make([]string, 0, len(rates))
+		for _, r := range rates {
+			names = append(names, strconv.Itoa(r))
+		}
+		args = append(args, "sample_rates="+strings.Join(names, "|"))
+	}
+	if v := audioEncoderChannelLayout(codec, params); v != "" {
+		args = append(args, "channel_layouts="+v)
+	} else if layouts := av.EncoderChannelLayouts(codec); len(layouts) > 0 {
+		args = append(args, "channel_layouts="+strings.Join(layouts, "|"))
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	return "aformat=" + strings.Join(args, ":")
 }
 
-// audioEncoderRequirements lists encoders for which the runtime knows
-// the required sample format and (when fixed) frame size. Codecs not
-// listed here get no auto-adapter; users can still wire an aformat /
-// asetnsamples chain by hand if they need one.
-var audioEncoderRequirements = map[string]audioEncoderRequirement{
-	"aac":        {sampleFmt: "fltp", frameSize: 1024, hasFrameSz: true},
-	"libfdk_aac": {sampleFmt: "s16", frameSize: 1024, hasFrameSz: true},
-	"libmp3lame": {sampleFmt: "fltp", frameSize: 1152, hasFrameSz: true},
-	"libopus":    {sampleFmt: "flt", frameSize: 960, hasFrameSz: true},
-	"libvorbis":  {sampleFmt: "fltp"}, // variable frame size
-	"flac":       {sampleFmt: "s16"},  // variable frame size
-	"pcm_s16le":  {sampleFmt: "s16"},
-	"pcm_s16be":  {sampleFmt: "s16"},
-	"pcm_s24le":  {sampleFmt: "s32"},
-	"pcm_s32le":  {sampleFmt: "s32"},
-	"pcm_f32le":  {sampleFmt: "flt"},
-	"ac3":        {sampleFmt: "fltp", frameSize: 1536, hasFrameSz: true},
-	"eac3":       {sampleFmt: "fltp", frameSize: 1536, hasFrameSz: true},
+// audioEncoderChannelLayout returns the channel layout an encoder node asks
+// for, or "" when it asks for none. A layout name (channel_layout, or
+// ch_layout as libavcodec spells it) wins over a channel count (ac), as in
+// fftools/ffmpeg_mux_init.c (new_stream_audio). A count, or a name that is
+// only a count such as "6C", is resolved as set_channel_layout in
+// fftools/ffmpeg_filter.c does: the first layout with that many channels in
+// the encoder's supported list, else libavutil's default for the count.
+func audioEncoderChannelLayout(codec string, params map[string]any) string {
+	channels := paramInt(params, "ac")
+	layout := paramString(params, "channel_layout")
+	if layout == "" {
+		layout = paramString(params, "ch_layout")
+	}
+	if layout != "" {
+		n, positions, err := av.ChannelLayoutChannels(layout)
+		if err != nil || positions {
+			// A name libavutil does not know is left for aformat to refuse.
+			return layout
+		}
+		channels = n
+	}
+	if channels <= 0 {
+		return ""
+	}
+	for _, l := range av.EncoderChannelLayouts(codec) {
+		if n, _, err := av.ChannelLayoutChannels(l); err == nil && n == channels {
+			return l
+		}
+	}
+	return av.DefaultChannelLayoutName(channels)
 }
 
 // spliceAudioMergeForMultiInputEncoders inserts a synthetic amerge filter
@@ -292,17 +334,18 @@ func spliceAudioMergeForMultiInputEncoders(def *graph.Def) {
 	def.Edges = append(def.Edges, addedEdges...)
 }
 
-// spliceAudioAdaptersForEncoders rewrites edges that feed an audio
-// encoder directly from a source / decoder, inserting a synthetic
-// libavfilter node that conforms the stream to the encoder's sample
-// format and (when fixed) per-frame sample count.
+// spliceAudioAdaptersForEncoders rewrites every edge that feeds an audio
+// encoder, inserting a synthetic libavfilter node that conforms the stream
+// to what the encoder node asks for (sample_fmt, ar, ac, channel_layout) and
+// to what its encoder accepts. See audioEncoderFormatSpec.
 //
-// This makes the common "input → AAC encoder → output" topology work
-// even when the source's audio doesn't already match the encoder
-// (e.g. an MP3-in-AVI track that delivers 1152-sample s16p frames to
-// the native AAC encoder which requires 1024-sample fltp frames). An
-// existing filter / processor upstream is left alone — the user is
-// assumed to have set up the conversion deliberately.
+// The ffmpeg program ends every audio filter graph the same way
+// (configure_output_audio_filter in fftools/ffmpeg_filter.c), which is what
+// makes `-ar` and `-ac` convert the audio and lets, say, a 5.1 source reach
+// an encoder that only takes stereo. The adapter is inserted after a filter
+// the user placed too: such a filter does not promise what the encoder
+// needs. The size of the frames the encoder is given is set when the encoder
+// is opened (createEncoder), not here.
 //
 // Synthetic filter nodes use the "__aspl__" prefix to avoid colliding
 // with user-supplied node IDs.
@@ -329,31 +372,19 @@ func spliceAudioAdaptersForEncoders(def *graph.Def) {
 			continue
 		}
 		codec, _ := dstNode.Params["codec"].(string)
-		req, known := audioEncoderRequirements[codec]
-		if !known {
+		spec := audioEncoderFormatSpec(codec, dstNode.Params)
+		if spec == "" {
 			continue
 		}
 		// Skip only if the immediate upstream is a synthetic adapter
 		// already inserted by this pass or by spliceAudioSyncForOutputs
 		// (IDs start with "__aspl__" or "__async__").
-		// Do NOT skip for arbitrary user-placed filters (e.g. amerge,
-		// aresample, loudnorm): they do not guarantee the sample format
-		// or frame size the encoder requires, so the adapter must still
-		// be inserted.
 		if srcNode, ok := nodeByID[head(e.From)]; ok {
-			// A go_processor audio source (e.g. sequence_editor, which emits
-			// planar-float at the sequence sample rate) is NOT skipped: it
-			// does not guarantee the encoder's required sample format or
-			// frame size, so the adapter must run.
 			if srcNode.Type == "filter" &&
 				(strings.HasPrefix(head(e.From), "__aspl__") ||
 					strings.HasPrefix(head(e.From), "__async__")) {
 				continue
 			}
-		}
-		spec := "aformat=sample_fmts=" + req.sampleFmt
-		if req.hasFrameSz {
-			spec += fmt.Sprintf(",asetnsamples=n=%d:p=0", req.frameSize)
 		}
 		filtID := fmt.Sprintf("__aspl__%s_%d", dstNode.ID, i)
 		filtNode := graph.NodeDef{
@@ -364,7 +395,7 @@ func spliceAudioAdaptersForEncoders(def *graph.Def) {
 				Generated: &graph.GeneratedNode{
 					By:     "spliceAudioAdaptersForEncoders",
 					From:   dstNode.ID,
-					Reason: "audio sample-fmt + frame-size adapter for encoder " + codec,
+					Reason: "audio format adapter for encoder " + codec,
 				},
 			},
 		}

@@ -505,6 +505,12 @@ single filter node — it does not bridge across nodes.
 | Sample rate mismatch | `aresample=48000` | `-af aresample=` |
 | Channel layout mismatch (5.1 → stereo) | `aformat=channel_layouts=stereo` or `pan=` | `-ac 2` |
 
+An audio encoder is conformed to automatically: the sample format, rate and
+layout it accepts, and any `sample_fmt`, `ar`, `ac` or `channel_layout` set
+on it, are applied by an `aformat` node the runtime places in front of it.
+Insert one of the filters above when you want the conversion somewhere else
+in the graph, or done another way (`pan=` with your own gains).
+
 **Subtitle:** Usually wired `source → copy → output`, or burned into video via
 the `subtitles=` / `ass=` *video* filter (it takes a video edge in and out,
 reading the subtitle file out-of-band).
