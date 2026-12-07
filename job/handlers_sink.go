@@ -53,6 +53,31 @@ func shiftPTSus(pkt *av.Packet, deltaUS int64, tb [2]int) {
 	}
 }
 
+// encoderPrimingPTS returns the PTS, in the encoder's time base, of the
+// earliest packet an audio encoder's delay accounts for when the audio it
+// is given starts at zero: minus its initial padding. 0 for an encoder with
+// no delay and for one that is not audio.
+func encoderPrimingPTS(enc *av.EncoderContext) int64 {
+	pad, rate, tb := int64(enc.InitialPadding()), int64(enc.SampleRate()), enc.TimeBase()
+	if pad <= 0 || rate <= 0 || tb[0] <= 0 || tb[1] <= 0 {
+		return 0
+	}
+	// Samples to time-base units, rounded away from zero so a packet on
+	// the boundary is kept. The audio time base is 1/rate, which is exact.
+	num, den := pad*int64(tb[1]), rate*int64(tb[0])
+	return -((num + den - 1) / den)
+}
+
+// isEncoderPriming reports whether a packet of channel i with a negative
+// PTS (srcPTS, in the encoder's time base) is within the encoder's own
+// delay of zero, and so carries audio from zero on.
+func (w *sinkWriter) isEncoderPriming(i int, srcPTS int64) bool {
+	if i >= len(w.sink.primingPTS) || w.sink.primingPTS[i] == 0 {
+		return false
+	}
+	return srcPTS != math.MinInt64 && srcPTS >= w.sink.primingPTS[i]
+}
+
 // internalTrimChannels reports, per inbound channel, whether the stream
 // was trimmed upstream by a spliced atrim: an encoder fed (through any
 // adapter chain) by a node whose ID carries the "__atrim__" prefix.
@@ -228,6 +253,8 @@ func (w *sinkWriter) processOne(i int, pkt *av.Packet, dstTB [2]int, rs *sinkRes
 		return false, false, nil
 	}
 	pkt.SetStreamIndex(i)
+	// The PTS as the encoder gave it, before the rescale rounds it.
+	srcPTS := pkt.PTS()
 	if rs != nil {
 		pkt.Rescale(rs.srcTB, rs.dstTB)
 	}
@@ -266,7 +293,19 @@ func (w *sinkWriter) processOne(i int, pkt *av.Packet, dstTB [2]int, rs *sinkRes
 		// duration mismatches. Mirrors of_streamcopy's ts_copy_start=0 guard
 		// in fftools/ffmpeg_mux.c: when !copy_ts the ts_copy_start defaults to
 		// 0 and packets with pts < 0 are silently dropped.
-		if !w.sink.copyTS && w.startUS == int64(av.NoPTSValue) && hasPTS && ptsUS < 0 {
+		//
+		// That guard is for copied packets: fftools/ffmpeg_mux.c runs
+		// of_streamcopy only for a stream with no encoder
+		// (mux_packet_filter) and writes every packet an encoder gives.
+		// Here the cut also stands in for the trim filter the program
+		// puts after an input-side -ss, so it stays for encoded streams
+		// too, but it must cut audio from before zero, not the encoder's
+		// own delay: an audio encoder stamps its first packets down to
+		// minus its initial padding (-1024 for AAC) for audio that starts
+		// at zero. Dropping those lost the start of the stream and the
+		// packet the muxer reads the delay from.
+		if !w.sink.copyTS && w.startUS == int64(av.NoPTSValue) && hasPTS && ptsUS < 0 &&
+			!w.isEncoderPriming(i, srcPTS) {
 			return false, false, nil
 		}
 
@@ -1143,6 +1182,7 @@ func (r *graphRunner) openSink(_ *graph.Graph, node *graph.Node) (*sinkResources
 	}
 
 	rescales := make([]*sinkRescale, len(node.Inbound))
+	primingPTS := make([]int64, len(node.Inbound))
 
 	// streamsByType records, for each media-type letter ("v"/"a"/"s"/
 	// "d"), the absolute output stream indices of the streams of that
@@ -1207,6 +1247,7 @@ func (r *graphRunner) openSink(_ *graph.Graph, node *graph.Node) (*sinkResources
 			// packets (whose PTS is in encoder TB) misinterpreted by the
 			// muxer in the new TB. We rescale per-packet to compensate.
 			rescales[i] = &sinkRescale{srcTB: enc.TimeBase(), dstTB: muxer.StreamTimeBase(outIdx)}
+			primingPTS[i] = encoderPrimingPTS(enc)
 		case graph.KindCopy, graph.KindSmartCopy:
 			// smartcopy registers like copy: the output stream is wired
 			// from the source codecpar, then adjusted by the node's plan
@@ -1556,6 +1597,7 @@ func (r *graphRunner) openSink(_ *graph.Graph, node *graph.Node) (*sinkResources
 		muxer:          muxer,
 		cfg:            *out,
 		streamRescale:  rescales,
+		primingPTS:     primingPTS,
 		streamBSF:      streamBSF,
 		timing:         outTiming,
 		copyTS:         r.cfg != nil && r.cfg.CopyTS,
