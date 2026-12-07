@@ -55,7 +55,7 @@ package av
 //     if (layout_name && *layout_name) {
 //         ret = av_channel_layout_from_string(&layout, layout_name);
 //         if (ret < 0) return ret;
-//         if (nb_channels > 0 && layout.nb_channels != nb_channels) {
+//         if (nb_channels != 0 && layout.nb_channels != nb_channels) {
 //             av_channel_layout_uninit(&layout);
 //             return AVERROR(EINVAL);
 //         }

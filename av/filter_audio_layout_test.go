@@ -101,6 +101,7 @@ func TestAudioFilterGraph_ChannelLayoutErrors(t *testing.T) {
 	for name, cfg := range map[string]AudioFilterGraphConfig{
 		"unknown name":          {Channels: 6, ChannelLayout: "nonsense"},
 		"name and count differ": {Channels: 2, ChannelLayout: "5.1(side)"},
+		"negative count":        {Channels: -1, ChannelLayout: "5.1(side)"},
 	} {
 		cfg.SampleFmt, cfg.SampleRate, cfg.FilterSpec = SampleFmtFLTP, layoutTestRate, "anull"
 		if fg, err := NewAudioFilterGraph(cfg); err == nil {
