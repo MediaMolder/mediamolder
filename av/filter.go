@@ -7,6 +7,9 @@ package av
 // #include "libavfilter/buffersrc.h"
 // #include "libavfilter/buffersink.h"
 // #include "libavutil/channel_layout.h"
+// #include "libavutil/downmix_info.h"
+// #include "libavutil/frame.h"
+// #include "libavutil/mem.h"
 // #include "libavutil/opt.h"
 // #include "libavutil/rational.h"
 // #include "libavcodec/avcodec.h"
@@ -83,6 +86,50 @@ package av
 //     if (n < 0 || n >= buf_size) return AVERROR(EINVAL);
 //     return 0;
 // }
+// // Gives an abuffer source the downmix information of the frames it will be
+// // fed. A filter reads it from its input link when the graph is configured,
+// // not from the frames: aresample sets its mix levels from it
+// // (config_output in libavfilter/af_aresample.c). The ffmpeg program passes
+// // it the same way, as AVBufferSrcParameters.side_data
+// // (configure_input_audio_filter in fftools/ffmpeg_filter.c).
+// static int mm_buffersrc_set_downmix(AVFilterContext *src, int type,
+//                                     double clev, double clev_ltrt,
+//                                     double slev, double slev_ltrt, double lfe) {
+//     AVBufferSrcParameters *par = av_buffersrc_parameters_alloc();
+//     AVFrameSideData *sd;
+//     AVDownmixInfo *di;
+//     int ret;
+//     if (!par) return AVERROR(ENOMEM);
+//     sd = av_frame_side_data_new(&par->side_data, &par->nb_side_data,
+//                                 AV_FRAME_DATA_DOWNMIX_INFO, sizeof(*di), 0);
+//     if (!sd) {
+//         av_free(par);
+//         return AVERROR(ENOMEM);
+//     }
+//     di = (AVDownmixInfo *)sd->data;
+//     di->preferred_downmix_type  = (enum AVDownmixType)type;
+//     di->center_mix_level        = clev;
+//     di->center_mix_level_ltrt   = clev_ltrt;
+//     di->surround_mix_level      = slev;
+//     di->surround_mix_level_ltrt = slev_ltrt;
+//     di->lfe_mix_level           = lfe;
+//     ret = av_buffersrc_parameters_set(src, par);
+//     av_frame_side_data_free(&par->side_data, &par->nb_side_data);
+//     av_free(par);
+//     return ret;
+// }
+// // The downmix information on a sink's input link: what the graph says the
+// // frames it gives carry. A filter passes its input link's on to its output
+// // link unless it removes it (ff_filter_config_links in
+// // libavfilter/avfilter.c), whether or not it copies it to its frames.
+// static int mm_sink_downmix(const AVFilterContext *sink, AVDownmixInfo *out) {
+//     int n = 0;
+//     const AVFrameSideData *const *sd = av_buffersink_get_side_data(sink, &n);
+//     const AVFrameSideData *e = av_frame_side_data_get_c(sd, n, AV_FRAME_DATA_DOWNMIX_INFO);
+//     if (!e || !e->data || e->size < sizeof(*out)) return 0;
+//     *out = *(const AVDownmixInfo *)e->data;
+//     return 1;
+// }
 // static int mm_sink_layout_describe(AVFilterContext *sink, char *buf, int n) {
 //     AVChannelLayout l = {0};
 //     int ret = av_buffersink_get_ch_layout(sink, &l);
@@ -95,6 +142,7 @@ import "C"
 
 import (
 	"fmt"
+	"sync"
 	"unsafe"
 )
 
@@ -102,12 +150,36 @@ import (
 // Simple (1-in / 1-out) graphs are created with NewVideoFilterGraph or
 // NewAudioFilterGraph. Complex (N-in / M-out) graphs use NewComplexFilterGraph.
 type FilterGraph struct {
+	// mu guards graph and tctx for the calls that may come from another
+	// goroutine than the one filtering (ThreadCount, ThreadsBusy,
+	// SendCommand), because SyncDownmixInfo replaces both.
+	mu sync.RWMutex
+
 	graph     *C.AVFilterGraph
 	bufSrcs   []*C.AVFilterContext // one per input pad
 	bufSinks  []*C.AVFilterContext // one per output pad
 	mediaType MediaType
 	tctx      *C.mm_filter_tctx_t // nil when execute not available
+
+	// audioIn says which input pads are audio, and downmix holds the
+	// downmix information each was set up with (nil for none).
+	audioIn []bool
+	downmix []*DownmixInfo
+	// outDownmix holds, for each sink, the downmix information the graph
+	// says its output carries (nil for none). Read when first asked for.
+	outDownmix     []*DownmixInfo
+	outDownmixRead bool
+	// rebuild makes a new graph from the configuration this one was made
+	// from, with the given downmix information for each input. nil for a
+	// graph with no audio input.
+	rebuild func(downmix []*DownmixInfo) (*FilterGraph, error)
+	// commands are the commands sent to the graph, the last argument for
+	// each target and command, in the order first sent. They are sent again
+	// to a graph that replaces this one.
+	commands []filterCommand
 }
+
+type filterCommand struct{ target, cmd, arg string }
 
 // VideoFilterGraphConfig carries the parameters needed to build a video filter graph.
 type VideoFilterGraphConfig struct {
@@ -136,8 +208,14 @@ type AudioFilterGraphConfig struct {
 	// other layout. With a name, Channels may be 0; if both are given they
 	// must agree.
 	ChannelLayout string
-	FilterSpec    string // e.g. "aresample=44100"
-	Threads       int    // 0 = libavfilter default; otherwise written to graph->nb_threads (Wave 7 #38)
+	// DownmixInfo is the downmix information of the frames the graph will
+	// be fed (Frame.DownmixInfo), or nil for none. A filter that mixes
+	// channels down, aresample included when libavfilter inserts it, takes
+	// its mix levels from this and not from the frames. It is rarely known
+	// before the first frame: see FilterGraph.SyncDownmixInfo.
+	DownmixInfo *DownmixInfo
+	FilterSpec  string // e.g. "aresample=44100"
+	Threads     int    // 0 = libavfilter default; otherwise written to graph->nb_threads (Wave 7 #38)
 }
 
 // NewVideoFilterGraph creates a video filter graph with a single filter chain.
@@ -238,6 +316,8 @@ func NewVideoFilterGraph(cfg VideoFilterGraphConfig) (*FilterGraph, error) {
 
 // Close frees the filter graph.
 func (fg *FilterGraph) Close() error {
+	fg.mu.Lock()
+	defer fg.mu.Unlock()
 	if fg.graph != nil {
 		C.mm_filter_tctx_free(fg.graph, fg.tctx)
 		fg.tctx = nil
@@ -414,6 +494,27 @@ func (fg *FilterGraph) OutputTimeBase(idx int) (int, int) {
 // volume, etc.) without rebuilding the graph.
 // target is the filter instance name, cmd is the command, and arg is its argument.
 func (fg *FilterGraph) SendCommand(target, cmd, arg string) error {
+	// The write lock: the command is recorded, and a replacement graph must
+	// not be swapped in between sending and recording.
+	fg.mu.Lock()
+	defer fg.mu.Unlock()
+	if fg.graph == nil {
+		return fmt.Errorf("send command %q to filter %q: the filter graph is closed", cmd, target)
+	}
+	if err := sendFilterCommand(fg.graph, target, cmd, arg); err != nil {
+		return err
+	}
+	for i := range fg.commands {
+		if fg.commands[i].target == target && fg.commands[i].cmd == cmd {
+			fg.commands[i].arg = arg
+			return nil
+		}
+	}
+	fg.commands = append(fg.commands, filterCommand{target, cmd, arg})
+	return nil
+}
+
+func sendFilterCommand(graph *C.AVFilterGraph, target, cmd, arg string) error {
 	cTarget := C.CString(target)
 	defer C.free(unsafe.Pointer(cTarget))
 	cCmd := C.CString(cmd)
@@ -422,11 +523,220 @@ func (fg *FilterGraph) SendCommand(target, cmd, arg string) error {
 	defer C.free(unsafe.Pointer(cArg))
 
 	var resBuf [1024]C.char
-	ret := C.avfilter_graph_send_command(fg.graph, cTarget, cCmd, cArg,
+	ret := C.avfilter_graph_send_command(graph, cTarget, cCmd, cArg,
 		&resBuf[0], 1024, 0)
 	if ret < 0 {
 		return fmt.Errorf("send command %q to filter %q: %w", cmd, target, newErr(ret))
 	}
+	return nil
+}
+
+// setSrcDownmix gives an abuffer source downmix information; nil is none.
+func setSrcDownmix(src *C.AVFilterContext, d *DownmixInfo) error {
+	if d == nil {
+		return nil
+	}
+	ret := C.mm_buffersrc_set_downmix(src, C.int(d.PreferredType),
+		C.double(d.CenterMixLevel), C.double(d.CenterMixLevelLtRt),
+		C.double(d.SurroundMixLevel), C.double(d.SurroundMixLevelLtRt),
+		C.double(d.LFEMixLevel))
+	if ret < 0 {
+		return fmt.Errorf("audio source: downmix information: %w", newErr(ret))
+	}
+	return nil
+}
+
+func copyDownmix(d *DownmixInfo) *DownmixInfo {
+	if d == nil {
+		return nil
+	}
+	c := *d
+	return &c
+}
+
+func sameDownmix(a, b *DownmixInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// padDownmix returns, for each pad, whether it is audio and the downmix
+// information it was given.
+func padDownmix(pads []FilterPadConfig) ([]bool, []*DownmixInfo) {
+	audio := make([]bool, len(pads))
+	downmix := make([]*DownmixInfo, len(pads))
+	for i, p := range pads {
+		audio[i] = p.MediaType == MediaTypeAudio
+		if audio[i] {
+			downmix[i] = copyDownmix(p.DownmixInfo)
+		}
+	}
+	return audio, downmix
+}
+
+func padsWithDownmix(pads []FilterPadConfig, downmix []*DownmixInfo) []FilterPadConfig {
+	out := append([]FilterPadConfig(nil), pads...)
+	for i := range out {
+		out[i].DownmixInfo = downmix[i]
+	}
+	return out
+}
+
+// OutputDownmixInfo returns the downmix information the graph says the
+// frames from sink idx carry: an input's, passed along by the filters
+// between. The second result is false when there is none, which is the
+// usual case, and after a filter that mixes the channels down.
+func (fg *FilterGraph) OutputDownmixInfo(idx int) (DownmixInfo, bool) {
+	if !fg.outDownmixRead {
+		fg.outDownmix = make([]*DownmixInfo, len(fg.bufSinks))
+		// A graph whose inputs have none has none to pass along.
+		some := false
+		for _, d := range fg.downmix {
+			some = some || d != nil
+		}
+		for i, sink := range fg.bufSinks {
+			var di C.AVDownmixInfo
+			if some && C.mm_sink_downmix(sink, &di) != 0 {
+				fg.outDownmix[i] = &DownmixInfo{
+					PreferredType:        DownmixType(di.preferred_downmix_type),
+					CenterMixLevel:       float64(di.center_mix_level),
+					CenterMixLevelLtRt:   float64(di.center_mix_level_ltrt),
+					SurroundMixLevel:     float64(di.surround_mix_level),
+					SurroundMixLevelLtRt: float64(di.surround_mix_level_ltrt),
+					LFEMixLevel:          float64(di.lfe_mix_level),
+				}
+			}
+		}
+		fg.outDownmixRead = true
+	}
+	if idx < 0 || idx >= len(fg.outDownmix) || fg.outDownmix[idx] == nil {
+		return DownmixInfo{}, false
+	}
+	return *fg.outDownmix[idx], true
+}
+
+// StampDownmixInfo puts the downmix information of sink idx on a frame
+// pulled from it, if the frame carries none. Some filters make their output
+// frames without their input's properties (amix, loudnorm), so the
+// information stops at them although the graph still says the stream has
+// it. A graph fed these frames then finds it with SyncDownmixInfo, as a
+// later filter in one libavfilter graph finds it on its link.
+func (fg *FilterGraph) StampDownmixInfo(idx int, f *Frame) error {
+	di, ok := fg.OutputDownmixInfo(idx)
+	if !ok || f == nil {
+		return nil
+	}
+	if _, has := f.DownmixInfo(); has {
+		return nil
+	}
+	return f.SetDownmixInfo(di)
+}
+
+// IsAudioInput reports whether input idx is an audio pad.
+func (fg *FilterGraph) IsAudioInput(idx int) bool {
+	return idx >= 0 && idx < len(fg.audioIn) && fg.audioIn[idx]
+}
+
+// InputDownmixInfo returns the downmix information input idx was set up
+// with. The second result is false when it has none.
+func (fg *FilterGraph) InputDownmixInfo(idx int) (DownmixInfo, bool) {
+	if idx < 0 || idx >= len(fg.downmix) || fg.downmix[idx] == nil {
+		return DownmixInfo{}, false
+	}
+	return *fg.downmix[idx], true
+}
+
+// SyncDownmixInfoAt is SyncDownmixInfo for one input: f is the frame about
+// to be pushed to input idx.
+func (fg *FilterGraph) SyncDownmixInfoAt(idx int, f *Frame) (bool, error) {
+	if idx < 0 || idx >= len(fg.audioIn) || !fg.audioIn[idx] || f == nil {
+		return false, nil
+	}
+	var want *DownmixInfo
+	if di, ok := f.DownmixInfo(); ok {
+		want = &di
+	}
+	if sameDownmix(fg.downmix[idx], want) {
+		return false, nil
+	}
+	downmix := append([]*DownmixInfo(nil), fg.downmix...)
+	downmix[idx] = want
+	return true, fg.replace(downmix)
+}
+
+// SyncDownmixInfo sets the graph up again when a frame carries downmix
+// information other than what its input was set up with, and reports
+// whether it did. frames[i] is the frame about to be pushed to input i; nil
+// leaves that input as it is. Call it before pushing.
+//
+// The mix levels of a stream reach a filter through the graph's
+// configuration, and a decoder only gives them with its frames, so a graph
+// made before the first frame cannot have them. The ffmpeg program sets its
+// filters up from the first frame and again when the information changes
+// ("downmix medatata changed" in fftools/ffmpeg_filter.c); this does the
+// same. It costs nothing for a frame whose information is what the input
+// already has, which is every frame of most streams.
+//
+// The new graph is made from the configuration the old one was made from,
+// so its outputs have the same formats. Frames the old graph still held are
+// dropped with it, and its filters start from their initial state, as in
+// the program: pull what is ready, and for a graph with several inputs call
+// this before the first push to any of them. Commands sent with SendCommand
+// are sent again. If the new graph cannot be made, the old one is kept and
+// the error returned.
+func (fg *FilterGraph) SyncDownmixInfo(frames []*Frame) (bool, error) {
+	var downmix []*DownmixInfo
+	for i, f := range frames {
+		if i >= len(fg.audioIn) || !fg.audioIn[i] || f == nil {
+			continue
+		}
+		var want *DownmixInfo
+		if di, ok := f.DownmixInfo(); ok {
+			want = &di
+		}
+		if sameDownmix(fg.downmix[i], want) {
+			continue
+		}
+		if downmix == nil {
+			downmix = append([]*DownmixInfo(nil), fg.downmix...)
+		}
+		downmix[i] = want
+	}
+	if downmix == nil {
+		return false, nil
+	}
+	return true, fg.replace(downmix)
+}
+
+// replace swaps in a graph made with the given downmix information.
+func (fg *FilterGraph) replace(downmix []*DownmixInfo) error {
+	if fg.rebuild == nil {
+		return fmt.Errorf("filter graph cannot be set up again")
+	}
+	next, err := fg.rebuild(downmix)
+	if err != nil {
+		return fmt.Errorf("set up the filter graph again for new downmix information: %w", err)
+	}
+
+	fg.mu.Lock()
+	defer fg.mu.Unlock()
+	for _, c := range fg.commands {
+		if err := sendFilterCommand(next.graph, c.target, c.cmd, c.arg); err != nil {
+			next.Close()
+			return fmt.Errorf("set up the filter graph again for new downmix information: %w", err)
+		}
+	}
+	if fg.graph != nil {
+		C.mm_filter_tctx_free(fg.graph, fg.tctx)
+		C.avfilter_graph_free(&fg.graph)
+	}
+	fg.graph, fg.tctx = next.graph, next.tctx
+	fg.bufSrcs, fg.bufSinks = next.bufSrcs, next.bufSinks
+	fg.downmix = next.downmix
+	fg.outDownmix, fg.outDownmixRead = nil, false
+	// next is now an empty shell: its graph belongs to fg.
+	next.graph, next.tctx, next.bufSrcs, next.bufSinks = nil, nil, nil, nil
 	return nil
 }
 
@@ -488,6 +798,10 @@ func NewAudioFilterGraph(cfg AudioFilterGraphConfig) (*FilterGraph, error) {
 		C.avfilter_graph_free(&graph)
 		return nil, fmt.Errorf("create abuffer source: %w", newErr(ret))
 	}
+	if err := setSrcDownmix(srcCtx, cfg.DownmixInfo); err != nil {
+		C.avfilter_graph_free(&graph)
+		return nil, err
+	}
 
 	var sinkCtx *C.AVFilterContext
 	ret = C.avfilter_graph_create_filter(&sinkCtx, abuffersink,
@@ -537,6 +851,13 @@ func NewAudioFilterGraph(cfg AudioFilterGraphConfig) (*FilterGraph, error) {
 		bufSinks:  []*C.AVFilterContext{sinkCtx},
 		mediaType: MediaTypeAudio,
 		tctx:      C.mm_install_filter_tracker(graph),
+		audioIn:   []bool{true},
+		downmix:   []*DownmixInfo{copyDownmix(cfg.DownmixInfo)},
+		rebuild: func(downmix []*DownmixInfo) (*FilterGraph, error) {
+			c := cfg
+			c.DownmixInfo = downmix[0]
+			return NewAudioFilterGraph(c)
+		},
 	}, nil
 }
 
@@ -564,6 +885,9 @@ type FilterPadConfig struct {
 	// layout of the frames this pad will be fed; empty means the default
 	// for Channels.
 	ChannelLayout string
+	// DownmixInfo is as in AudioFilterGraphConfig: the downmix information
+	// of the frames this pad will be fed, or nil for none.
+	DownmixInfo *DownmixInfo
 }
 
 // FilterOutputConfig describes one output pad of a complex filter graph.
@@ -647,6 +971,12 @@ func NewComplexFilterGraph(cfg ComplexFilterGraphConfig) (*FilterGraph, error) {
 		if ret < 0 {
 			C.avfilter_graph_free(&graph)
 			return nil, fmt.Errorf("create buffer source %q: %w", inp.Label, newErr(ret))
+		}
+		if inp.MediaType == MediaTypeAudio {
+			if err := setSrcDownmix(bufSrcs[i], inp.DownmixInfo); err != nil {
+				C.avfilter_graph_free(&graph)
+				return nil, fmt.Errorf("pad %q: %w", inp.Label, err)
+			}
 		}
 	}
 
@@ -741,12 +1071,24 @@ func NewComplexFilterGraph(cfg ComplexFilterGraphConfig) (*FilterGraph, error) {
 		return nil, fmt.Errorf("avfilter_graph_config: %w", newErr(ret))
 	}
 
+	audioIn, downmix := padDownmix(cfg.Inputs)
+	// Copies: the caller keeps its slices.
+	pads := append([]FilterPadConfig(nil), cfg.Inputs...)
+	outs := append([]FilterOutputConfig(nil), cfg.Outputs...)
 	return &FilterGraph{
 		graph:     graph,
 		bufSrcs:   bufSrcs,
 		bufSinks:  bufSinks,
 		mediaType: cfg.Inputs[0].MediaType,
 		tctx:      C.mm_install_filter_tracker(graph),
+		audioIn:   audioIn,
+		downmix:   downmix,
+		rebuild: func(downmix []*DownmixInfo) (*FilterGraph, error) {
+			c := cfg
+			c.Inputs = padsWithDownmix(pads, downmix)
+			c.Outputs = outs
+			return NewComplexFilterGraph(c)
+		},
 	}, nil
 }
 
@@ -948,6 +1290,12 @@ func NewSinkFilterGraph(cfg SinkFilterGraphConfig) (*FilterGraph, error) {
 			C.avfilter_graph_free(&graph)
 			return nil, fmt.Errorf("create buffer source %q: %w", inp.Label, newErr(ret))
 		}
+		if inp.MediaType == MediaTypeAudio {
+			if err := setSrcDownmix(bufSrcs[i], inp.DownmixInfo); err != nil {
+				C.avfilter_graph_free(&graph)
+				return nil, fmt.Errorf("pad %q: %w", inp.Label, err)
+			}
+		}
 	}
 
 	// --- Build AVFilterInOut linked list for buffersrcs (= currently
@@ -987,17 +1335,37 @@ func NewSinkFilterGraph(cfg SinkFilterGraphConfig) (*FilterGraph, error) {
 		return nil, fmt.Errorf("avfilter_graph_config: %w", newErr(ret))
 	}
 
+	audioIn, downmix := padDownmix(cfg.Inputs)
+	pads := append([]FilterPadConfig(nil), cfg.Inputs...) // the caller keeps its slice
 	return &FilterGraph{
 		graph:     graph,
 		bufSrcs:   bufSrcs,
 		bufSinks:  nil,
 		mediaType: cfg.Inputs[0].MediaType,
+		audioIn:   audioIn,
+		downmix:   downmix,
+		rebuild: func(downmix []*DownmixInfo) (*FilterGraph, error) {
+			c := cfg
+			c.Inputs = padsWithDownmix(pads, downmix)
+			return NewSinkFilterGraph(c)
+		},
 	}, nil
 }
 
 // ThreadCount returns the maximum number of threads for this filter graph
 // (AVFilterGraph.nb_threads). 0 means auto / unset.
-func (fg *FilterGraph) ThreadCount() int { return int(fg.graph.nb_threads) }
+func (fg *FilterGraph) ThreadCount() int {
+	fg.mu.RLock()
+	defer fg.mu.RUnlock()
+	if fg.graph == nil {
+		return 0
+	}
+	return int(fg.graph.nb_threads)
+}
 
 // the execute callback, or -1 if the graph does not use parallel execution.
-func (fg *FilterGraph) ThreadsBusy() int { return int(C.mm_filter_threads_busy(fg.tctx)) }
+func (fg *FilterGraph) ThreadsBusy() int {
+	fg.mu.RLock()
+	defer fg.mu.RUnlock()
+	return int(C.mm_filter_threads_busy(fg.tctx))
+}

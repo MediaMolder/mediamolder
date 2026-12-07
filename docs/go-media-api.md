@@ -478,6 +478,29 @@ Pro Logic II downmixes: with the frame's levels, 16 kHz stereo and mono
 output is byte-identical to `-ac 2` and `-ac 1`. With default levels it
 differs on every one of those clips.
 
+**In a filter graph.** A graph run by MediaMolder does this itself: a
+filter that mixes a stream down uses the stream's levels. An
+`av.FilterGraph` you make yourself takes them at setup, because a filter
+reads them from its input link and not from the frames:
+
+| Call | Does |
+| --- | --- |
+| `AudioFilterGraphConfig.DownmixInfo`, `FilterPadConfig.DownmixInfo` | Give an audio input the downmix information of the frames it will be fed. nil is none. |
+| `fg.SyncDownmixInfoAt(i, frame)` | Before pushing `frame` to input `i`: sets the graph up again if the frame's information is not what the input has, and reports whether it did. |
+| `fg.SyncDownmixInfo(frames)` | The same for the first frame of several inputs in one step. |
+| `fg.OutputDownmixInfo(i)`, `fg.StampDownmixInfo(i, frame)` | The information the graph says an output carries, and a call that puts it on a pulled frame that has none. |
+
+- **Call the sync before every push of an audio frame.** It does nothing
+  when the frame's information is what the input already has.
+- **Setting the graph up again starts its filters afresh.** Frames it still
+  held are dropped, so pull what is ready first, and for a graph with
+  several inputs sync all first frames before pushing any. Commands sent
+  with `SendCommand` are sent again. The `ffmpeg` program sets its filters
+  up again in the same way.
+- **Some filters make frames without their input's properties.** `amix` is
+  one. `StampDownmixInfo` keeps the information on the stream for the next
+  graph.
+
 ### Downmix to float
 
 For float output, set `RematrixMaxval: 1.0` to get the downmix levels the

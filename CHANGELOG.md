@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.FilterGraph`: downmix information.** `DownmixInfo` on
+  `AudioFilterGraphConfig` and `FilterPadConfig` gives an audio input the
+  downmix information of its frames, which is where a filter reads its mix
+  levels from. `SyncDownmixInfo` and `SyncDownmixInfoAt` set a graph up
+  again, in place, for the information a frame carries.
+  `InputDownmixInfo`, `OutputDownmixInfo`, `StampDownmixInfo` and
+  `IsAudioInput` report and pass it on. See
+  [docs/go-media-api.md](docs/go-media-api.md#mix-levels-from-the-stream).
 - **`av`: channel layout of a stream and of a filter graph.**
   `StreamInfo.ChannelLayout` is the name of an audio stream's layout.
   `AudioFilterGraphConfig.ChannelLayout` and `FilterPadConfig.ChannelLayout`
