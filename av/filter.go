@@ -141,6 +141,7 @@ package av
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"unsafe"
@@ -662,7 +663,10 @@ func (fg *FilterGraph) SyncDownmixInfoAt(idx int, f *Frame) (bool, error) {
 	}
 	downmix := append([]*DownmixInfo(nil), fg.downmix...)
 	downmix[idx] = want
-	return true, fg.replace(downmix)
+	if err := fg.replace(downmix); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SyncDownmixInfo sets the graph up again when a frame carries downmix
@@ -684,7 +688,7 @@ func (fg *FilterGraph) SyncDownmixInfoAt(idx int, f *Frame) (bool, error) {
 // the program: pull what is ready, and for a graph with several inputs call
 // this before the first push to any of them. Commands sent with SendCommand
 // are sent again. If the new graph cannot be made, the old one is kept and
-// the error returned.
+// the result is false with the error. A closed graph stays closed.
 func (fg *FilterGraph) SyncDownmixInfo(frames []*Frame) (bool, error) {
 	var downmix []*DownmixInfo
 	for i, f := range frames {
@@ -706,13 +710,24 @@ func (fg *FilterGraph) SyncDownmixInfo(frames []*Frame) (bool, error) {
 	if downmix == nil {
 		return false, nil
 	}
-	return true, fg.replace(downmix)
+	if err := fg.replace(downmix); err != nil {
+		return false, err
+	}
+	return true, nil
 }
+
+var errFilterGraphClosed = errors.New("set up the filter graph again for new downmix information: the filter graph is closed")
 
 // replace swaps in a graph made with the given downmix information.
 func (fg *FilterGraph) replace(downmix []*DownmixInfo) error {
 	if fg.rebuild == nil {
 		return fmt.Errorf("filter graph cannot be set up again")
+	}
+	fg.mu.RLock()
+	closed := fg.graph == nil
+	fg.mu.RUnlock()
+	if closed {
+		return errFilterGraphClosed
 	}
 	next, err := fg.rebuild(downmix)
 	if err != nil {
@@ -721,16 +736,19 @@ func (fg *FilterGraph) replace(downmix []*DownmixInfo) error {
 
 	fg.mu.Lock()
 	defer fg.mu.Unlock()
+	// Closed while the new graph was being made: it must stay closed.
+	if fg.graph == nil {
+		next.Close()
+		return errFilterGraphClosed
+	}
 	for _, c := range fg.commands {
 		if err := sendFilterCommand(next.graph, c.target, c.cmd, c.arg); err != nil {
 			next.Close()
 			return fmt.Errorf("set up the filter graph again for new downmix information: %w", err)
 		}
 	}
-	if fg.graph != nil {
-		C.mm_filter_tctx_free(fg.graph, fg.tctx)
-		C.avfilter_graph_free(&fg.graph)
-	}
+	C.mm_filter_tctx_free(fg.graph, fg.tctx)
+	C.avfilter_graph_free(&fg.graph)
 	fg.graph, fg.tctx = next.graph, next.tctx
 	fg.bufSrcs, fg.bufSinks = next.bufSrcs, next.bufSinks
 	fg.downmix = next.downmix

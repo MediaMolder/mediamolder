@@ -359,3 +359,31 @@ func TestFilterGraph_OutputDownmixInfo(t *testing.T) {
 		t.Error("a frame was stamped by a graph that has no downmix information")
 	}
 }
+
+// A closed graph stays closed: a sync does not make a new one in its place.
+// It reports that nothing was set up, with the error.
+func TestFilterGraph_SyncDownmixInfoAfterClose(t *testing.T) {
+	in := centreFrame(t, 0.5, &plainLevels)
+	defer in.Close()
+
+	one := downmixGraph(t, nil, downmixSpec)
+	one.Close()
+	if rebuilt, err := one.SyncDownmixInfoAt(0, in); rebuilt || err == nil {
+		t.Errorf("SyncDownmixInfoAt on a closed graph = %v, %v; want false and an error", rebuilt, err)
+	}
+	if n := one.NumInputs(); n != 0 {
+		t.Errorf("the closed graph has %d inputs again", n)
+	}
+	if _, ok := one.InputDownmixInfo(0); ok {
+		t.Error("the closed graph took the frame's downmix information")
+	}
+
+	several := downmixGraph(t, nil, downmixSpec)
+	several.Close()
+	if rebuilt, err := several.SyncDownmixInfo([]*Frame{in}); rebuilt || err == nil {
+		t.Errorf("SyncDownmixInfo on a closed graph = %v, %v; want false and an error", rebuilt, err)
+	}
+	if n := several.NumInputs(); n != 0 {
+		t.Errorf("the closed graph has %d inputs again", n)
+	}
+}
