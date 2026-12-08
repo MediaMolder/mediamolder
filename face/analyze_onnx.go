@@ -88,6 +88,7 @@ type pipeline struct {
 	exprBSOut    *ort.Tensor[float32]
 
 	provider string // the active execution provider both sessions run on: "cuda"/"directml"/"coreml" or "cpu"
+	threads  int    // intra-op thread cap of every session, 0 = the runtime's default (EnvIntraOpThreads)
 }
 
 var (
@@ -236,14 +237,39 @@ func ActiveExecutionProvider() string {
 // execution provider per EnvFaceEP (default: best available). It returns options with the first
 // working GPU provider appended, or nil options — i.e. the default CPU provider — when the request
 // is "cpu" or every GPU attempt fails (a CPU-only onnxruntime build, no compatible GPU), so face
-// analysis always works. The caller owns the returned options and must Destroy them (nil-guarded)
-// once both sessions are created; onnxruntime copies the options into each session.
-func faceSessionOptions() (opts *ort.SessionOptions, provider string) {
-	names := providersFor(os.Getenv(EnvFaceEP))
-	if len(names) == 0 {
-		return nil, "cpu" // "cpu" (or the deterministic opt-out): default options, runtime untouched
+// analysis always works. threads above 0 caps the intra-op threads of whichever provider was
+// chosen, which makes the options non-nil on the CPU provider too. The caller owns the returned
+// options and must Destroy them (nil-guarded) once both sessions are created; onnxruntime copies
+// the options into each session.
+func faceSessionOptions(threads int) (opts *ort.SessionOptions, provider string, err error) {
+	provider = "cpu" // "cpu" (or the deterministic opt-out): default options, runtime untouched
+	if names := providersFor(os.Getenv(EnvFaceEP)); len(names) > 0 {
+		opts, provider = tryProviders(names...)
 	}
-	return tryProviders(names...)
+	if opts, err = capThreads(opts, threads); err != nil {
+		return nil, provider, err
+	}
+	return opts, provider, nil
+}
+
+// capThreads sets the intra-op thread cap on opts, creating options when opts is nil. With
+// threads at 0 it returns opts as given, so a session with no cap keeps nil options and the
+// runtime's defaults. On an error the options are destroyed.
+func capThreads(opts *ort.SessionOptions, threads int) (*ort.SessionOptions, error) {
+	if threads <= 0 {
+		return opts, nil
+	}
+	if opts == nil {
+		var err error
+		if opts, err = ort.NewSessionOptions(); err != nil {
+			return nil, fmt.Errorf("face: session options: %w", err)
+		}
+	}
+	if err := opts.SetIntraOpNumThreads(threads); err != nil {
+		opts.Destroy()
+		return nil, fmt.Errorf("face: intra-op threads %d: %w", threads, err)
+	}
+	return opts, nil
 }
 
 // providersFor maps an EnvFaceEP value to the execution providers to try, in order: a single named
@@ -313,12 +339,17 @@ func appendProvider(o *ort.SessionOptions, name string) error {
 }
 
 func newPipeline() (*pipeline, error) {
+	threads, err := resolveIntraOpThreads()
+	if err != nil {
+		return nil, fmt.Errorf("face: %w", err)
+	}
 	if err := initONNX(); err != nil {
 		return nil, fmt.Errorf("face: onnxruntime init: %w", err)
 	}
 	dir := resolveModelsDir()
 	p := &pipeline{
 		dir:        dir,
+		threads:    threads,
 		detectSpec: DefaultDetectSpec, embedSpec: DefaultEmbedSpec, visSpec: DefaultVisibilitySpec,
 		exprMeshSpec: DefaultExpressionMeshSpec, exprBSSpec: DefaultExpressionBlendshapesSpec,
 	}
@@ -326,12 +357,18 @@ func newPipeline() (*pipeline, error) {
 	// Choose the execution provider once and share the options across both sessions; DirectML by
 	// default (GPU), CPU otherwise. onnxruntime copies the options into each session, so they are
 	// safe to destroy after both are created.
-	opts, provider := faceSessionOptions()
+	opts, provider, err := faceSessionOptions(threads)
+	if err != nil {
+		return nil, err
+	}
 	if opts != nil {
 		defer opts.Destroy()
 	}
 	p.provider = provider
 	fmt.Fprintf(os.Stderr, "face: onnx execution provider: %s\n", provider)
+	if threads > 0 {
+		fmt.Fprintf(os.Stderr, "face: onnx intra-op threads: %d\n", threads)
+	}
 
 	// Detector: input [1,3,S,S], output [1,detectAttrs,numPreds].
 	dData, err := loadVerified(dir, p.detectSpec)

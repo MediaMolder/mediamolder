@@ -98,10 +98,21 @@ func (p *pipeline) ensureVis() error {
 	}
 	// Same execution-provider choice as the other two sessions would be ideal, but the
 	// options were destroyed after pipeline construction; the CPU provider keeps this
-	// deterministic everywhere, and a 256² segmentation is a few ms there.
+	// deterministic everywhere, and a 256² segmentation is a few ms there. The options
+	// carry the pipeline's thread cap and nothing else: nil when there is none.
+	opts, err := capThreads(nil, p.threads)
+	if err != nil {
+		p.visIn.Destroy()
+		p.visOut.Destroy()
+		p.visIn, p.visOut = nil, nil
+		return err
+	}
+	if opts != nil {
+		defer opts.Destroy()
+	}
 	if p.vis, err = ort.NewAdvancedSessionWithONNXData(data,
 		[]string{p.visSpec.InputName}, []string{p.visSpec.OutputName},
-		[]ort.Value{p.visIn}, []ort.Value{p.visOut}, nil); err != nil {
+		[]ort.Value{p.visIn}, []ort.Value{p.visOut}, opts); err != nil {
 		p.visIn.Destroy()
 		p.visOut.Destroy()
 		p.visIn, p.visOut = nil, nil

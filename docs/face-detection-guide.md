@@ -177,6 +177,40 @@ and use the Inspector to set frame sampling, confidence, the embeddings toggle, 
 optional models directory. Per-face boxes stream to the run panel as the job executes.
 The GUI binary must be built with the node (`make build-gui-onnx`).
 
+## CPU threads
+
+On the CPU, ONNX Runtime spreads one inference over a pool of threads, by default about
+one per physical core. A process that runs other models at the same time, for example
+several [`yolo`](yolo-guide.md#cpu-threads) detectors, can cap the pool the face models
+use, so that everything together fits the machine:
+
+```bash
+export MEDIAMOLDER_FACE_INTRA_OP_THREADS=2
+```
+
+A Go program can set it in code, which takes precedence over the variable:
+
+```go
+face.SetIntraOpThreads(2) // before the first face call; 0 clears it
+```
+
+- The value is a whole number from 1 to 1024. Unset, empty or `0` leaves the runtime's
+  default. Anything else stops the face models loading, with an error that names the
+  variable, so a cap is never dropped unnoticed.
+- It applies to every face session: detector, embedder, visibility and expression.
+- The face models load once per process and read the cap then. Set it at startup; a later
+  change has no effect on a loaded pipeline.
+- When a cap is set, the line `face: onnx intra-op threads: N` is printed to stderr as the
+  models load.
+- Boxes, landmarks and visibility are the same at any setting. Embedding values can differ
+  in their last bits, by about 1e-7 on the unit vector, because the runtime splits some
+  sums differently at different thread counts. The default pool follows the machine's core
+  count, so the same holds between machines with no cap set; a fixed cap removes that one
+  source of difference.
+
+Face inference runs one picture at a time in a process, so the cap is also the most cores
+the face models use.
+
 ## Notes
 
 - **Determinism / clustering.** Embeddings are L2-normalised and reproducible, which is

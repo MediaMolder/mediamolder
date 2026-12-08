@@ -10,6 +10,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -19,10 +20,22 @@ import (
 // analysis works with nothing user-installed.
 const EnvModelsDir = "MEDIAMOLDER_FACE_MODELS"
 
+// EnvIntraOpThreads caps the CPU threads ONNX Runtime spreads one face inference over: a whole
+// number from 1 to 1024. Unset, empty or 0 leaves the runtime's default, about one thread per
+// physical core, which suits a process that runs nothing else. A host that also runs other
+// models at the same time sets it so that the sessions together fit the machine. It applies
+// to every face session (detector, embedder, visibility, expression), on any execution
+// provider, and is read once, when the pipeline loads. [SetIntraOpThreads] takes precedence.
+const EnvIntraOpThreads = "MEDIAMOLDER_FACE_INTRA_OP_THREADS"
+
+// maxIntraOpThreads is the most threads a face session may be asked to start.
+const maxIntraOpThreads = 1024
+
 var (
-	cfgMu       sync.RWMutex
-	modelsDir   string // overrides EnvModelsDir when set via SetModelsDir
-	onnxLibPath string // overrides ONNXRUNTIME_SHARED_LIBRARY_PATH + auto-discovery (SetONNXLib)
+	cfgMu          sync.RWMutex
+	modelsDir      string // overrides EnvModelsDir when set via SetModelsDir
+	onnxLibPath    string // overrides ONNXRUNTIME_SHARED_LIBRARY_PATH + auto-discovery (SetONNXLib)
+	intraOpThreads int    // overrides EnvIntraOpThreads when above 0 (SetIntraOpThreads)
 )
 
 // SetModelsDir overrides the bundled-models directory (takes precedence over EnvModelsDir).
@@ -40,6 +53,48 @@ func SetONNXLib(path string) {
 	cfgMu.Lock()
 	onnxLibPath = path
 	cfgMu.Unlock()
+}
+
+// SetIntraOpThreads caps the CPU threads of every face session at n (takes precedence over
+// EnvIntraOpThreads). Pass 0 to clear the override and fall back to the env var. The pipeline
+// is one per process and reads the cap when it loads, so call this at startup, before the
+// first [Available] or Analyze call: a later call does not change a loaded pipeline.
+func SetIntraOpThreads(n int) {
+	if n < 0 {
+		n = 0
+	}
+	cfgMu.Lock()
+	intraOpThreads = n
+	cfgMu.Unlock()
+}
+
+// IntraOpThreads returns the SetIntraOpThreads override, or 0 when none is set.
+func IntraOpThreads() int {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	return intraOpThreads
+}
+
+// resolveIntraOpThreads returns the thread cap for the face sessions: the SetIntraOpThreads
+// override if set, else EnvIntraOpThreads, else 0, which leaves the runtime's default. A value
+// that is not a whole number from 0 to maxIntraOpThreads is an error, not a silent default: a
+// host that asked for a cap and did not get one would oversubscribe its cores unnoticed.
+func resolveIntraOpThreads() (int, error) {
+	if n := IntraOpThreads(); n > 0 {
+		if n > maxIntraOpThreads {
+			return 0, fmt.Errorf("intra-op threads %d is above %d", n, maxIntraOpThreads)
+		}
+		return n, nil
+	}
+	v := strings.TrimSpace(os.Getenv(EnvIntraOpThreads))
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > maxIntraOpThreads {
+		return 0, fmt.Errorf("%s=%q is not a whole number from 0 to %d", EnvIntraOpThreads, v, maxIntraOpThreads)
+	}
+	return n, nil
 }
 
 // ModelsDir returns the SetModelsDir override, or "" when none is set. A caller that sets the

@@ -23,6 +23,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   detector takes about one thread per physical core, so several running
   at once ask for more cores than the machine has. See
   [docs/yolo-guide.md](docs/yolo-guide.md#cpu-threads).
+- **`face`: a cap on CPU threads.** `MEDIAMOLDER_FACE_INTRA_OP_THREADS`,
+  or `face.SetIntraOpThreads` from Go, caps the threads ONNX Runtime
+  spreads one face inference over, for every face session. It is for a
+  process that runs other models alongside, where the default of about
+  one thread per physical core for each session asks for more cores than
+  there are. A value that is not a whole number from 0 to 1024 stops the
+  models loading. See
+  [docs/face-detection-guide.md](docs/face-detection-guide.md#cpu-threads).
 - **`av`: an encoder's channel layouts and frame size.**
   `EncoderOptions.ChannelLayout` opens an audio encoder in a named layout,
   in place of the default for the channel count. `EncoderChannelLayouts`

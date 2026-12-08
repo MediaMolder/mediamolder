@@ -6,7 +6,9 @@
 package face
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -44,7 +46,10 @@ func TestProvidersFor(t *testing.T) {
 func TestFaceSessionOptionsForceCPU(t *testing.T) {
 	for _, v := range []string{"cpu", "CPU", " cpu "} {
 		t.Setenv(EnvFaceEP, v)
-		opts, provider := faceSessionOptions()
+		opts, provider, err := faceSessionOptions(0)
+		if err != nil {
+			t.Errorf("%q: %v", v, err)
+		}
 		if opts != nil {
 			t.Errorf("%q: opts = non-nil, want nil (CPU uses default options)", v)
 			opts.Destroy()
@@ -60,5 +65,80 @@ func TestFaceSessionOptionsForceCPU(t *testing.T) {
 func TestAppendProviderUnknown(t *testing.T) {
 	if err := appendProvider(nil, "nope"); err == nil {
 		t.Fatal("appendProvider(unknown) = nil, want an error")
+	}
+}
+
+// With no cap the options are left as they were, nil included, without touching the ONNX
+// runtime: a session with nothing asked of it keeps the runtime's defaults.
+func TestCapThreadsNone(t *testing.T) {
+	for _, threads := range []int{0, -1} {
+		opts, err := capThreads(nil, threads)
+		if opts != nil || err != nil {
+			t.Errorf("capThreads(nil, %d) = %v, %v, want nil, nil", threads, opts, err)
+		}
+	}
+}
+
+// A cap makes options for the CPU provider too, where there were none.
+func TestFaceSessionOptionsThreadCap(t *testing.T) {
+	if err := initONNX(); err != nil {
+		t.Skipf("onnxruntime not available: %v", err)
+	}
+	t.Setenv(EnvFaceEP, "cpu")
+	opts, provider, err := faceSessionOptions(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts == nil {
+		t.Fatal("opts = nil with a cap of 2: the CPU sessions would not be capped")
+	}
+	opts.Destroy()
+	if provider != "cpu" {
+		t.Errorf("provider = %q, want cpu", provider)
+	}
+}
+
+// A cap that cannot be read stops the pipeline loading, before the runtime or a model is
+// touched, and the error names the variable.
+func TestNewPipelineBadThreadCap(t *testing.T) {
+	defer SetIntraOpThreads(0)
+	SetIntraOpThreads(0)
+	t.Setenv(EnvIntraOpThreads, "two")
+	p, err := newPipeline()
+	if err == nil {
+		p.destroy()
+		t.Fatal("newPipeline loaded with MEDIAMOLDER_FACE_INTRA_OP_THREADS=two")
+	}
+	if want := "face: " + EnvIntraOpThreads; !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("error = %v, want it to start %q", err, want)
+	}
+}
+
+// Every session takes the cap, the ones built on first use included: their options were nil
+// before there was a cap, so this is the path that gives them any.
+func TestPipelineThreadCapAllSessions(t *testing.T) {
+	if os.Getenv(EnvModelsDir) == "" {
+		t.Skip("set MEDIAMOLDER_FACE_MODELS to run the face integration test")
+	}
+	defer SetIntraOpThreads(0)
+	SetIntraOpThreads(2)
+	t.Setenv(EnvFaceEP, "cpu")
+	p, err := newPipeline()
+	if err != nil {
+		t.Skipf("face pipeline not capable (models/onnxruntime missing): %v", err)
+	}
+	defer p.destroy()
+	if p.threads != 2 {
+		t.Fatalf("pipeline cap = %d, want 2", p.threads)
+	}
+	if err := CheckVisibilityModel(resolveModelsDir()); err != nil {
+		t.Logf("visibility model not bundled: %v", err)
+	} else if err := p.ensureVis(); err != nil {
+		t.Errorf("visibility session with a cap: %v", err)
+	}
+	if err := CheckExpressionModels(resolveModelsDir()); err != nil {
+		t.Logf("expression models not bundled: %v", err)
+	} else if err := p.ensureExpr(); err != nil {
+		t.Errorf("expression sessions with a cap: %v", err)
 	}
 }

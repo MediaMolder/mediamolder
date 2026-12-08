@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -125,5 +126,58 @@ func TestOverrideGetters(t *testing.T) {
 	SetONNXLib("")
 	if ModelsDir() != "" || ONNXLib() != "" {
 		t.Fatalf("cleared overrides = %q, %q", ModelsDir(), ONNXLib())
+	}
+}
+
+func TestResolveIntraOpThreads(t *testing.T) {
+	defer SetIntraOpThreads(0)
+	for _, c := range []struct {
+		env  string
+		want int
+	}{
+		{"", 0}, {"0", 0}, {"1", 1}, {" 4 ", 4}, {"1024", 1024},
+	} {
+		t.Setenv(EnvIntraOpThreads, c.env)
+		if got, err := resolveIntraOpThreads(); err != nil || got != c.want {
+			t.Errorf("env %q: %d, %v, want %d", c.env, got, err, c.want)
+		}
+	}
+	// A value that cannot be a cap is an error that names the variable.
+	for _, env := range []string{"two", "-1", "1.5", "1025", "4 threads"} {
+		t.Setenv(EnvIntraOpThreads, env)
+		if got, err := resolveIntraOpThreads(); err == nil || !strings.Contains(err.Error(), EnvIntraOpThreads) {
+			t.Errorf("env %q: %d, %v, want an error naming %s", env, got, err, EnvIntraOpThreads)
+		}
+	}
+
+	// The setter wins over the variable, a bad one included.
+	t.Setenv(EnvIntraOpThreads, "8")
+	SetIntraOpThreads(2)
+	if got := IntraOpThreads(); got != 2 {
+		t.Errorf("IntraOpThreads = %d, want 2", got)
+	}
+	if got, err := resolveIntraOpThreads(); err != nil || got != 2 {
+		t.Errorf("override: %d, %v, want 2", got, err)
+	}
+	t.Setenv(EnvIntraOpThreads, "two")
+	if got, err := resolveIntraOpThreads(); err != nil || got != 2 {
+		t.Errorf("override over a bad variable: %d, %v, want 2", got, err)
+	}
+	SetIntraOpThreads(maxIntraOpThreads + 1)
+	if got, err := resolveIntraOpThreads(); err == nil {
+		t.Errorf("override above the limit: %d, want an error", got)
+	}
+
+	// Clearing it, with 0 or less, falls back to the variable.
+	t.Setenv(EnvIntraOpThreads, "8")
+	for _, clear := range []int{0, -3} {
+		SetIntraOpThreads(2)
+		SetIntraOpThreads(clear)
+		if got := IntraOpThreads(); got != 0 {
+			t.Errorf("SetIntraOpThreads(%d): IntraOpThreads = %d, want 0", clear, got)
+		}
+		if got, err := resolveIntraOpThreads(); err != nil || got != 8 {
+			t.Errorf("SetIntraOpThreads(%d): %d, %v, want the variable's 8", clear, got, err)
+		}
 	}
 }

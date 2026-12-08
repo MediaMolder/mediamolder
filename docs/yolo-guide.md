@@ -372,6 +372,8 @@ The cap is a speed setting. The runtime splits some sums differently at differen
 
 There is no param for ONNX Runtime's other pool, the inter-op threads. That pool is used only in the runtime's parallel execution mode, and these sessions run in the default sequential mode, where it has no effect.
 
+The face models have a cap of their own; see [Face detection](face-detection-guide.md#cpu-threads).
+
 ## CUDA
 
 Install the CUDA toolkit and the GPU build of ONNX Runtime, then set `device` to `cuda` and point `ort_lib` at that build. Any value that starts with `cuda`, including `cuda:N`, selects that provider. The index is not read, so the session uses the provider's default device.

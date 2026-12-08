@@ -125,9 +125,17 @@ func (p *pipeline) ensureExpr() error {
 	if p.exprMeshPres, err = ort.NewEmptyTensor[float32](ort.NewShape(1, 1, 1, 1)); err != nil {
 		return fail(err)
 	}
+	// CPU options that carry the pipeline's thread cap and nothing else: nil when there is none.
+	opts, err := capThreads(nil, p.threads)
+	if err != nil {
+		return fail(err)
+	}
+	if opts != nil {
+		defer opts.Destroy()
+	}
 	if p.exprMesh, err = ort.NewAdvancedSessionWithONNXData(meshData,
 		[]string{p.exprMeshSpec.InputName}, []string{p.exprMeshSpec.OutputName, exprMeshPresenceOutput},
-		[]ort.Value{p.exprMeshIn}, []ort.Value{p.exprMeshOut, p.exprMeshPres}, nil); err != nil {
+		[]ort.Value{p.exprMeshIn}, []ort.Value{p.exprMeshOut, p.exprMeshPres}, opts); err != nil {
 		return fail(fmt.Errorf("face: expression landmark session: %w", err))
 	}
 
@@ -139,7 +147,7 @@ func (p *pipeline) ensureExpr() error {
 	}
 	if p.exprBS, err = ort.NewAdvancedSessionWithONNXData(bsData,
 		[]string{p.exprBSSpec.InputName}, []string{p.exprBSSpec.OutputName},
-		[]ort.Value{p.exprBSIn}, []ort.Value{p.exprBSOut}, nil); err != nil {
+		[]ort.Value{p.exprBSIn}, []ort.Value{p.exprBSOut}, opts); err != nil {
 		return fail(fmt.Errorf("face: blendshape session: %w", err))
 	}
 	return nil
