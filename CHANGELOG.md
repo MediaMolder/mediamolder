@@ -18,6 +18,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `ParseYOLOE2EOutputRect` are the same steps for callers that run a model
   themselves. The `yolo_v8` alias still takes a square model only. See
   [docs/yolo-guide.md](docs/yolo-guide.md#rectangular-input).
+- **`yolo`: `intra_op_threads`.** Caps the CPU threads ONNX Runtime
+  spreads one inference over, on `yolo` and `yolo_v8`. Unset, each
+  detector takes about one thread per physical core, so several running
+  at once ask for more cores than the machine has. See
+  [docs/yolo-guide.md](docs/yolo-guide.md#cpu-threads).
 - **`av`: an encoder's channel layouts and frame size.**
   `EncoderOptions.ChannelLayout` opens an audio encoder in a named layout,
   in place of the default for the channel count. `EncoderChannelLayouts`

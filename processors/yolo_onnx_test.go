@@ -648,3 +648,37 @@ func TestYOLOPrepareInputShape(t *testing.T) {
 		}
 	}
 }
+
+func TestYOLOPrepareIntraOpThreads(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "m.onnx")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		v    any
+		want int
+	}{
+		{nil, 0}, {0.0, 0}, {1.0, 1}, {4.0, 4}, {2, 2}, {1024.0, 1024},
+	} {
+		for _, legacy := range []bool{false, true} {
+			p := &YOLODetector{name: "yolo", legacyV8: legacy}
+			params := map[string]any{"model": model}
+			if c.v != nil {
+				params["intra_op_threads"] = c.v
+			}
+			if err := p.prepare(params); err != nil {
+				t.Fatalf("intra_op_threads %v: %v", c.v, err)
+			}
+			if p.intraOpThreads != c.want {
+				t.Errorf("intra_op_threads %v: %d threads, want %d", c.v, p.intraOpThreads, c.want)
+			}
+		}
+	}
+	for _, v := range []any{-1.0, 1.5, 1025.0, 1e12, "4", true} {
+		p := &YOLODetector{name: "yolo"}
+		err := p.prepare(map[string]any{"model": model, "intra_op_threads": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "yolo: intra_op_threads") {
+			t.Errorf("intra_op_threads %v: error = %v", v, err)
+		}
+	}
+}

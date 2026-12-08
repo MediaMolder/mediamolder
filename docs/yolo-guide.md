@@ -21,6 +21,7 @@ The processor is compiled only with the `with_onnx` build tag. See [Building wit
 - [The yolo_v8 alias](#the-yolo_v8-alias)
 - [Reading detections](#reading-detections)
 - [Calling the detector from Go](#calling-the-detector-from-go)
+- [CPU threads](#cpu-threads)
 - [CUDA](#cuda)
 - [Troubleshooting](#troubleshooting)
 
@@ -206,6 +207,7 @@ Examples: [69_yolo11_basic.json](../testdata/examples/69_yolo11_basic.json), [70
 | `resize` | `bilinear` | ignored (nearest) | `bilinear` or `nearest`, on `yolo` only |
 | `device` | `cpu` | `cpu` | `cpu` or `cuda`. `cuda:N` is accepted; the index is not read |
 | `ort_lib` | discovery | discovery | Shared library path |
+| `intra_op_threads` | the runtime's choice | the runtime's choice | Most CPU threads one inference is spread over, a whole number from 1 to 1024. `0` or unset leaves ONNX Runtime's default, about one per physical core. See [CPU threads](#cpu-threads) |
 | `process_every` | `1` | `1` | Run inference every Nth video frame |
 
 ## Labels, class id, and NMS
@@ -345,6 +347,30 @@ dets, err := yolo.DetectImage(img) // img is any image.Image
 - `InputSize`, `InputWidth` and `InputHeight` are read from the model file at `Init` and are `0` before that. `InputSize` is the longer of the two sides: 1280 for a model 1280 wide and 736 high.
 
 The [`detect`](detect-guide.md) package builds on these to return people, sports balls, and faces from one picture.
+
+## CPU threads
+
+On the CPU, ONNX Runtime spreads one inference over a pool of threads, by default about one per physical core. That is the right setting for one detector on a machine of its own. Several detectors at once, each with a pool that size, ask for more cores than there are, and they slow each other down.
+
+`intra_op_threads` caps the pool of one detector:
+
+```json
+{
+  "id": "detect",
+  "type": "go_processor",
+  "processor": "yolo",
+  "params": {
+    "model": "/models/yolo26s.onnx",
+    "intra_op_threads": 2
+  }
+}
+```
+
+Choose it so that detectors × threads comes to the cores you mean to use. On 4 cores, that is one detector with 4 threads, two with 2, or four with 1; which is fastest depends on the model and is worth measuring. Each detector is its own session, so the cap is per node, and per `YOLODetector` in a Go program.
+
+The cap is a speed setting. The runtime splits some sums differently at different thread counts, so a model's output can differ in the last bits of a float; boxes and scores are otherwise the same.
+
+There is no param for ONNX Runtime's other pool, the inter-op threads. That pool is used only in the runtime's parallel execution mode, and these sessions run in the default sequential mode, where it has no effect.
 
 ## CUDA
 

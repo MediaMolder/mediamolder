@@ -48,6 +48,8 @@ const (
 const (
 	yoloNamesMaxBytes = 1 << 20
 	yoloE2EMaxClassID = 10000
+	// yoloMaxThreads is the most threads a session may be asked to start.
+	yoloMaxThreads = 1024
 )
 
 // DetectYOLOLayout classifies a rank-3 output shape [1, A, B].

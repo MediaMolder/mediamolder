@@ -47,6 +47,9 @@ type YOLODetector struct {
 	pad          uint8
 	bilinear     bool
 	processEvery uint64
+	// intraOpThreads caps the threads one inference is spread over.
+	// 0 leaves ONNX Runtime's default.
+	intraOpThreads int
 
 	modelPath     string
 	ortLib        string
@@ -138,6 +141,12 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 	}
 	if v, ok := params["num_classes"].(float64); ok && v > 0 {
 		p.reqNumClasses = int(v)
+	}
+	if p.intraOpThreads, err = yoloIntParam(params, "intra_op_threads"); err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if p.intraOpThreads > yoloMaxThreads {
+		return fmt.Errorf("%s: intra_op_threads %d is above %d", p.name, p.intraOpThreads, yoloMaxThreads)
 	}
 	if v, ok := params["process_every"].(float64); ok && v >= 1 {
 		p.processEvery = uint64(v)
@@ -368,13 +377,22 @@ func (p *YOLODetector) bindSession(data []byte, params map[string]any) error {
 
 	var opts *ort.SessionOptions
 	device, _ := params["device"].(string)
-	if strings.HasPrefix(device, "cuda") {
+	cuda := strings.HasPrefix(device, "cuda")
+	if cuda || p.intraOpThreads > 0 {
 		opts, err = ort.NewSessionOptions()
 		if err != nil {
 			p.cleanup()
 			return fmt.Errorf("%s: session options: %w", p.name, err)
 		}
 		defer opts.Destroy()
+	}
+	if p.intraOpThreads > 0 {
+		if err := opts.SetIntraOpNumThreads(p.intraOpThreads); err != nil {
+			p.cleanup()
+			return fmt.Errorf("%s: intra_op_threads %d: %w", p.name, p.intraOpThreads, err)
+		}
+	}
+	if cuda {
 		cudaOpts, err := ort.NewCUDAProviderOptions()
 		if err != nil {
 			p.cleanup()

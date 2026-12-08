@@ -94,19 +94,18 @@ func onnxNode(op string, inputs []string, output string, keepdims int64) []byte 
 	return n
 }
 
-// writeYOLOModel writes a detection model with one input "images" of
-// inDims and one output "output0" of outDims, and returns its path. The
-// output is base + mean(images) * gain, so a value under a non-zero gain
-// says what picture the model was fed.
-func writeYOLOModel(t *testing.T, inDims, outDims []int64, base, gain []float32, meta map[string]string) string {
+// writeONNX writes a model with one input "images" of inDims and one
+// output "output0" of outDims, and returns its path.
+func writeONNX(t *testing.T, inDims, outDims []int64, nodes, initializers [][]byte, meta map[string]string) string {
 	t.Helper()
 	var g pbuf
-	g.bytes(1, onnxNode("ReduceMean", []string{"images"}, "mean", 0))
-	g.bytes(1, onnxNode("Mul", []string{"mean", "gain"}, "scaled", -1))
-	g.bytes(1, onnxNode("Add", []string{"scaled", "base"}, "output0", -1))
+	for _, n := range nodes {
+		g.bytes(1, n)
+	}
 	g.str(2, "yolo_test")
-	g.bytes(5, onnxFloats("gain", outDims, gain))
-	g.bytes(5, onnxFloats("base", outDims, base))
+	for _, init := range initializers {
+		g.bytes(5, init)
+	}
 	g.bytes(11, onnxValueInfo("images", inDims))
 	g.bytes(12, onnxValueInfo("output0", outDims))
 
@@ -131,6 +130,51 @@ func writeYOLOModel(t *testing.T, inDims, outDims []int64, base, gain []float32,
 		t.Fatal(err)
 	}
 	return path
+}
+
+// writeYOLOModel writes a detection model whose output is
+// base + mean(images) * gain, so a value under a non-zero gain says what
+// picture the model was fed.
+func writeYOLOModel(t *testing.T, inDims, outDims []int64, base, gain []float32, meta map[string]string) string {
+	t.Helper()
+	return writeONNX(t, inDims, outDims,
+		[][]byte{
+			onnxNode("ReduceMean", []string{"images"}, "mean", 0),
+			onnxNode("Mul", []string{"mean", "gain"}, "scaled", -1),
+			onnxNode("Add", []string{"scaled", "base"}, "output0", -1),
+		},
+		[][]byte{onnxFloats("gain", outDims, gain), onnxFloats("base", outDims, base)},
+		meta)
+}
+
+// writeSlowYOLOModel is writeYOLOModel with two 3×3 convolutions in front
+// of the mean: enough arithmetic for the runtime to spread over threads.
+func writeSlowYOLOModel(t *testing.T, inDims, outDims []int64, base, gain []float32) string {
+	t.Helper()
+	const ch = 32
+	w1 := make([]float32, ch*3*3*3)
+	for i := range w1 {
+		w1[i] = float32(i%7) / 100
+	}
+	w2 := make([]float32, ch*ch*3*3)
+	for i := range w2 {
+		w2[i] = float32(i%5) / 1000
+	}
+	return writeONNX(t, inDims, outDims,
+		[][]byte{
+			onnxNode("Conv", []string{"images", "w1"}, "c1", -1),
+			onnxNode("Conv", []string{"c1", "w2"}, "c2", -1),
+			onnxNode("ReduceMean", []string{"c2"}, "mean", 0),
+			onnxNode("Mul", []string{"mean", "gain"}, "scaled", -1),
+			onnxNode("Add", []string{"scaled", "base"}, "output0", -1),
+		},
+		[][]byte{
+			onnxFloats("w1", []int64{ch, 3, 3, 3}, w1),
+			onnxFloats("w2", []int64{ch, ch, 3, 3}, w2),
+			onnxFloats("gain", outDims, gain),
+			onnxFloats("base", outDims, base),
+		},
+		nil)
 }
 
 // needONNXRuntime skips the test when the shared library cannot be loaded.

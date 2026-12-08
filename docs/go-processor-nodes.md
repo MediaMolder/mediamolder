@@ -1418,6 +1418,7 @@ Class names come from the model when `labels_file` is omitted. A detection recor
 | `input_name`, `output_name` | from the model | from the model, or `images` / `output0` on the alias fallback | Bound tensor names |
 | `device` | `cpu` | `cpu` | `cpu` or `cuda`. `cuda:N` is accepted; the index is not read |
 | `ort_lib` | discovery | discovery | ONNX Runtime shared library |
+| `intra_op_threads` | the runtime's choice | the runtime's choice | Most CPU threads one inference is spread over. See the [YOLO guide](yolo-guide.md#cpu-threads) |
 | `process_every` | `1` | `1` | Infer every Nth video frame |
 
 `yolo` returns metadata for every processed frame, including frames with no boxes. The alias returns metadata only when a frame has at least one detection. `process_every` skips return no metadata for both.
