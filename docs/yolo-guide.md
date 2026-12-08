@@ -322,7 +322,7 @@ Each detection has:
 
 ## Calling the detector from Go
 
-A Go program that already holds a decoded picture can run the model without a graph or an `*av.Frame`. `YOLODetector` has two methods for this:
+A Go program that already holds a decoded picture can run the model without a graph or an `*av.Frame`. `YOLODetector` has these methods for it:
 
 ```go
 p, err := processors.Get("yolo")
@@ -337,13 +337,17 @@ defer yolo.Close()
 
 size := yolo.InputSize()          // the longer side of the model's input, e.g. 640
 dets, err := yolo.DetectImage(img) // img is any image.Image
+
+// The same for packed 8-bit RGB: 3 bytes a pixel, rows from the top, no row padding.
+dets, err = yolo.DetectRGB(rgb, width, height) // len(rgb) == width*height*3
 ```
 
 - `DetectImage` runs the same letterbox, inference, and decode as `Process`, so an image and the frame it was converted from give the same detections.
 - Boxes are in the image's own pixels, measured from its top-left corner.
 - The result is an empty, non-nil slice when nothing is found.
-- It returns an error before `Init`, after `Close`, and on the `yolo_v8` alias, which has no image path.
-- It is not safe for concurrent use. Serialize calls on one detector.
+- `DetectRGB` reads the caller's buffer in place, with no copy into an image first, and gives the detections `DetectImage` gives for the same pixels. The buffer must hold exactly `width*height*3` bytes. It is not kept after the call.
+- Both return an error before `Init`, after `Close`, and on the `yolo_v8` alias, which has no image path.
+- Neither is safe for concurrent use. Serialize calls on one detector.
 - `InputSize`, `InputWidth` and `InputHeight` are read from the model file at `Init` and are `0` before that. `InputSize` is the longer of the two sides: 1280 for a model 1280 wide and 736 high.
 
 The [`detect`](detect-guide.md) package builds on these to return people, sports balls, and faces from one picture.

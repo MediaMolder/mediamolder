@@ -89,6 +89,25 @@ func LetterboxTensorRect(img image.Image, targetW, targetH int, pad uint8, mode 
 	return rgbaToPlanar(lb)
 }
 
+// rgbImage reads packed 8-bit RGB, three bytes a pixel and no padding
+// between rows, as an opaque image, without copying it.
+type rgbImage struct {
+	pix  []byte
+	w, h int
+}
+
+func (m rgbImage) ColorModel() color.Model { return color.RGBAModel }
+
+func (m rgbImage) Bounds() image.Rectangle { return image.Rect(0, 0, m.w, m.h) }
+
+func (m rgbImage) At(x, y int) color.Color {
+	if x < 0 || y < 0 || x >= m.w || y >= m.h {
+		return color.RGBA{}
+	}
+	i := (y*m.w + x) * 3
+	return color.RGBA{R: m.pix[i], G: m.pix[i+1], B: m.pix[i+2], A: 255}
+}
+
 func rgbaToPlanar(lb *image.RGBA) []float32 {
 	h := lb.Bounds().Dy()
 	w := lb.Bounds().Dx()

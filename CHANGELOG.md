@@ -31,6 +31,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   there are. A value that is not a whole number from 0 to 1024 stops the
   models loading. See
   [docs/face-detection-guide.md](docs/face-detection-guide.md#cpu-threads).
+- **`YOLODetector.DetectRGB`.** Runs the `yolo` model on a picture held
+  as packed 8-bit RGB, read in place, for a Go program that would
+  otherwise copy its pixels into an image first. It gives the detections
+  `DetectImage` gives for the same pixels. See
+  [docs/yolo-guide.md](docs/yolo-guide.md#calling-the-detector-from-go).
 - **`av`: an encoder's channel layouts and frame size.**
   `EncoderOptions.ChannelLayout` opens an audio encoder in a named layout,
   in place of the default for the channel count. `EncoderChannelLayouts`

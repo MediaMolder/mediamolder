@@ -484,6 +484,26 @@ func (p *YOLODetector) DetectImage(img image.Image) ([]Detection, error) {
 	return dets, nil
 }
 
+// DetectRGB is DetectImage for a picture held as packed 8-bit RGB: three
+// bytes a pixel, rows from the top, no padding between rows, so rgb holds
+// exactly width*height*3 bytes. It gives the detections DetectImage gives
+// for the same pixels. rgb is read during the call and not kept.
+func (p *YOLODetector) DetectRGB(rgb []byte, width, height int) ([]Detection, error) {
+	name := p.name
+	if name == "" {
+		name = "yolo"
+	}
+	// The side limit keeps width*height*3 inside an int64.
+	const maxSide = 1 << 24
+	if width <= 0 || height <= 0 || width > maxSide || height > maxSide {
+		return nil, fmt.Errorf("%s: invalid image dimensions %d×%d", name, width, height)
+	}
+	if want := int64(width) * int64(height) * 3; int64(len(rgb)) != want {
+		return nil, fmt.Errorf("%s: %d bytes of RGB for %d×%d, want %d", name, len(rgb), width, height, want)
+	}
+	return p.DetectImage(rgbImage{pix: rgb, w: width, h: height})
+}
+
 // InputSize is the longer side of the model's input, read from the file
 // at Init: the side of a square input, 1280 for one 1280 wide and 736
 // high. It is 0 before Init.

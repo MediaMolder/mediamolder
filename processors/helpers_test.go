@@ -353,3 +353,44 @@ func TestLetterboxTensorRect_Orientation(t *testing.T) {
 		t.Errorf("left bar = %v, want 114/255", v)
 	}
 }
+
+// Packed RGB read in place gives the tensor its copy in an image.RGBA
+// gives, in both sampling modes.
+func TestRGBImage_LetterboxMatchesRGBA(t *testing.T) {
+	const w, h = 37, 21
+	rgb := make([]byte, w*h*3)
+	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			c := color.RGBA{R: uint8(x * 7), G: uint8(y * 11), B: uint8(x*y + 3), A: 255}
+			i := (y*w + x) * 3
+			rgb[i], rgb[i+1], rgb[i+2] = c.R, c.G, c.B
+			rgba.SetRGBA(x, y, c)
+		}
+	}
+	src := rgbImage{pix: rgb, w: w, h: h}
+	if src.Bounds() != rgba.Bounds() {
+		t.Fatalf("bounds %v, want %v", src.Bounds(), rgba.Bounds())
+	}
+	for _, mode := range []ResizeMode{ResizeBilinear, ResizeNearest} {
+		// Scaled up and down, into inputs wider and taller than the picture.
+		for _, size := range [][2]int{{64, 48}, {16, 32}, {37, 21}} {
+			want := LetterboxTensorRect(rgba, size[0], size[1], 114, mode)
+			got := LetterboxTensorRect(src, size[0], size[1], 114, mode)
+			if len(got) != len(want) {
+				t.Fatalf("mode %d, %v: %d values, want %d", mode, size, len(got), len(want))
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("mode %d, %v: tensor[%d] = %v, want %v", mode, size, i, got[i], want[i])
+				}
+			}
+		}
+	}
+	if c := src.At(-1, 0); c != (color.RGBA{}) {
+		t.Errorf("a pixel outside the picture = %v, want transparent black", c)
+	}
+	if c := src.At(w, h-1); c != (color.RGBA{}) {
+		t.Errorf("a pixel outside the picture = %v, want transparent black", c)
+	}
+}

@@ -682,3 +682,75 @@ func TestYOLOPrepareIntraOpThreads(t *testing.T) {
 		}
 	}
 }
+
+// DetectRGB reads packed RGB in place and gives what DetectImage gives for
+// the same pixels.
+func TestYOLODetectRGB(t *testing.T) {
+	needONNXRuntime(t)
+	yolo := &YOLODetector{name: "yolo"}
+	if err := yolo.Init(map[string]any{"model": rectE2EModel(t), "conf": 0.25}); err != nil {
+		t.Fatal(err)
+	}
+	defer yolo.Close()
+
+	// A picture that is not uniform, so the score, the mean of what the
+	// model was fed, depends on every pixel landing in its place.
+	const w, h = 320, 180
+	rgb := make([]byte, w*h*3)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := (y*w + x) * 3
+			rgb[i], rgb[i+1], rgb[i+2] = uint8(x), uint8(y*3), uint8(x+y)
+			o := img.PixOffset(x, y)
+			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = rgb[i], rgb[i+1], rgb[i+2], 255
+		}
+	}
+	want, err := yolo.DetectImage(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]byte(nil), rgb...)
+	got, err := yolo.DetectRGB(rgb, w, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("DetectRGB and DetectImage differ:\n%+v\n%+v", got, want)
+	}
+	if !reflect.DeepEqual(rgb, before) {
+		t.Error("DetectRGB changed the caller's pixels")
+	}
+
+	for name, c := range map[string]struct {
+		rgb  []byte
+		w, h int
+		want string
+	}{
+		"a byte short":    {rgb[:len(rgb)-1], w, h, "want 172800"},
+		"a row too many":  {append(append([]byte(nil), rgb...), rgb[:w*3]...), w, h, "want 172800"},
+		"RGBA by mistake": {img.Pix, w, h, "230400 bytes of RGB for 320×180"},
+		"no pixels":       {nil, 0, 0, "invalid image dimensions 0×0"},
+		"negative width":  {rgb, -w, h, "invalid image dimensions"},
+		"a side too long": {rgb, 1 << 30, 1 << 30, "invalid image dimensions"},
+	} {
+		if dets, err := yolo.DetectRGB(c.rgb, c.w, c.h); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, %v, want an error holding %q", name, dets, err, c.want)
+		}
+	}
+}
+
+func TestYOLODetectRGBRejects(t *testing.T) {
+	rgb := make([]byte, 8*8*3)
+	alias := &YOLODetector{name: "yolo_v8", legacyV8: true}
+	if _, err := alias.DetectRGB(rgb, 8, 8); err == nil || !strings.Contains(err.Error(), "use yolo") {
+		t.Fatalf("alias DetectRGB: %v", err)
+	}
+	yolo := &YOLODetector{name: "yolo"}
+	if _, err := yolo.DetectRGB(rgb, 8, 8); err == nil || !strings.Contains(err.Error(), "before Init") {
+		t.Fatalf("DetectRGB before Init: %v", err)
+	}
+	if _, err := yolo.DetectRGB(rgb, 8, 7); err == nil || !strings.HasPrefix(err.Error(), "yolo: 192 bytes of RGB for 8×7, want 168") {
+		t.Fatalf("DetectRGB with the wrong size: %v", err)
+	}
+}
