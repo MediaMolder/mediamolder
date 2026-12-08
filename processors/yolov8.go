@@ -24,12 +24,18 @@ import (
 // Returned BBox values are in original-frame pixel coordinates.
 // ClassID is the winning class index. A missing label is still "unknown".
 func ParseYOLOv8Output(raw []float32, numClasses, numPreds, inputSize int, confThresh float64, labels []string, origW, origH int) []Detection {
+	return ParseYOLOv8OutputRect(raw, numClasses, numPreds, inputSize, inputSize, confThresh, labels, origW, origH)
+}
+
+// ParseYOLOv8OutputRect is ParseYOLOv8Output for a model whose input is
+// inputW wide and inputH high, the two not necessarily equal.
+func ParseYOLOv8OutputRect(raw []float32, numClasses, numPreds, inputW, inputH int, confThresh float64, labels []string, origW, origH int) []Detection {
 	attrCount := 4 + numClasses
 	if len(raw) < attrCount*numPreds {
 		return nil
 	}
 
-	unX, unY := unletterbox(inputSize, origW, origH)
+	unX, unY := unletterboxRect(inputW, inputH, origW, origH)
 
 	var dets []Detection
 	for i := 0; i < numPreds; i++ {
@@ -74,14 +80,15 @@ func ParseYOLOv8Output(raw []float32, numClasses, numPreds, inputSize int, confT
 	return dets
 }
 
-// unletterbox maps model-input coordinates (after a centred letterbox to
-// inputSize²) back to original-frame pixels, clamped to the frame.
-// Offsets use float division of the rounded scaled size — the arithmetic
-// ParseYOLOv8Output used inline — not Letterbox's integer (target-new)/2 pad.
-func unletterbox(inputSize, origW, origH int) (unX, unY func(float64) float64) {
-	scale := math.Min(float64(inputSize)/float64(origW), float64(inputSize)/float64(origH))
-	offsetX := (float64(inputSize) - math.Round(float64(origW)*scale)) / 2.0
-	offsetY := (float64(inputSize) - math.Round(float64(origH)*scale)) / 2.0
+// unletterboxRect maps model-input coordinates (after a centred letterbox
+// to inputW×inputH) back to original-frame pixels, clamped to the frame:
+// one scale for both axes and an offset of its own for each. Offsets use
+// float division of the rounded scaled size, the arithmetic
+// ParseYOLOv8Output used inline, not Letterbox's integer (target-new)/2 pad.
+func unletterboxRect(inputW, inputH, origW, origH int) (unX, unY func(float64) float64) {
+	scale := math.Min(float64(inputW)/float64(origW), float64(inputH)/float64(origH))
+	offsetX := (float64(inputW) - math.Round(float64(origW)*scale)) / 2.0
+	offsetY := (float64(inputH) - math.Round(float64(origH)*scale)) / 2.0
 	origWf, origHf := float64(origW), float64(origH)
 	unX = func(x float64) float64 { return math.Max(0, math.Min((x-offsetX)/scale, origWf)) }
 	unY = func(y float64) float64 { return math.Max(0, math.Min((y-offsetY)/scale, origHf)) }

@@ -254,3 +254,102 @@ func TestLetterboxTensor_BilinearDiffersFromNearest(t *testing.T) {
 		t.Fatalf("bilinear R(1,0) = %v, want %v", bilinear[1], want)
 	}
 }
+
+// planeAt reads channel ch of pixel (x, y) from a planar w×h tensor.
+func planeAt(tensor []float32, w, h, ch, x, y int) float32 {
+	return tensor[ch*w*h+y*w+x]
+}
+
+// A model input that is not square: the picture is fitted with one scale
+// and the bars go on whichever axis has room left, the other having none.
+func TestLetterboxTensorRect(t *testing.T) {
+	const w, h = 1280, 736
+	pic := color.RGBA{R: 255, G: 0, B: 51, A: 255}
+	const bar = float32(114) / 255
+	for _, c := range []struct {
+		name       string
+		srcW, srcH int
+		// The picture's rectangle inside the 1280×736 input.
+		x0, y0, x1, y1 int
+	}{
+		// 16:9 fills the width: 720 rows, 8 of bar above and below.
+		{"16:9", 1920, 1080, 0, 8, 1280, 728},
+		// 4:3 fills the height: 981 columns, 149 of bar left and 150 right.
+		{"4:3", 1440, 1080, 149, 0, 1130, 736},
+		// Vertical fills the height: 414 columns in the middle.
+		{"9:16", 1080, 1920, 433, 0, 847, 736},
+	} {
+		src := image.NewRGBA(image.Rect(0, 0, c.srcW, c.srcH))
+		fill(src, pic)
+		for _, mode := range []ResizeMode{ResizeBilinear, ResizeNearest} {
+			got := LetterboxTensorRect(src, w, h, 114, mode)
+			if len(got) != 3*h*w {
+				t.Fatalf("%s: %d values, want %d", c.name, len(got), 3*h*w)
+			}
+			bad := 0
+			for y := 0; y < h; y++ {
+				for x := 0; x < w; x++ {
+					want := [3]float32{bar, bar, bar}
+					if x >= c.x0 && x < c.x1 && y >= c.y0 && y < c.y1 {
+						want = [3]float32{1, 0, float32(51) / 255}
+					}
+					for ch := 0; ch < 3; ch++ {
+						if planeAt(got, w, h, ch, x, y) != want[ch] {
+							if bad == 0 {
+								t.Errorf("%s, mode %d: pixel (%d, %d) channel %d = %v, want %v",
+									c.name, mode, x, y, ch, planeAt(got, w, h, ch, x, y), want[ch])
+							}
+							bad++
+						}
+					}
+				}
+			}
+			if bad > 0 {
+				t.Errorf("%s, mode %d: %d values wrong", c.name, mode, bad)
+			}
+		}
+	}
+}
+
+// Equal sides are the square letterbox, value for value.
+func TestLetterboxTensorRect_SquareMatchesLetterboxTensor(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 20, 10))
+	for y := 0; y < 10; y++ {
+		for x := 0; x < 20; x++ {
+			src.SetRGBA(x, y, color.RGBA{R: uint8(x * 12), G: uint8(y * 25), B: uint8(x + y), A: 255})
+		}
+	}
+	for _, mode := range []ResizeMode{ResizeBilinear, ResizeNearest} {
+		want := LetterboxTensor(src, 16, 114, mode)
+		got := LetterboxTensorRect(src, 16, 16, 114, mode)
+		if len(got) != len(want) {
+			t.Fatalf("mode %d: %d values, want %d", mode, len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("mode %d: tensor[%d] = %v, want %v", mode, i, got[i], want[i])
+			}
+		}
+	}
+}
+
+// Rows and columns are not interchangeable: a picture with a different
+// colour in each corner keeps them in place in an input taller than wide.
+func TestLetterboxTensorRect_Orientation(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 4, 8))
+	fill(src, color.RGBA{A: 255})
+	src.SetRGBA(3, 0, color.RGBA{R: 255, A: 255}) // top right
+	src.SetRGBA(0, 7, color.RGBA{G: 255, A: 255}) // bottom left
+	const w, h = 6, 8
+	got := LetterboxTensorRect(src, w, h, 114, ResizeNearest)
+	// 4×8 into 6×8 is unscaled, one column of bar each side.
+	if v := planeAt(got, w, h, 0, 4, 0); v != 1 {
+		t.Errorf("top right R = %v, want 1", v)
+	}
+	if v := planeAt(got, w, h, 1, 1, 7); v != 1 {
+		t.Errorf("bottom left G = %v, want 1", v)
+	}
+	if v := planeAt(got, w, h, 0, 0, 3); v != float32(114)/255 {
+		t.Errorf("left bar = %v, want 114/255", v)
+	}
+}

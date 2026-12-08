@@ -248,3 +248,83 @@ func TestParseYOLOv8Output_ShortRaw(t *testing.T) {
 		t.Fatalf("expected nil for short raw, got %d dets", len(dets))
 	}
 }
+
+func TestUnletterboxRect(t *testing.T) {
+	type pt struct{ inX, inY, wantX, wantY float64 }
+	for _, c := range []struct {
+		name                         string
+		inputW, inputH, origW, origH int
+		pts                          []pt
+	}{
+		// scale 2/3, 8 rows of bar above and below, none at the sides.
+		{"16:9 in 1280x736", 1280, 736, 1920, 1080, []pt{
+			{0, 8, 0, 0},
+			{1280, 728, 1920, 1080},
+			{640, 368, 960, 540},
+			{320, 188, 480, 270},
+			// Inside a bar: clamped to the frame.
+			{640, 0, 960, 0},
+			{640, 736, 960, 1080},
+		}},
+		// scale 736/1080, the 981 columns of picture start at 149.5.
+		{"4:3 in 1280x736", 1280, 736, 1440, 1080, []pt{
+			{149.5, 0, 0, 0},
+			{1130.5, 736, 981 * 1080.0 / 736, 1080},
+			{640, 368, 490.5 * 1080.0 / 736, 540},
+			{0, 368, 0, 540},
+			{1280, 368, 1440, 540},
+		}},
+		// scale 736/1920, the 414 columns of picture start at 433.
+		{"9:16 in 1280x736", 1280, 736, 1080, 1920, []pt{
+			{433, 0, 0, 0},
+			{847, 736, 1080, 1920},
+			{640, 368, 540, 960},
+		}},
+		// An input taller than wide, bars above and below a wide frame.
+		{"16:9 in 736x1280", 736, 1280, 1920, 1080, []pt{
+			{0, 433, 0, 0},
+			{736, 847, 1920, 1080},
+			{368, 640, 960, 540},
+		}},
+		// Equal sides are the square mapping.
+		{"16:9 in 640", 640, 640, 1920, 1080, []pt{
+			{0, 140, 0, 0},
+			{640, 500, 1920, 1080},
+		}},
+	} {
+		unX, unY := unletterboxRect(c.inputW, c.inputH, c.origW, c.origH)
+		for _, p := range c.pts {
+			gotX, gotY := unX(p.inX), unY(p.inY)
+			if math.Abs(gotX-p.wantX) > 1e-6 || math.Abs(gotY-p.wantY) > 1e-6 {
+				t.Errorf("%s: (%v, %v) maps to (%v, %v), want (%v, %v)", c.name, p.inX, p.inY, gotX, gotY, p.wantX, p.wantY)
+			}
+		}
+	}
+}
+
+func TestParseYOLOv8OutputRect(t *testing.T) {
+	// A 128×72 box at the centre of a 1280×736 input is 192×108 at the
+	// centre of a 1920×1080 frame.
+	raw := buildYOLOv8Raw(1, 1, [][4]float32{{640, 368, 128, 72}}, [][]float32{{0.9}})
+	dets := ParseYOLOv8OutputRect(raw, 1, 1, 1280, 736, 0.5, []string{"ball"}, 1920, 1080)
+	if len(dets) != 1 {
+		t.Fatalf("got %d detections, want 1", len(dets))
+	}
+	want := [4]float64{864, 486, 1056, 594}
+	for i := range want {
+		if math.Abs(dets[0].BBox[i]-want[i]) > 1e-4 {
+			t.Errorf("bbox[%d] = %f, want %f", i, dets[0].BBox[i], want[i])
+		}
+	}
+	if dets[0].Label != "ball" || dets[0].ClassID != 0 {
+		t.Errorf("label %q class %d, want ball 0", dets[0].Label, dets[0].ClassID)
+	}
+
+	// Equal sides are ParseYOLOv8Output.
+	raw = buildYOLOv8Raw(1, 1, [][4]float32{{320, 320, 64, 64}}, [][]float32{{0.9}})
+	square := ParseYOLOv8Output(raw, 1, 1, 640, 0.5, nil, 1920, 1080)
+	rect := ParseYOLOv8OutputRect(raw, 1, 1, 640, 640, 0.5, nil, 1920, 1080)
+	if len(square) != 1 || len(rect) != 1 || square[0] != rect[0] {
+		t.Errorf("square %+v, rect with equal sides %+v", square, rect)
+	}
+}

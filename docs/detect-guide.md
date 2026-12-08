@@ -56,7 +56,7 @@ At least one of `ObjectModel` and `FaceModels` must be set.
 
 The object floor is low on purpose. A small or blurred ball scores well below a person, so the package returns weak candidates and the caller applies its own threshold. The face floor of `0.6` drops the detector's uncertain boxes.
 
-The object model keeps the `yolo` processor's defaults: layout read from the file, bilinear letterbox, pad value 114. The model must have a fixed square input; see [Exporting a model](yolo-guide.md#exporting-a-model). `ObjectInputSize()` reports that input side, or `0` when no object model is open.
+The object model keeps the `yolo` processor's defaults: layout read from the file, bilinear letterbox, pad value 114. The model must have a fixed input, square or [rectangular](yolo-guide.md#rectangular-input); see [Exporting a model](yolo-guide.md#exporting-a-model). `ObjectInputSize()` reports the longer side of that input, or `0` when no object model is open.
 
 ## Open errors
 

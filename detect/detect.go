@@ -202,8 +202,8 @@ func (d *Detector) Detect(img image.Image, want Want) (Result, error) {
 	return res, nil
 }
 
-// ObjectInputSize is the object model's square input side, or 0 when no
-// object model is open, including after Close.
+// ObjectInputSize is the longer side of the object model's input, or 0
+// when no object model is open, including after Close.
 func (d *Detector) ObjectInputSize() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()

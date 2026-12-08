@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`yolo`: rectangular model inputs.** The `yolo` processor runs a model
+  whose input is not square, such as a `[1, 3, 736, 1280]` export for 16:9
+  footage, which leaves out the padding rows a 1280 square spends about
+  42% of its work on. The shape is read from the file; the new
+  `input_width` and `input_height` params check it, and `input_size` still
+  checks the side of a square model. `YOLODetector.InputWidth` and
+  `InputHeight` report the shape, and `InputSize` is now the longer side.
+  `LetterboxTensorRect`, `ParseYOLOv8OutputRect` and
+  `ParseYOLOE2EOutputRect` are the same steps for callers that run a model
+  themselves. The `yolo_v8` alias still takes a square model only. See
+  [docs/yolo-guide.md](docs/yolo-guide.md#rectangular-input).
 - **`av`: an encoder's channel layouts and frame size.**
   `EncoderOptions.ChannelLayout` opens an audio encoder in a named layout,
   in place of the default for the channel count. `EncoderChannelLayouts`

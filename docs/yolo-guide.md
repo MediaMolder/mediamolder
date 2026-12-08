@@ -47,7 +47,7 @@ A normal Homebrew or distro install needs no extra configuration.
 
 ## Exporting a model
 
-Export with [Ultralytics](https://docs.ultralytics.com/modes/export/). The node reads the tensor shape, so the same processor accepts every layout below. Keep the export **static** (`dynamic=True` is rejected by `yolo`), **square**, **float32**, and a **single file**.
+Export with [Ultralytics](https://docs.ultralytics.com/modes/export/). The node reads the tensor shape, so the same processor accepts every layout below. Keep the export **static** (`dynamic=True` is rejected by `yolo`), **float32**, and a **single file**. The input can be square or, on `yolo`, [rectangular](#rectangular-input).
 
 ### YOLOv8 and YOLO11
 
@@ -82,6 +82,22 @@ yolo export model=yolo26n.pt format=onnx imgsz=640
 
 Older Ultralytics releases exported YOLO26 as end-to-end by default. Either file loads. Set `layout` only when you want Init to reject a file whose shape is the other head.
 
+### Rectangular input
+
+`yolo` runs a model whose input is wider than it is high, or the reverse. Ultralytics takes `imgsz` as height, then width:
+
+```bash
+yolo export model=yolo26s.pt format=onnx imgsz=736,1280 nms=False
+```
+
+That file has a `[1, 3, 736, 1280]` input. A 1920×1080 frame is scaled by two thirds to 1280×720 and centred, with 8 rows of padding above and below. In a 1280 square the same frame, at the same scale, sits between two bars of 280 rows, which the model still has to compute: the rectangle is about 42% less work for the same picture. Each side is a multiple of the model's largest stride, 32 for these families, which is why the height is 736 and not 720.
+
+The frame is always fitted whole, with one scale for both axes, and centred. A frame of another shape still runs, at a smaller scale: a vertical 1080×1920 frame fills 414×736 of that input, where it would fill 720×1280 of a 1280 square. Export the shape your footage has.
+
+The shape comes from the file, so no param is needed. `input_width` and `input_height` are optional checks: Init fails when one is set and differs from the file. `input_size` names both sides at once, so it matches a square model only, and it cannot be combined with the other two.
+
+The `yolo_v8` alias takes a square model only. A rectangular file fails its Init, as do `input_width` and `input_height`.
+
 ### Single-file ONNX
 
 Init reads the file once and builds the session from those bytes. A model that references a sibling `.onnx.data` fails. The error names `your-model.onnx.data` and asks for a single-file export. Do not split the weights out.
@@ -98,9 +114,13 @@ Init reads the file once and builds the session from those bytes. A model that r
 | Two outputs (segmentation proto) | input/output count |
 | float16 or int8 (`half=True`) | data type is not float32 |
 | Any dimension is -1, on `yolo` | re-export without `dynamic=True` |
-| Input is not `[1, 3, S, S]` | not square, the wrong rank, or a batch other than 1 |
+| Input is not `[1, 3, H, W]` | the wrong rank, a channel count other than 3, or a batch other than 1 |
+| Input is not square, on `yolo_v8` | the width and height, and to use `yolo` |
 | End-to-end pose / OBB such as `[1, 300, 56]` | `pose/OBB` |
-| `input_size` or `num_classes` set and different from the file | the two numbers |
+| `input_size`, `input_width`, `input_height` or `num_classes` set and different from the file | the two numbers |
+| `input_size` set for a rectangular model | the model's width and height, and to use `input_width` and `input_height` |
+| `input_size` together with `input_width` or `input_height` | that they cannot be combined |
+| `input_width` or `input_height` on `yolo_v8` | that the alias's input is square |
 | Raw head whose parsed names list is shorter than the class count | names versus class count |
 | External data | the `.onnx.data` path |
 
@@ -177,7 +197,8 @@ Examples: [69_yolo11_basic.json](../testdata/examples/69_yolo11_basic.json), [70
 | `agnostic_nms` | `false` | `true` | Class-agnostic NMS on a raw head. Ignored on an end-to-end head |
 | `conf` | `0.5` | `0.5` | Drop scores below this. A score equal to the threshold is kept |
 | `iou` | `0.45` | `0.45` | NMS overlap on a raw head. On an end-to-end head the value is ignored, and Init warns on stderr when you set the key |
-| `input_size` | from the model | from the model, or 640 on a dynamic alias fallback | When set to a positive number, must equal the model's square side |
+| `input_size` | from the model | from the model, or 640 on a dynamic alias fallback | When set to a positive number, must equal the side of a square model. A rectangular model never matches |
+| `input_width`, `input_height` | from the model | not available | When set to a positive whole number, must equal the model's input width or height. Either can be set alone. Not with `input_size` |
 | `num_classes` | from the model | from the model, or 80 on a dynamic alias fallback | When set, must equal the raw head's class count. On an end-to-end head it is checked only after `names` parses |
 | `input_name`, `output_name` | from the model | from the model, or `images` / `output0` on a dynamic alias fallback | Rename the bound tensors. Extra tensors still fail Init |
 | `labels_file` | model `names`, then the decimal class id | file, or `"unknown"` | One class name per line. Wins over model metadata |
@@ -207,7 +228,7 @@ This processor leaves `track_id` at 0.
 
 ## Letterbox
 
-`yolo` letterboxes to `S×S` with fill `pad_value` (default 114, the Ultralytics fill) and `resize` (default bilinear), then planar RGB in `[0, 1]`.
+`yolo` letterboxes to the model's input, `W×H`, with fill `pad_value` (default 114, the Ultralytics fill) and `resize` (default bilinear), then planar RGB in `[0, 1]`. The frame is scaled by the smaller of `W/width` and `H/height` and centred, so the bars are on one axis only.
 
 The alias uses black bars and nearest-neighbour sampling, the same path as before. `pad_value: 0` on `yolo` still bilinear-samples. To match the alias tensor, set both `pad_value: 0` and `resize: nearest`.
 
@@ -236,21 +257,23 @@ CSV output (`output_format: csv`) prints a row for every non-nil metadata value.
 
 ## Small objects
 
-For a sports or other small-object model, export a **1-class** detector at a **square** `imgsz` of 1280 or 1440, with `nms=False`:
+For a sports or other small-object model, export a **1-class** detector at an `imgsz` of 1280 or 1440, with `nms=False`:
 
 ```bash
 yolo export model=best.pt format=onnx imgsz=1280 nms=False
 ```
 
-The square size is baked into the file. `input_size` checks that size; it does not resize the network. `nms=False` exports the end-to-end head, so the node does not run NMS. Run it on `yolo` (pad 114), with `conf` around 0.15–0.25 and `process_every` 1.
+The size is baked into the file. `input_size` checks that size; it does not resize the network. `nms=False` exports the end-to-end head, so the node does not run NMS. Run it on `yolo` (pad 114), with `conf` around 0.15–0.25 and `process_every` 1.
 
-A rectangular export such as `imgsz=[736,1280]` fails Init because the input is not square. Tile the frame into square crops, or re-export a square model. This processor does not assign track ids and does not run ByteTrack or any other tracker.
+For 16:9 footage, a [rectangular export](#rectangular-input) such as `imgsz=736,1280` keeps the objects the same size in the model's input as a 1280 square does, and leaves out the padding rows. This processor does not assign track ids and does not run ByteTrack or any other tracker.
 
 ## The yolo_v8 alias
 
 `yolo_v8` stays registered. There is no deprecation log.
 
 When the file has a concrete shape, the alias uses that shape and those tensor names. `input_size` and `num_classes`, if you set them, must agree with the file. When the shape is dynamic, or ONNX Runtime cannot report a concrete shape, the alias uses the fixed formula above and the tensor names `images` and `output0` unless you override them. An explicit `layout` of `e2e` cannot be confirmed on that fallback, so Init fails; `auto` and `raw` proceed as raw.
+
+The alias's preprocessing is square, so a model with a [rectangular input](#rectangular-input) fails Init on it. Use `yolo` for those.
 
 `pad_value` and `resize` on the alias are ignored. Labels stay `"unknown"` unless `labels_file` is set. A frame with no detections returns no metadata, matching previous event-bus traffic.
 
@@ -310,7 +333,7 @@ if err := yolo.Init(map[string]any{"model": "/models/yolo26n.onnx", "conf": 0.25
 }
 defer yolo.Close()
 
-size := yolo.InputSize()          // the model's square input side, e.g. 640
+size := yolo.InputSize()          // the longer side of the model's input, e.g. 640
 dets, err := yolo.DetectImage(img) // img is any image.Image
 ```
 
@@ -319,7 +342,7 @@ dets, err := yolo.DetectImage(img) // img is any image.Image
 - The result is an empty, non-nil slice when nothing is found.
 - It returns an error before `Init`, after `Close`, and on the `yolo_v8` alias, which has no image path.
 - It is not safe for concurrent use. Serialize calls on one detector.
-- `InputSize` is read from the model file at `Init` and is `0` before that.
+- `InputSize`, `InputWidth` and `InputHeight` are read from the model file at `Init` and are `0` before that. `InputSize` is the longer of the two sides: 1280 for a model 1280 wide and 736 high.
 
 The [`detect`](detect-guide.md) package builds on these to return people, sports balls, and faces from one picture.
 
@@ -360,7 +383,7 @@ Re-export without `dynamic=True`, as one `.onnx` file. A sibling `.onnx.data` is
 
 ### not square / pose/OBB / task
 
-The file is not a square float32 detection model. Segmentation, pose, and OBB exports fail here. Re-export `task=detect`.
+The file is not a float32 detection model, or it has a rectangular input and the node is `yolo_v8`. Segmentation, pose, and OBB exports fail here; re-export `task=detect`. Run a rectangular model on `yolo`.
 
 ### No boxes
 

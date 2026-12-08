@@ -56,7 +56,8 @@ func ImageToFloat32Tensor(img image.Image, targetSize int) []float32 {
 	return rgbaToPlanar(Letterbox(img, targetSize, targetSize))
 }
 
-// ResizeMode selects the sampler used by LetterboxTensor.
+// ResizeMode selects the sampler used by LetterboxTensor and
+// LetterboxTensorRect.
 type ResizeMode int
 
 const (
@@ -71,11 +72,19 @@ const (
 // ResizeNearest with pad 0 matches ImageToFloat32Tensor, including
 // Letterbox's integer pad. It does not use the float reverse-mapping.
 func LetterboxTensor(img image.Image, size int, pad uint8, mode ResizeMode) []float32 {
+	return LetterboxTensorRect(img, size, size, pad, mode)
+}
+
+// LetterboxTensorRect is LetterboxTensor for a model input that is not
+// square: img is fitted inside targetW×targetH with one scale for both
+// axes and centred, with bars on whichever axis has room left over. The
+// tensor holds 3*targetH*targetW values, each plane in row order.
+func LetterboxTensorRect(img image.Image, targetW, targetH int, pad uint8, mode ResizeMode) []float32 {
 	var lb *image.RGBA
 	if mode == ResizeBilinear {
-		lb = letterboxBilinear(img, size, size, pad)
+		lb = letterboxBilinear(img, targetW, targetH, pad)
 	} else {
-		lb = letterboxNearest(img, size, size, pad)
+		lb = letterboxNearest(img, targetW, targetH, pad)
 	}
 	return rgbaToPlanar(lb)
 }

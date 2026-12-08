@@ -88,10 +88,16 @@ func DetectYOLOLayout(outShape []int64) (YOLOLayout, error) {
 // decimal class index. Boxes are mapped back through the same float
 // letterbox used by ParseYOLOv8Output.
 func ParseYOLOE2EOutput(raw []float32, maxDet, inputSize int, confThresh float64, labels []string, origW, origH int) []Detection {
+	return ParseYOLOE2EOutputRect(raw, maxDet, inputSize, inputSize, confThresh, labels, origW, origH)
+}
+
+// ParseYOLOE2EOutputRect is ParseYOLOE2EOutput for a model whose input is
+// inputW wide and inputH high, the two not necessarily equal.
+func ParseYOLOE2EOutputRect(raw []float32, maxDet, inputW, inputH int, confThresh float64, labels []string, origW, origH int) []Detection {
 	if maxDet < 1 || len(raw)/6 < maxDet {
 		return nil
 	}
-	unX, unY := unletterbox(inputSize, origW, origH)
+	unX, unY := unletterboxRect(inputW, inputH, origW, origH)
 	var dets []Detection
 	for i := 0; i < maxDet; i++ {
 		row := raw[i*6 : i*6+6]
@@ -322,6 +328,31 @@ func (p *nameParser) quoted() (string, bool) {
 	return "", false
 }
 
+// yoloIntParam reads an optional whole-number param that must not be
+// negative. JSON gives a float64 and a Go caller may give an int. A
+// missing key is 0, which every such param reads as unset.
+func yoloIntParam(params map[string]any, key string) (int, error) {
+	v, ok := params[key]
+	if !ok {
+		return 0, nil
+	}
+	var f float64
+	switch n := v.(type) {
+	case float64:
+		f = n
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	default:
+		return 0, fmt.Errorf("%s %v is not a number", key, v)
+	}
+	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
+		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", key, v)
+	}
+	return int(f), nil
+}
+
 // yoloIO is one concrete tensor from an ONNX model, detached from the
 // runtime types so layout checks can run without ONNX Runtime.
 type yoloIO struct {
@@ -330,23 +361,28 @@ type yoloIO struct {
 	DataType string
 }
 
-// yoloModel is the decoded shape of a detection model.
+// yoloModel is the decoded shape of a detection model. The input is
+// [1, 3, InputHeight, InputWidth]; InputSize is the longer of the two
+// sides, which is either of them when the input is square.
 type yoloModel struct {
-	Layout     YOLOLayout
-	InputName  string
-	OutputName string
-	InputSize  int
-	NumClasses int
-	NumPreds   int
-	MaxDet     int
+	Layout      YOLOLayout
+	InputName   string
+	OutputName  string
+	InputSize   int
+	InputWidth  int
+	InputHeight int
+	NumClasses  int
+	NumPreds    int
+	MaxDet      int
 }
 
 // interpretYOLOIO checks a single-input, single-output detection model.
-// inputSize and numClasses are the user params; 0 means unset.
-// namesOK is false when names were absent or failed to parse. A failed
-// parse is not reported here. On an end-to-end head, numClasses is
-// checked only when names parsed.
-func interpretYOLOIO(inputs, outputs []yoloIO, task string, taskSet bool, names []string, namesOK bool, inputSize, numClasses int, inputName, outputName, layout string) (yoloModel, error) {
+// inputSize, inputWidth, inputHeight and numClasses are the user params;
+// 0 means unset. inputSize names both sides, so it matches only a square
+// input of that side. namesOK is false when names were absent or failed
+// to parse. A failed parse is not reported here. On an end-to-end head,
+// numClasses is checked only when names parsed.
+func interpretYOLOIO(inputs, outputs []yoloIO, task string, taskSet bool, names []string, namesOK bool, inputSize, inputWidth, inputHeight, numClasses int, inputName, outputName, layout string) (yoloModel, error) {
 	if taskSet && task != "detect" {
 		return yoloModel{}, fmt.Errorf("task %q is not detect", task)
 	}
@@ -364,13 +400,13 @@ func interpretYOLOIO(inputs, outputs []yoloIO, task string, taskSet bool, names 
 		return yoloModel{}, fmt.Errorf("output data type %s, want float32", out.DataType)
 	}
 	if len(in.Dims) != 4 || in.Dims[1] != 3 {
-		return yoloModel{}, fmt.Errorf("input shape %v, want [1, 3, S, S]", in.Dims)
+		return yoloModel{}, fmt.Errorf("input shape %v, want [1, 3, H, W]", in.Dims)
 	}
 	if in.Dims[0] != 1 {
 		return yoloModel{}, fmt.Errorf("input batch %d, want 1", in.Dims[0])
 	}
-	if in.Dims[2] != in.Dims[3] || in.Dims[2] < 1 {
-		return yoloModel{}, fmt.Errorf("input shape %v is not square", in.Dims)
+	if in.Dims[2] < 1 || in.Dims[3] < 1 {
+		return yoloModel{}, fmt.Errorf("input shape %v has an empty side", in.Dims)
 	}
 	if len(out.Dims) != 3 {
 		return yoloModel{}, fmt.Errorf("output shape %v, want rank 3", out.Dims)
@@ -395,15 +431,26 @@ func interpretYOLOIO(inputs, outputs []yoloIO, task string, taskSet bool, names 
 	default:
 		return yoloModel{}, fmt.Errorf("layout %q is not auto, raw, or e2e", layout)
 	}
-	s := int(in.Dims[2])
-	if inputSize > 0 && inputSize != s {
-		return yoloModel{}, fmt.Errorf("input_size %d does not match model (%d)", inputSize, s)
+	h, w := int(in.Dims[2]), int(in.Dims[3])
+	if inputSize > 0 && (inputSize != w || inputSize != h) {
+		if w == h {
+			return yoloModel{}, fmt.Errorf("input_size %d does not match model (%d)", inputSize, w)
+		}
+		return yoloModel{}, fmt.Errorf("input_size %d does not match model (%d wide, %d high); use input_width and input_height", inputSize, w, h)
+	}
+	if inputWidth > 0 && inputWidth != w {
+		return yoloModel{}, fmt.Errorf("input_width %d does not match model (%d)", inputWidth, w)
+	}
+	if inputHeight > 0 && inputHeight != h {
+		return yoloModel{}, fmt.Errorf("input_height %d does not match model (%d)", inputHeight, h)
 	}
 	spec := yoloModel{
-		Layout:     yoloLayout,
-		InputName:  in.Name,
-		OutputName: out.Name,
-		InputSize:  s,
+		Layout:      yoloLayout,
+		InputName:   in.Name,
+		OutputName:  out.Name,
+		InputSize:   max(w, h),
+		InputWidth:  w,
+		InputHeight: h,
 	}
 	if inputName != "" {
 		spec.InputName = inputName
@@ -462,10 +509,10 @@ func yoloExternalData(err error) bool {
 // decodeYOLO turns a model output into detections. legacy keeps the
 // yolo_v8 label rule ("unknown" on a miss) and agnostic selects
 // class-agnostic NMS. An end-to-end head is already de-duplicated.
-func decodeYOLO(layout YOLOLayout, raw []float32, numClasses, numPreds, maxDet, inputSize int, confThresh, iouThresh float64, labels []string, origW, origH int, legacy, agnostic bool) []Detection {
+func decodeYOLO(layout YOLOLayout, raw []float32, numClasses, numPreds, maxDet, inputW, inputH int, confThresh, iouThresh float64, labels []string, origW, origH int, legacy, agnostic bool) []Detection {
 	var dets []Detection
 	if layout == YOLOLayoutE2E {
-		dets = ParseYOLOE2EOutput(raw, maxDet, inputSize, confThresh, labels, origW, origH)
+		dets = ParseYOLOE2EOutputRect(raw, maxDet, inputW, inputH, confThresh, labels, origW, origH)
 		if legacy {
 			for i := range dets {
 				if dets[i].ClassID < 0 || dets[i].ClassID >= len(labels) {
@@ -475,7 +522,7 @@ func decodeYOLO(layout YOLOLayout, raw []float32, numClasses, numPreds, maxDet, 
 		}
 		return dets
 	}
-	dets = ParseYOLOv8Output(raw, numClasses, numPreds, inputSize, confThresh, labels, origW, origH)
+	dets = ParseYOLOv8OutputRect(raw, numClasses, numPreds, inputW, inputH, confThresh, labels, origW, origH)
 	if !legacy {
 		for i := range dets {
 			if dets[i].ClassID < 0 || dets[i].ClassID >= len(labels) {

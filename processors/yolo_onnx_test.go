@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -347,5 +348,303 @@ func TestYOLODetectImageMatchesProcess(t *testing.T) {
 	}
 	if _, err := yolo.DetectImage(img); err == nil || !strings.Contains(err.Error(), "after Close") {
 		t.Fatalf("DetectImage after Close: %v", err)
+	}
+}
+
+// whiteImage is a w×h picture with every channel at 255.
+func whiteImage(w, h int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	return img
+}
+
+// whiteFrame is whiteImage as a video frame. The caller closes it.
+func whiteFrame(t *testing.T, w, h int) *av.Frame {
+	t.Helper()
+	frame, err := av.NewVideoFrame(w, h, av.PixFmtRGBA())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plane := frame.Plane(0)
+	for i := range plane {
+		plane[i] = 255
+	}
+	return frame
+}
+
+// rectE2EModel is an end-to-end model with a 1280×736 input and three
+// rows. Row 0 covers the 720 rows a 16:9 picture fills and scores the
+// mean of the input. Row 1 is a fixed box at the centre. Row 2 scores
+// below any threshold used here.
+func rectE2EModel(t *testing.T) string {
+	t.Helper()
+	base := e2eRaw(
+		[6]float32{0, 8, 1280, 728, 0, 0},
+		[6]float32{576, 332, 704, 404, 0.5, 1},
+		[6]float32{10, 10, 20, 20, 0.01, 0},
+	)
+	gain := make([]float32, len(base))
+	gain[4] = 1
+	return writeYOLOModel(t, []int64{1, 3, 736, 1280}, []int64{1, 3, 6}, base, gain,
+		map[string]string{"task": "detect", "names": "{0: 'person', 1: 'ball'}"})
+}
+
+func assertBBox(t *testing.T, what string, got, want [4]float64) {
+	t.Helper()
+	for i := range want {
+		if math.Abs(got[i]-want[i]) > 1e-3 {
+			t.Errorf("%s: bbox %v, want %v", what, got, want)
+			return
+		}
+	}
+}
+
+// A model exported with a 1280×736 input is fed a 1280×736 letterbox and
+// its boxes are mapped back with that shape, from Process and DetectImage
+// alike.
+func TestYOLORectangularModel(t *testing.T) {
+	needONNXRuntime(t)
+	model := rectE2EModel(t)
+
+	for name, params := range map[string]map[string]any{
+		"shape from the file":  {},
+		"width and height":     {"input_width": 1280.0, "input_height": 736.0},
+		"width only":           {"input_width": 1280.0},
+		"width and height int": {"input_width": 1280, "input_height": 736},
+	} {
+		t.Run(name, func(t *testing.T) {
+			params["model"] = model
+			params["conf"] = 0.25
+			yolo := &YOLODetector{name: "yolo"}
+			if err := yolo.Init(params); err != nil {
+				t.Fatal(err)
+			}
+			defer yolo.Close()
+			if yolo.InputWidth() != 1280 || yolo.InputHeight() != 736 || yolo.InputSize() != 1280 {
+				t.Fatalf("input %d wide, %d high, size %d; want 1280, 736, 1280",
+					yolo.InputWidth(), yolo.InputHeight(), yolo.InputSize())
+			}
+
+			dets, err := yolo.DetectImage(whiteImage(1920, 1080))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(dets) != 2 {
+				t.Fatalf("%d detections, want 2: %+v", len(dets), dets)
+			}
+			// 720 rows of white and 16 of the 114 bar. The runtime adds
+			// 2.8 million float32 values, so its mean is good to about
+			// 1e-4; one row or column out moves it by 4e-4 or more.
+			const meanTol = 3e-4
+			wantMean := (720 + 16*114.0/255) / 736
+			if math.Abs(dets[0].Confidence-wantMean) > meanTol {
+				t.Errorf("the model saw a mean of %v, want %v: the letterbox is not 1280×736 with 8-row bars", dets[0].Confidence, wantMean)
+			}
+			assertBBox(t, "full picture", dets[0].BBox, [4]float64{0, 0, 1920, 1080})
+			assertBBox(t, "centre box", dets[1].BBox, [4]float64{864, 486, 1056, 594})
+			if dets[0].Label != "person" || dets[1].Label != "ball" || dets[1].ClassID != 1 {
+				t.Errorf("labels %q %q, class %d", dets[0].Label, dets[1].Label, dets[1].ClassID)
+			}
+
+			frame := whiteFrame(t, 1920, 1080)
+			defer frame.Close()
+			_, meta, err := yolo.Process(frame, ProcessorContext{MediaType: av.MediaTypeVideo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(dets, meta.Detections) {
+				t.Errorf("DetectImage and Process differ:\n%+v\n%+v", dets, meta.Detections)
+			}
+
+			// A 4:3 picture is pillarboxed: 981 columns of picture, so
+			// the centre box is 128/(736/1080) wide in the frame.
+			dets, err = yolo.DetectImage(whiteImage(1440, 1080))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(dets) != 2 {
+				t.Fatalf("4:3: %d detections, want 2", len(dets))
+			}
+			wantMean = (981 + 299*114.0/255) / 1280
+			if math.Abs(dets[0].Confidence-wantMean) > meanTol {
+				t.Errorf("4:3: the model saw a mean of %v, want %v", dets[0].Confidence, wantMean)
+			}
+			s := 1080.0 / 736
+			assertBBox(t, "4:3 centre box", dets[1].BBox,
+				[4]float64{(576 - 149.5) * s, 332 * s, (704 - 149.5) * s, 404 * s})
+		})
+	}
+}
+
+func TestYOLORectangularModel_RawHead(t *testing.T) {
+	needONNXRuntime(t)
+	// [1, 4+1, 8]: one class, eight predictions, the first a 128×72 box
+	// at the centre that scores the mean of the input.
+	const preds = 8
+	base := buildYOLOv8Raw(1, preds, [][4]float32{{640, 368, 128, 72}}, nil)
+	gain := make([]float32, len(base))
+	gain[4*preds] = 1
+	model := writeYOLOModel(t, []int64{1, 3, 736, 1280}, []int64{1, 5, preds}, base, gain, nil)
+
+	yolo := &YOLODetector{name: "yolo"}
+	if err := yolo.Init(map[string]any{"model": model}); err != nil {
+		t.Fatal(err)
+	}
+	defer yolo.Close()
+	dets, err := yolo.DetectImage(whiteImage(1920, 1080))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dets) != 1 {
+		t.Fatalf("%d detections, want 1: %+v", len(dets), dets)
+	}
+	assertBBox(t, "centre box", dets[0].BBox, [4]float64{864, 486, 1056, 594})
+}
+
+func TestYOLORectangularModel_Rejects(t *testing.T) {
+	needONNXRuntime(t)
+	model := rectE2EModel(t)
+	for name, c := range map[string]struct {
+		node   string
+		params map[string]any
+		want   string
+	}{
+		"input_size as the long side": {"yolo", map[string]any{"input_size": 1280.0},
+			"input_size 1280 does not match model (1280 wide, 736 high)"},
+		"wrong width":  {"yolo", map[string]any{"input_width": 1920.0, "input_height": 736.0}, "input_width 1920 does not match model (1280)"},
+		"wrong height": {"yolo", map[string]any{"input_height": 720.0}, "input_height 720 does not match model (736)"},
+		"swapped":      {"yolo", map[string]any{"input_width": 736.0, "input_height": 1280.0}, "input_width 736"},
+		"the yolo_v8 alias": {"yolo_v8", map[string]any{},
+			"yolo_v8: model input is 1280 wide and 736 high; the yolo_v8 alias takes a square input only"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := Get(c.node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.params["model"] = model
+			err = p.Init(c.params)
+			if err == nil {
+				p.Close()
+				t.Fatalf("Init accepted the model, want an error holding %q", c.want)
+			}
+			if !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), c.node+":") {
+				t.Fatalf("error = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// A square model is unchanged: its side is taken under any of the three
+// names, and the yolo_v8 alias still runs it.
+func TestYOLOSquareModel(t *testing.T) {
+	needONNXRuntime(t)
+	const preds = 8
+	base := buildYOLOv8Raw(1, preds, [][4]float32{{32, 32, 16, 16}}, [][]float32{{0.9}})
+	model := writeYOLOModel(t, []int64{1, 3, 64, 64}, []int64{1, 5, preds}, base, make([]float32, len(base)), nil)
+
+	for name, c := range map[string]struct {
+		node   string
+		params map[string]any
+	}{
+		"yolo":                       {"yolo", map[string]any{}},
+		"yolo, input_size":           {"yolo", map[string]any{"input_size": 64.0}},
+		"yolo, width and height":     {"yolo", map[string]any{"input_width": 64.0, "input_height": 64.0}},
+		"yolo_v8":                    {"yolo_v8", map[string]any{}},
+		"yolo_v8, input_size":        {"yolo_v8", map[string]any{"input_size": 64.0, "num_classes": 1.0}},
+		"yolo_v8, zero width is off": {"yolo_v8", map[string]any{"input_width": 0.0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := Get(c.node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			yolo := p.(*YOLODetector)
+			c.params["model"] = model
+			if err := yolo.Init(c.params); err != nil {
+				t.Fatal(err)
+			}
+			defer yolo.Close()
+			if yolo.InputSize() != 64 || yolo.InputWidth() != 64 || yolo.InputHeight() != 64 {
+				t.Fatalf("input %d wide, %d high, size %d; want 64 each", yolo.InputWidth(), yolo.InputHeight(), yolo.InputSize())
+			}
+			// 128×64 into 64: scale 1/2, 16 rows of bar above and below.
+			frame := whiteFrame(t, 128, 64)
+			defer frame.Close()
+			_, meta, err := yolo.Process(frame, ProcessorContext{MediaType: av.MediaTypeVideo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if meta == nil || len(meta.Detections) != 1 {
+				t.Fatalf("metadata %+v, want one detection", meta)
+			}
+			assertBBox(t, "box", meta.Detections[0].BBox, [4]float64{48, 16, 80, 48})
+		})
+	}
+
+	if err := (&YOLODetector{name: "yolo"}).Init(map[string]any{"model": model, "input_size": 32.0}); err == nil ||
+		!strings.Contains(err.Error(), "input_size 32 does not match model (64)") {
+		t.Fatalf("wrong input_size on a square model: %v", err)
+	}
+}
+
+func TestYOLOApplyModel(t *testing.T) {
+	rect := yoloModel{Layout: YOLOLayoutE2E, InputSize: 1280, InputWidth: 1280, InputHeight: 736, MaxDet: 300}
+	yolo := &YOLODetector{name: "yolo"}
+	if err := yolo.applyModel(rect); err != nil {
+		t.Fatal(err)
+	}
+	if yolo.inputW != 1280 || yolo.inputH != 736 || yolo.inputSize != 1280 || yolo.maxDet != 300 || yolo.layout != YOLOLayoutE2E {
+		t.Fatalf("applied %+v", yolo)
+	}
+	alias := &YOLODetector{name: "yolo_v8", legacyV8: true}
+	if err := alias.applyModel(rect); err == nil || !strings.Contains(err.Error(), "square input only") {
+		t.Fatalf("yolo_v8 with a rectangular model: %v", err)
+	}
+	if alias.inputW != 0 || alias.inputH != 0 {
+		t.Fatalf("a refused model was applied: %d×%d", alias.inputW, alias.inputH)
+	}
+	square := yoloModel{Layout: YOLOLayoutRaw, InputSize: 640, InputWidth: 640, InputHeight: 640, NumClasses: 80, NumPreds: 8400}
+	if err := alias.applyModel(square); err != nil || alias.inputW != 640 || alias.inputH != 640 {
+		t.Fatalf("yolo_v8 with a square model: %v, %d×%d", err, alias.inputW, alias.inputH)
+	}
+}
+
+func TestYOLOPrepareInputShape(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "m.onnx")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	yolo := &YOLODetector{name: "yolo"}
+	if err := yolo.prepare(map[string]any{"model": model, "input_width": 1280.0, "input_height": 736.0}); err != nil {
+		t.Fatal(err)
+	}
+	if yolo.reqInputW != 1280 || yolo.reqInputH != 736 || yolo.reqInputSize != 0 {
+		t.Fatalf("asked %d×%d, size %d", yolo.reqInputW, yolo.reqInputH, yolo.reqInputSize)
+	}
+	for name, c := range map[string]struct {
+		legacy bool
+		params map[string]any
+		want   string
+	}{
+		"size with width":   {false, map[string]any{"input_size": 1280.0, "input_width": 1280.0}, "input_size cannot be combined"},
+		"size with height":  {false, map[string]any{"input_size": 736.0, "input_height": 736.0}, "input_size cannot be combined"},
+		"negative width":    {false, map[string]any{"input_width": -1280.0}, "input_width -1280"},
+		"fractional height": {false, map[string]any{"input_height": 736.5}, "input_height 736.5"},
+		"width as text":     {false, map[string]any{"input_width": "1280"}, "input_width 1280 is not a number"},
+		"width on yolo_v8":  {true, map[string]any{"input_width": 1280.0}, "not available on the yolo_v8 alias"},
+		"height on yolo_v8": {true, map[string]any{"input_height": 736.0}, "not available on the yolo_v8 alias"},
+	} {
+		p := &YOLODetector{name: "yolo", legacyV8: c.legacy}
+		if c.legacy {
+			p.name = "yolo_v8"
+		}
+		c.params["model"] = model
+		err := p.prepare(c.params)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), p.name+":") {
+			t.Errorf("%s: error = %v, want %q", name, err, c.want)
+		}
 	}
 }

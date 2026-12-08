@@ -37,6 +37,8 @@ type YOLODetector struct {
 	confThresh   float64
 	iouThresh    float64
 	inputSize    int
+	inputW       int
+	inputH       int
 	numClasses   int
 	numPreds     int
 	maxDet       int
@@ -51,6 +53,8 @@ type YOLODetector struct {
 	inputName     string
 	outputName    string
 	reqInputSize  int
+	reqInputW     int
+	reqInputH     int
 	reqNumClasses int
 	layoutParam   string
 	iouSet        bool
@@ -116,6 +120,21 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 	}
 	if v, ok := params["input_size"].(float64); ok && v > 0 {
 		p.reqInputSize = int(v)
+	}
+	var err error
+	if p.reqInputW, err = yoloIntParam(params, "input_width"); err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if p.reqInputH, err = yoloIntParam(params, "input_height"); err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if p.reqInputW > 0 || p.reqInputH > 0 {
+		if p.legacyV8 {
+			return fmt.Errorf("%s: input_width and input_height are not available on the yolo_v8 alias, whose input is square; use yolo", p.name)
+		}
+		if p.reqInputSize > 0 {
+			return fmt.Errorf("%s: input_size cannot be combined with input_width or input_height", p.name)
+		}
 	}
 	if v, ok := params["num_classes"].(float64); ok && v > 0 {
 		p.reqNumClasses = int(v)
@@ -193,6 +212,7 @@ func (p *YOLODetector) applyLegacyFormula() {
 	if p.reqInputSize > 0 {
 		p.inputSize = p.reqInputSize
 	}
+	p.inputW, p.inputH = p.inputSize, p.inputSize
 	p.numClasses = 80
 	if p.reqNumClasses > 0 {
 		p.numClasses = p.reqNumClasses
@@ -253,22 +273,38 @@ func (p *YOLODetector) introspect(data []byte) error {
 	spec, err := interpretYOLOIO(
 		yoloIOs(inputs), yoloIOs(outputs),
 		task, taskSet, names, namesOK,
-		p.reqInputSize, p.reqNumClasses,
+		p.reqInputSize, p.reqInputW, p.reqInputH, p.reqNumClasses,
 		p.inputName, p.outputName, p.layoutParam,
 	)
 	if err != nil {
 		return p.prefixYOLO(err)
 	}
+	if err := p.applyModel(spec); err != nil {
+		return err
+	}
+	if len(p.labels) == 0 && namesOK {
+		p.labels = names
+	}
+	return nil
+}
+
+// applyModel takes the shape read from the model file. The yolo_v8 alias
+// keeps its square preprocessing, so it refuses an input that is not
+// square instead of feeding it a tensor of the wrong shape.
+func (p *YOLODetector) applyModel(spec yoloModel) error {
+	if p.legacyV8 && spec.InputWidth != spec.InputHeight {
+		return fmt.Errorf("%s: model input is %d wide and %d high; the yolo_v8 alias takes a square input only, use yolo",
+			p.name, spec.InputWidth, spec.InputHeight)
+	}
 	p.layout = spec.Layout
 	p.inputSize = spec.InputSize
+	p.inputW = spec.InputWidth
+	p.inputH = spec.InputHeight
 	p.numClasses = spec.NumClasses
 	p.numPreds = spec.NumPreds
 	p.maxDet = spec.MaxDet
 	p.inputName = spec.InputName
 	p.outputName = spec.OutputName
-	if len(p.labels) == 0 && namesOK {
-		p.labels = names
-	}
 	return nil
 }
 
@@ -305,8 +341,7 @@ func (p *YOLODetector) prefixYOLO(err error) error {
 }
 
 func (p *YOLODetector) bindSession(data []byte, params map[string]any) error {
-	inSize := int64(p.inputSize)
-	inCount, err := yoloFloatCount(1, 3, inSize, inSize)
+	inCount, err := yoloFloatCount(1, 3, int64(p.inputH), int64(p.inputW))
 	if err != nil {
 		return fmt.Errorf("%s: input %w", p.name, err)
 	}
@@ -319,7 +354,7 @@ func (p *YOLODetector) bindSession(data []byte, params map[string]any) error {
 	if _, err := yoloFloatCount(outDims...); err != nil {
 		return fmt.Errorf("%s: output %w", p.name, err)
 	}
-	inputShape := ort.NewShape(1, 3, inSize, inSize)
+	inputShape := ort.NewShape(1, 3, int64(p.inputH), int64(p.inputW))
 	p.inputTensor, err = ort.NewTensor(inputShape, make([]float32, inCount))
 	if err != nil {
 		return fmt.Errorf("%s: input tensor: %w", p.name, err)
@@ -431,10 +466,23 @@ func (p *YOLODetector) DetectImage(img image.Image) ([]Detection, error) {
 	return dets, nil
 }
 
-// InputSize is the model's square input side, read from the file at Init.
-// It is 0 before Init.
+// InputSize is the longer side of the model's input, read from the file
+// at Init: the side of a square input, 1280 for one 1280 wide and 736
+// high. It is 0 before Init.
 func (p *YOLODetector) InputSize() int {
 	return p.inputSize
+}
+
+// InputWidth is the width of the model's input in pixels, read from the
+// file at Init. It is 0 before Init.
+func (p *YOLODetector) InputWidth() int {
+	return p.inputW
+}
+
+// InputHeight is the height of the model's input in pixels, read from the
+// file at Init. It is 0 before Init.
+func (p *YOLODetector) InputHeight() int {
+	return p.inputH
 }
 
 func (p *YOLODetector) letterbox(img image.Image) []float32 {
@@ -442,7 +490,7 @@ func (p *YOLODetector) letterbox(img image.Image) []float32 {
 	if p.bilinear {
 		mode = ResizeBilinear
 	}
-	return LetterboxTensor(img, p.inputSize, p.pad, mode)
+	return LetterboxTensorRect(img, p.inputW, p.inputH, p.pad, mode)
 }
 
 // infer reuses the session's bound input and output tensors, so it is not
@@ -456,7 +504,7 @@ func (p *YOLODetector) infer(tensor []float32, origW, origH int) ([]Detection, e
 	if err := p.session.Run(); err != nil {
 		return nil, fmt.Errorf("%s: inference: %w", p.name, err)
 	}
-	return decodeYOLO(p.layout, p.outputTensor.GetData(), p.numClasses, p.numPreds, p.maxDet, p.inputSize,
+	return decodeYOLO(p.layout, p.outputTensor.GetData(), p.numClasses, p.numPreds, p.maxDet, p.inputW, p.inputH,
 		p.confThresh, p.iouThresh, p.labels, origW, origH, p.legacyV8, p.agnosticNMS), nil
 }
 

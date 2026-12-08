@@ -128,6 +128,42 @@ func TestParseYOLOE2EOutput_Letterbox1920x1080(t *testing.T) {
 	}
 }
 
+func TestParseYOLOE2EOutputRect(t *testing.T) {
+	// 1920×1080 into 1280×736: scale 2/3, 8 rows of bar above and below.
+	raw := e2eRaw(
+		[6]float32{0, 8, 1280, 728, 0.9, 0},
+		[6]float32{576, 332, 704, 404, 0.8, 1},
+	)
+	dets := ParseYOLOE2EOutputRect(raw, 2, 1280, 736, 0.25, []string{"person", "ball"}, 1920, 1080)
+	if len(dets) != 2 {
+		t.Fatalf("got %d detections, want 2", len(dets))
+	}
+	for i, want := range [][4]float64{{0, 0, 1920, 1080}, {864, 486, 1056, 594}} {
+		for j := range want {
+			if math.Abs(dets[i].BBox[j]-want[j]) > 1e-4 {
+				t.Errorf("detection %d bbox[%d] = %f, want %f", i, j, dets[i].BBox[j], want[j])
+			}
+		}
+	}
+	if dets[1].Label != "ball" {
+		t.Errorf("label = %q, want ball", dets[1].Label)
+	}
+
+	// The same box read as a 1280 square would land 272 rows too high.
+	square := ParseYOLOE2EOutput(raw, 2, 1280, 0.25, nil, 1920, 1080)
+	if square[1].BBox[1] == dets[1].BBox[1] {
+		t.Error("a square 1280 input gave the rectangular mapping")
+	}
+
+	// Equal sides are ParseYOLOE2EOutput.
+	raw = e2eRaw([6]float32{100, 140, 200, 200, 0.9, 0})
+	a := ParseYOLOE2EOutput(raw, 1, 640, 0.25, nil, 1920, 1080)
+	b := ParseYOLOE2EOutputRect(raw, 1, 640, 640, 0.25, nil, 1920, 1080)
+	if len(a) != 1 || len(b) != 1 || a[0] != b[0] {
+		t.Errorf("square %+v, rect with equal sides %+v", a, b)
+	}
+}
+
 func TestParseYOLOE2EOutput_FloatLetterboxOffset(t *testing.T) {
 	// 8×3 into 11. scale = 11/8, scaled height rounds to 4, float offset is 3.5.
 	// Integer (target-new)/2 would be 3 and would move y1 off 0.
@@ -469,11 +505,12 @@ func FuzzParseYOLONames(f *testing.F) {
 func TestInterpretYOLOIO(t *testing.T) {
 	in := yoloIO{Name: "images", Dims: []int64{1, 3, 640, 640}, DataType: "float32"}
 	raw := yoloIO{Name: "output0", Dims: []int64{1, 84, 8400}, DataType: "float32"}
-	spec, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{raw}, "detect", true, nil, false, 0, 0, "", "", "auto")
+	spec, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{raw}, "detect", true, nil, false, 0, 0, 0, 0, "", "", "auto")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.Layout != YOLOLayoutRaw || spec.InputSize != 640 || spec.NumClasses != 80 || spec.NumPreds != 8400 {
+	if spec.Layout != YOLOLayoutRaw || spec.InputSize != 640 || spec.InputWidth != 640 || spec.InputHeight != 640 ||
+		spec.NumClasses != 80 || spec.NumPreds != 8400 {
 		t.Fatalf("spec = %+v", spec)
 	}
 	if spec.InputName != "images" || spec.OutputName != "output0" {
@@ -481,7 +518,7 @@ func TestInterpretYOLOIO(t *testing.T) {
 	}
 
 	e2e := yoloIO{Name: "output0", Dims: []int64{1, 300, 6}, DataType: "float32"}
-	spec, err = interpretYOLOIO([]yoloIO{in}, []yoloIO{e2e}, "", false, []string{"a", "b", "c"}, true, 0, 0, "", "", "")
+	spec, err = interpretYOLOIO([]yoloIO{in}, []yoloIO{e2e}, "", false, []string{"a", "b", "c"}, true, 0, 0, 0, 0, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +527,7 @@ func TestInterpretYOLOIO(t *testing.T) {
 	}
 
 	five := yoloIO{Name: "output0", Dims: []int64{1, 9, 2100}, DataType: "float32"}
-	spec, err = interpretYOLOIO([]yoloIO{in}, []yoloIO{five}, "", false, nil, false, 0, 0, "in", "out", "raw")
+	spec, err = interpretYOLOIO([]yoloIO{in}, []yoloIO{five}, "", false, nil, false, 0, 0, 0, 0, "in", "out", "raw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,8 +536,45 @@ func TestInterpretYOLOIO(t *testing.T) {
 	}
 
 	poseRaw := yoloIO{Name: "output0", Dims: []int64{1, 56, 8400}, DataType: "float32"}
-	if _, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{poseRaw}, "", false, nil, false, 0, 0, "", "", "auto"); err != nil {
+	if _, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{poseRaw}, "", false, nil, false, 0, 0, 0, 0, "", "", "auto"); err != nil {
 		t.Fatal(err)
+	}
+
+	// A rectangular input is [1, 3, H, W]: 736 rows of 1280.
+	rect := yoloIO{Name: "images", Dims: []int64{1, 3, 736, 1280}, DataType: "float32"}
+	for _, c := range []struct {
+		name          string
+		width, height int
+	}{
+		{"neither asked", 0, 0},
+		{"both asked", 1280, 736},
+		{"width asked", 1280, 0},
+		{"height asked", 0, 736},
+	} {
+		spec, err := interpretYOLOIO([]yoloIO{rect}, []yoloIO{e2e}, "", false, nil, false, 0, c.width, c.height, 0, "", "", "auto")
+		if err != nil {
+			t.Fatalf("rectangular input, %s: %v", c.name, err)
+		}
+		if spec.InputWidth != 1280 || spec.InputHeight != 736 || spec.InputSize != 1280 {
+			t.Fatalf("rectangular input, %s: spec = %+v", c.name, spec)
+		}
+	}
+	// Taller than wide: InputSize is still the longer side.
+	tall := yoloIO{Name: "images", Dims: []int64{1, 3, 1280, 736}, DataType: "float32"}
+	spec, err = interpretYOLOIO([]yoloIO{tall}, []yoloIO{raw}, "", false, nil, false, 0, 736, 1280, 0, "", "", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.InputWidth != 736 || spec.InputHeight != 1280 || spec.InputSize != 1280 {
+		t.Fatalf("tall input: spec = %+v", spec)
+	}
+	// A square model takes its side under any of the three names.
+	spec, err = interpretYOLOIO([]yoloIO{in}, []yoloIO{raw}, "", false, nil, false, 0, 640, 640, 0, "", "", "auto")
+	if err != nil || spec.InputWidth != 640 || spec.InputHeight != 640 || spec.InputSize != 640 {
+		t.Fatalf("square input by width and height: spec = %+v, err = %v", spec, err)
+	}
+	if _, err = interpretYOLOIO([]yoloIO{in}, []yoloIO{raw}, "", false, nil, false, 640, 0, 0, 0, "", "", "auto"); err != nil {
+		t.Fatalf("square input by input_size: %v", err)
 	}
 
 	cases := []struct {
@@ -512,6 +586,8 @@ func TestInterpretYOLOIO(t *testing.T) {
 		names   []string
 		namesOK bool
 		size    int
+		width   int
+		height  int
 		classes int
 		layout  string
 		want    string
@@ -520,28 +596,70 @@ func TestInterpretYOLOIO(t *testing.T) {
 		{name: "float16", in: in, out: []yoloIO{{Name: "output0", Dims: []int64{1, 84, 8400}, DataType: "float16"}}, want: "float16"},
 		{name: "dynamic", in: in, out: []yoloIO{{Name: "output0", Dims: []int64{1, 84, -1}, DataType: "float32"}}, want: "dynamic=True"},
 		{name: "batch", in: yoloIO{Dims: []int64{2, 3, 640, 640}, DataType: "float32"}, out: []yoloIO{raw}, want: "batch"},
-		{name: "not square", in: yoloIO{Dims: []int64{1, 3, 640, 480}, DataType: "float32"}, out: []yoloIO{raw}, want: "not square"},
+		{name: "empty side", in: yoloIO{Dims: []int64{1, 3, 640, 0}, DataType: "float32"}, out: []yoloIO{raw}, want: "empty side"},
 		{name: "pose e2e", in: in, out: []yoloIO{{Name: "output0", Dims: []int64{1, 300, 56}, DataType: "float32"}}, want: "pose/OBB"},
 		{name: "layout mismatch", in: in, out: []yoloIO{raw}, layout: "e2e", want: "does not match"},
 		{name: "num_classes", in: in, out: []yoloIO{five}, classes: 80, want: "num_classes 80"},
-		{name: "input_size", in: in, out: []yoloIO{raw}, size: 320, want: "input_size 320"},
+		{name: "input_size", in: in, out: []yoloIO{raw}, size: 320, want: "input_size 320 does not match model (640)"},
+		{name: "input_width on a square model", in: in, out: []yoloIO{raw}, width: 1280, want: "input_width 1280 does not match model (640)"},
+		{name: "input_height on a square model", in: in, out: []yoloIO{raw}, height: 736, want: "input_height 736 does not match model (640)"},
+		{name: "input_size as the long side of a rectangle", in: rect, out: []yoloIO{e2e}, size: 1280, want: "input_size 1280 does not match model (1280 wide, 736 high)"},
+		{name: "input_size as the short side of a rectangle", in: rect, out: []yoloIO{e2e}, size: 736, want: "use input_width and input_height"},
+		{name: "input_width", in: rect, out: []yoloIO{e2e}, width: 1920, height: 736, want: "input_width 1920 does not match model (1280)"},
+		{name: "input_height", in: rect, out: []yoloIO{e2e}, width: 1280, height: 720, want: "input_height 720 does not match model (736)"},
+		{name: "width and height swapped", in: rect, out: []yoloIO{e2e}, width: 736, height: 1280, want: "input_width 736"},
 		{name: "task", in: in, out: []yoloIO{raw}, task: "segment", taskSet: true, want: "segment"},
 		{name: "names vs nc", in: in, out: []yoloIO{{Name: "output0", Dims: []int64{1, 116, 8400}, DataType: "float32"}}, names: make([]string, 80), namesOK: true, want: "names list has 80"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := interpretYOLOIO([]yoloIO{tt.in}, tt.out, tt.task, tt.taskSet, tt.names, tt.namesOK, tt.size, tt.classes, "", "", tt.layout)
+			_, err := interpretYOLOIO([]yoloIO{tt.in}, tt.out, tt.task, tt.taskSet, tt.names, tt.namesOK, tt.size, tt.width, tt.height, tt.classes, "", "", tt.layout)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
 			}
 		})
 	}
 
-	if _, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{e2e}, "", false, nil, false, 0, 80, "", "", "auto"); err != nil {
+	if _, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{e2e}, "", false, nil, false, 0, 0, 0, 80, "", "", "auto"); err != nil {
 		t.Fatalf("e2e without names should ignore num_classes, got %v", err)
 	}
-	if _, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{e2e}, "", false, []string{"a"}, true, 0, 2, "", "", "auto"); err == nil {
+	if _, err := interpretYOLOIO([]yoloIO{in}, []yoloIO{e2e}, "", false, []string{"a"}, true, 0, 0, 0, 2, "", "", "auto"); err == nil {
 		t.Fatal("e2e names length should be checked against num_classes")
+	}
+}
+
+func TestDecodeYOLO_Rect(t *testing.T) {
+	e2e := e2eRaw([6]float32{576, 332, 704, 404, 0.8, 0})
+	dets := decodeYOLO(YOLOLayoutE2E, e2e, 0, 0, 1, 1280, 736, 0.25, 0.5, nil, 1920, 1080, false, false)
+	if len(dets) != 1 || dets[0].BBox != [4]float64{864, 486, 1056, 594} {
+		t.Fatalf("end-to-end head: %+v", dets)
+	}
+	raw := buildYOLOv8Raw(1, 1, [][4]float32{{640, 368, 128, 72}}, [][]float32{{0.9}})
+	dets = decodeYOLO(YOLOLayoutRaw, raw, 1, 1, 0, 1280, 736, 0.5, 0.5, nil, 1920, 1080, false, false)
+	if len(dets) != 1 || dets[0].BBox != [4]float64{864, 486, 1056, 594} {
+		t.Fatalf("raw head: %+v", dets)
+	}
+}
+
+func TestYOLOIntParam(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want int
+	}{
+		{1280.0, 1280}, {736, 736}, {int64(4), 4}, {0.0, 0}, {0, 0},
+	} {
+		got, err := yoloIntParam(map[string]any{"k": c.v}, "k")
+		if err != nil || got != c.want {
+			t.Errorf("%v (%T): %d, %v, want %d", c.v, c.v, got, err, c.want)
+		}
+	}
+	if got, err := yoloIntParam(map[string]any{}, "k"); err != nil || got != 0 {
+		t.Errorf("missing key: %d, %v, want 0", got, err)
+	}
+	for _, v := range []any{-1.0, -1, 1.5, math.NaN(), math.Inf(1), 1e12, "1280", true, nil} {
+		if got, err := yoloIntParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
+			t.Errorf("%v (%T): %d, %v, want an error naming the param", v, v, got, err)
+		}
 	}
 }
 
@@ -550,16 +668,16 @@ func TestDecodeYOLO_LabelAndNMSPolicy(t *testing.T) {
 		[][4]float32{{50, 50, 40, 40}, {52, 52, 40, 40}},
 		[][]float32{{0.95, 0.1}, {0.1, 0.9}},
 	)
-	alias := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 0.5, 0.5, nil, 640, 640, true, true)
+	alias := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 640, 0.5, 0.5, nil, 640, 640, true, true)
 	if len(alias) != 1 || alias[0].Label != "unknown" || alias[0].ClassID != 0 {
 		t.Fatalf("alias = %+v", alias)
 	}
-	perClass := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 0.5, 0.5, nil, 640, 640, false, false)
+	perClass := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 640, 0.5, 0.5, nil, 640, 640, false, false)
 	if len(perClass) != 2 || perClass[0].Label != "0" || perClass[1].Label != "1" {
 		t.Fatalf("per-class = %+v", perClass)
 	}
-	same := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 0.5, 0.5, []string{"cat", "dog"}, 640, 640, false, true)
-	aliasLabeled := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 0.5, 0.5, []string{"cat", "dog"}, 640, 640, true, true)
+	same := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 640, 0.5, 0.5, []string{"cat", "dog"}, 640, 640, false, true)
+	aliasLabeled := decodeYOLO(YOLOLayoutRaw, raw, 2, 2, 0, 640, 640, 0.5, 0.5, []string{"cat", "dog"}, 640, 640, true, true)
 	if len(same) != 1 || len(aliasLabeled) != 1 || same[0].Label != aliasLabeled[0].Label || same[0].BBox != aliasLabeled[0].BBox {
 		t.Fatalf("agnostic identity = %+v vs %+v", same, aliasLabeled)
 	}
@@ -568,11 +686,11 @@ func TestDecodeYOLO_LabelAndNMSPolicy(t *testing.T) {
 		[6]float32{1, 1, 4, 4, 0.9, 0},
 		[6]float32{1, 1, 4, 4, 0.8, 5},
 	)
-	legacy := decodeYOLO(YOLOLayoutE2E, e2e, 0, 0, 2, 64, 0.25, 0.5, []string{"person"}, 64, 64, true, true)
+	legacy := decodeYOLO(YOLOLayoutE2E, e2e, 0, 0, 2, 64, 64, 0.25, 0.5, []string{"person"}, 64, 64, true, true)
 	if len(legacy) != 2 || legacy[0].Label != "person" || legacy[1].Label != "unknown" {
 		t.Fatalf("legacy e2e = %+v", legacy)
 	}
-	next := decodeYOLO(YOLOLayoutE2E, e2e, 0, 0, 2, 64, 0.25, 0.5, []string{"person"}, 64, 64, false, false)
+	next := decodeYOLO(YOLOLayoutE2E, e2e, 0, 0, 2, 64, 64, 0.25, 0.5, []string{"person"}, 64, 64, false, false)
 	if len(next) != 2 || next[0].Label != "person" || next[1].Label != "5" {
 		t.Fatalf("yolo e2e = %+v", next)
 	}

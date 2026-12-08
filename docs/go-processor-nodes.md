@@ -1409,7 +1409,8 @@ Class names come from the model when `labels_file` is omitted. A detection recor
 | `agnostic_nms` | `false` | `true` | Class-agnostic NMS on a raw head |
 | `conf` | `0.5` | `0.5` | Minimum confidence |
 | `iou` | `0.45` | `0.45` | NMS overlap on a raw head. Ignored on an end-to-end head |
-| `input_size` | from the model | from the model, or 640 on the alias fallback | Cross-check against the file |
+| `input_size` | from the model | from the model, or 640 on the alias fallback | Cross-check against the side of a square model |
+| `input_width`, `input_height` | from the model | not available | Cross-check against a model's input, which need not be square |
 | `num_classes` | from the model | from the model, or 80 on the alias fallback | Cross-check against the file |
 | `labels_file` | model names, else the decimal id | file, else `"unknown"` | One name per line |
 | `pad_value` | `114` | ignored | Letterbox fill, 0–255 |
@@ -1421,7 +1422,7 @@ Class names come from the model when `labels_file` is omitted. A detection recor
 
 `yolo` returns metadata for every processed frame, including frames with no boxes. The alias returns metadata only when a frame has at least one detection. `process_every` skips return no metadata for both.
 
-The pure-Go decoders (`ParseYOLOv8Output`, `ParseYOLOE2EOutput`, `NMS`, `NMSPerClass`) live in `processors/yolov8.go` and `processors/yolo.go` and compile without ONNX Runtime.
+The pure-Go decoders (`ParseYOLOv8Output`, `ParseYOLOE2EOutput`, `NMS`, `NMSPerClass`) live in `processors/yolov8.go` and `processors/yolo.go` and compile without ONNX Runtime. `ParseYOLOv8OutputRect` and `ParseYOLOE2EOutputRect` take the width and height of a model input that is not square, and `LetterboxTensorRect` in `processors/helpers.go` builds the tensor for one.
 
 ---
 
