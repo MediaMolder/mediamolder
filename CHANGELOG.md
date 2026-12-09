@@ -14,8 +14,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   not measured). The events and the cost matrix are unchanged, to the byte,
   on 28 clips, and the tests hold the engine to the Go one block by block.
   The kernels are internal to x264, so the tag needs a built x264 source
-  tree at `../x264` and links its static library; the Go engine stays the
-  default. `lookahead.CostEngine` names the engine in use. See
+  tree at `../x264` and links its static library; it is meant for the
+  static FFmpeg build, which links the same one. The Go engine stays the
+  default, and is what runs on Windows or without cgo whatever the tag.
+  `lookahead.CostEngine` names the engine in use. See
   [docs/build-and-packaging.md](docs/build-and-packaging.md#example-run-scene_change_mc-on-x264s-assembly).
 - **`Frame.ToBGR24Into`.** `ToBGR24` for a caller that converts frame
   after frame: the picture is written into the caller's buffer when it is

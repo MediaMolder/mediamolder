@@ -70,13 +70,16 @@ test-libraw:
 	  go test -tags=with_libraw ./raw/... ./processors/...
 
 # scene_change_mc on x264's assembly kernels (docs/scene-detection.md). Needs
-# a built x264 source tree beside this repository (../x264, with libx264.a),
-# the one the ffstatic build links: the kernels are internal to x264, so its
-# headers and static library are used, not a system libx264. The detector's
-# output is the same with and without the tag.
+# a built x264 source tree beside this repository (../x264, with libx264.a):
+# the kernels are internal to x264, so its headers and static library are
+# used, not a system libx264. The build is the static one (ffstatic), which
+# links FFmpeg against that same libx264.a, so the binary holds one x264. With
+# a shared FFmpeg it would hold two: the static one here and the shared one
+# FFmpeg's libavcodec loads. The detector's output is the same with and
+# without the tag. The tests need no FFmpeg.
 build-x264asm:
 	CGO_LDFLAGS_ALLOW='.*' CGO_LDFLAGS='$(CGO_LDFLAGS_NODUP)' \
-	  go build -tags=with_x264asm$(if $(EXTRA_TAGS),$(comma)$(EXTRA_TAGS)) ./...
+	  go build -tags=ffstatic,with_x264asm$(if $(EXTRA_TAGS),$(comma)$(EXTRA_TAGS)) ./...
 
 test-x264asm:
 	go test -tags=with_x264asm ./lookahead/...

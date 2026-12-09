@@ -584,9 +584,11 @@ The kernels are internal to x264, not part of its public interface, so the tag
 needs a built x264 source tree beside the repository (`../x264`, holding
 `libx264.a`), the one the static FFmpeg build links: the engine is compiled
 against that tree's headers and linked with its static library. A system
-`libx264` cannot stand in for it. See
+`libx264` cannot stand in for it, and the tag is meant for the static FFmpeg
+build, so that the binary holds one x264. See
 [Build & packaging](build-and-packaging.md#example-run-scene_change_mc-on-x264s-assembly).
-`lookahead.CostEngine` is `"x264"` in such a build and `"go"` otherwise.
+`lookahead.CostEngine` is `"x264"` in such a build and `"go"` otherwise,
+which includes Windows and builds without cgo, where the tag has no effect.
 
 Not everything comes from x264. The edge filter and the six angled
 predictions of the intra search are the Go engine's own, in both builds: they
