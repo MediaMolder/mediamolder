@@ -56,9 +56,9 @@ func SetONNXLib(path string) {
 }
 
 // SetIntraOpThreads caps the CPU threads of every face session at n (takes precedence over
-// EnvIntraOpThreads). Pass 0 to clear the override and fall back to the env var. The pipeline
-// is one per process and reads the cap when it loads, so call this at startup, before the
-// first [Available] or Analyze call: a later call does not change a loaded pipeline.
+// EnvIntraOpThreads). Pass 0, or less, to clear the override and fall back to the env var. The
+// pipeline is one per process and reads the cap when it loads, so call this at startup, before
+// the first [Available] or Analyze call: a later call does not change a loaded pipeline.
 func SetIntraOpThreads(n int) {
 	if n < 0 {
 		n = 0
