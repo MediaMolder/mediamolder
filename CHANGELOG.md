@@ -239,6 +239,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`scene_change_mc` takes less than half the CPU time.** A 1080p frame
+  costs 12 to 14 ms of CPU, decoding aside, where it cost 31 to 33 ms
+  (Apple M1 Pro; amd64 not measured). The block comparison behind every
+  cost is computed four 4×4 blocks at a time in 64-bit integers, the
+  half-size picture is filtered eight pixels at a time, the intra search
+  no longer allocates for every prediction, and the BGR picture is read
+  once, into a buffer that is reused. It is all plain Go. The events and
+  the cost matrix are unchanged, to the byte, on 28 clips (40,658 frames).
 - **`av.Resampler` accepts frames with a bare channel count.**
   `ConvertFrame` returned "Input changed" for a frame whose channel layout
   is only a count, as PCM decoders often give, unless the caller relabelled
