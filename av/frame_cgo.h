@@ -49,10 +49,12 @@ static int frame_to_rgba(const AVFrame *frame, uint8_t **out_data, int *out_line
     return 0;
 }
 
-// frame_to_bgr24 converts an AVFrame of any pixel format to packed BGR24.
-// The caller must av_free(*out_data) when done. Returns 0 on success.
-static int frame_to_bgr24(const AVFrame *frame, uint8_t **out_data) {
-    if (!frame || frame->width <= 0 || frame->height <= 0)
+// frame_to_bgr24 converts an AVFrame of any pixel format to packed BGR24 in
+// out, which the caller provides: width*3 bytes a row, height rows, zeroed
+// (see frame_to_rgba: sws_scale may leave some destination bytes untouched).
+// Returns 0 on success.
+static int frame_to_bgr24(const AVFrame *frame, uint8_t *out) {
+    if (!frame || !out || frame->width <= 0 || frame->height <= 0)
         return -1;
 
     struct SwsContext *sws = sws_getContext(
@@ -61,14 +63,8 @@ static int frame_to_bgr24(const AVFrame *frame, uint8_t **out_data) {
         SWS_BILINEAR, NULL, NULL, NULL);
     if (!sws) return AVERROR(ENOMEM);
 
-    int linesize = frame->width * 3;
-    // Zero-initialize for determinism (see frame_to_rgba): sws_scale may leave some
-    // destination bytes untouched.
-    *out_data = (uint8_t *)av_mallocz((size_t)linesize * frame->height);
-    if (!*out_data) { sws_freeContext(sws); return AVERROR(ENOMEM); }
-
-    uint8_t *dst[4] = { *out_data, NULL, NULL, NULL };
-    int dst_ls[4] = { linesize, 0, 0, 0 };
+    uint8_t *dst[4] = { out, NULL, NULL, NULL };
+    int dst_ls[4] = { frame->width * 3, 0, 0, 0 };
 
     sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize,
               0, frame->height, dst, dst_ls);

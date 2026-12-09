@@ -519,7 +519,7 @@ For float output, set `RematrixMaxval: 1.0` to get the downmix levels the
 | Call | Difference | To match the program |
 | --- | --- | --- |
 | `av.Scaler` on 4:2:0 video | It uses the frame's chroma location. The program's `scale` filter replaces it with its `in_chroma_loc` option, which is unspecified by default. | Clear the chroma location on a reference to the frame before scaling; see below. |
-| `Frame.ToRGBA`, `Frame.ToBGR24`, `Frame.EncodeJPEG` | They convert with libswscale's default matrix, BT.601, whatever the frame's colour space. | Convert with `av.Scaler`, which uses the frame's colour fields. |
+| `Frame.ToRGBA`, `Frame.ToBGR24`, `Frame.ToBGR24Into`, `Frame.EncodeJPEG` | They convert with libswscale's default matrix, BT.601, whatever the frame's colour space. | Convert with `av.Scaler`, which uses the frame's colour fields. |
 | `av.Resampler` | It uses libswresample's default mix levels unless given others. The program, from FFmpeg 8.0, mixes an AC-3 or E-AC-3 stream with the levels the stream carries. | Set `MixLevels` from the frame; see [Mix levels from the stream](#mix-levels-from-the-stream). |
 | `AutoAudioStream` | It looks at one file. | Compare the files yourself when there are several. |
 

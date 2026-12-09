@@ -39,6 +39,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/MediaMolder/MediaMolder/av"
 	psd "github.com/MediaMolder/MediaMolder/go_scene_detect"
@@ -489,32 +490,43 @@ func bgrMeanUV(bgr []byte, n int) (float32, float32) {
 	return float32(u), float32(v)
 }
 
-// bgrThumbYUV returns the frame's lookahead.ThumbW×ThumbH thumbnail as
-// per-cell mean Y,U,V (full-range BT.601, the bgrMeanUV transform applied
-// to the cell's mean B,G,R) together with the whole-frame mean U and V.
-func bgrThumbYUV(bgr []byte, w, h int) (thumb []float32, meanU, meanV float32) {
+// bgrLumaThumbYUV returns, from one pass over a packed BGR24 picture, its
+// luma plane (what lookahead.BGRToLuma returns), its
+// lookahead.ThumbW×ThumbH thumbnail as per-cell mean Y,U,V (full-range
+// BT.601, the bgrMeanUV transform applied to the cell's mean B,G,R) and the
+// whole-frame mean U and V. The picture is three times the size of its luma
+// and does not fit in the cache, so it is read once for both.
+func bgrLumaThumbYUV(bgr []byte, w, h int) (luma []byte, thumb []float32, meanU, meanV float32) {
 	const tw, th = lookahead.ThumbW, lookahead.ThumbH
 	thumb = make([]float32, tw*th*3)
 	if w <= 0 || h <= 0 || len(bgr) < w*h*3 {
-		return thumb, 0, 0
+		return nil, thumb, 0, 0
 	}
+	luma = make([]byte, w*h)
 	var sum [tw * th][3]uint64
 	var cnt [tw * th]uint64
 	for y := 0; y < h; y++ {
 		cy := y * th / h
 		row := bgr[y*w*3 : (y+1)*w*3]
+		lrow := luma[y*w : (y+1)*w]
 		for cx := 0; cx < tw; cx++ {
+			// The cells tile the row, so every pixel's luma is written.
 			x0, x1 := cx*w/tw, (cx+1)*w/tw
-			var b, g, r uint64
-			for x := x0; x < x1; x++ {
-				b += uint64(row[x*3])
-				g += uint64(row[x*3+1])
-				r += uint64(row[x*3+2])
+			px := row[x0*3 : x1*3]
+			out := lrow[x0:x1]
+			var sb, sg, sr uint64
+			for i := range out {
+				p := px[3*i : 3*i+3 : 3*i+3]
+				b, g, r := uint64(p[0]), uint64(p[1]), uint64(p[2])
+				sb += b
+				sg += g
+				sr += r
+				out[i] = byte((77*r + 150*g + 29*b + 128) >> 8)
 			}
 			c := &sum[cy*tw+cx]
-			c[0] += b
-			c[1] += g
-			c[2] += r
+			c[0] += sb
+			c[1] += sg
+			c[2] += sr
 			cnt[cy*tw+cx] += uint64(x1 - x0)
 		}
 	}
@@ -538,7 +550,7 @@ func bgrThumbYUV(bgr []byte, w, h int) (thumb []float32, meanU, meanV float32) {
 		meanU = float32(128 - 0.168736*r - 0.331264*g + 0.5*b)
 		meanV = float32(128 + 0.5*r - 0.418688*g - 0.081312*b)
 	}
-	return thumb, meanU, meanV
+	return luma, thumb, meanU, meanV
 }
 
 func (p *SceneChangeMC) writeCostMatrixCSV() {
@@ -626,6 +638,9 @@ type mcFrameSignals struct {
 	u, v  float32
 }
 
+// mcBGRPool holds the BGR buffers of frames being prepared for the scanner.
+var mcBGRPool sync.Pool
+
 func (p *SceneChangeMC) Process(frame *av.Frame, ctx ProcessorContext) (*av.Frame, *Metadata, error) {
 	// All per-pixel work (colour conversion, thumbnail, the scanner's
 	// downscale and costs) runs on the scanner's worker pool; this goroutine
@@ -643,13 +658,23 @@ func (p *SceneChangeMC) Process(frame *av.Frame, ctx ProcessorContext) (*av.Fram
 	sig := &mcFrameSignals{}
 	if err := p.scanner.AddFrameFunc(func() ([]byte, int, int, int, error) {
 		defer ref.Close()
-		bgr, err := ref.ToBGR24()
+		// The BGR picture is only read here, so its buffer goes back for
+		// the next frame: a 1080p picture is 6 MB, and one allocated and
+		// dropped for every frame kept the collector busy.
+		buf, _ := mcBGRPool.Get().(*[]byte)
+		if buf == nil {
+			buf = new([]byte)
+		}
+		defer mcBGRPool.Put(buf)
+		bgr, err := ref.ToBGR24Into(*buf)
 		if err != nil {
 			return nil, 0, 0, 0, fmt.Errorf("ToBGR24: %w", err)
 		}
+		*buf = bgr
 		w, h := ref.Width(), ref.Height()
-		sig.thumb, sig.u, sig.v = bgrThumbYUV(bgr, w, h)
-		return lookahead.BGRToLuma(bgr, w, h), w, h, w, nil
+		var luma []byte
+		luma, sig.thumb, sig.u, sig.v = bgrLumaThumbYUV(bgr, w, h)
+		return luma, w, h, w, nil
 	}); err != nil {
 		ref.Close()
 		return frame, nil, fmt.Errorf("scene_change_mc: AddFrame: %w", err)

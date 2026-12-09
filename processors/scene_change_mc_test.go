@@ -6,9 +6,11 @@ package processors
 import (
 	"bytes"
 	"encoding/csv"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -360,4 +362,100 @@ func TestSceneChangeMC_ProcessMeasuresReleasedFrames(t *testing.T) {
 	if !strings.Contains(string(events), `"start_frame":20`) || !strings.Contains(string(events), "hard_cut") {
 		t.Fatalf("no hard cut at frame %d in the output:\n%s", cut, events)
 	}
+}
+
+// bgrThumbYUV is the thumbnail and mean chroma as they were computed before
+// the pass was shared with the luma conversion: the reference that
+// bgrLumaThumbYUV is checked against.
+func bgrThumbYUV(bgr []byte, w, h int) (thumb []float32, meanU, meanV float32) {
+	const tw, th = lookahead.ThumbW, lookahead.ThumbH
+	thumb = make([]float32, tw*th*3)
+	if w <= 0 || h <= 0 || len(bgr) < w*h*3 {
+		return thumb, 0, 0
+	}
+	var sum [tw * th][3]uint64
+	var cnt [tw * th]uint64
+	for y := 0; y < h; y++ {
+		cy := y * th / h
+		row := bgr[y*w*3 : (y+1)*w*3]
+		for cx := 0; cx < tw; cx++ {
+			x0, x1 := cx*w/tw, (cx+1)*w/tw
+			var b, g, r uint64
+			for x := x0; x < x1; x++ {
+				b += uint64(row[x*3])
+				g += uint64(row[x*3+1])
+				r += uint64(row[x*3+2])
+			}
+			c := &sum[cy*tw+cx]
+			c[0] += b
+			c[1] += g
+			c[2] += r
+			cnt[cy*tw+cx] += uint64(x1 - x0)
+		}
+	}
+	var tb, tg, tr, tn float64
+	for i := range sum {
+		n := float64(cnt[i])
+		if n == 0 {
+			continue
+		}
+		b, g, r := float64(sum[i][0])/n, float64(sum[i][1])/n, float64(sum[i][2])/n
+		thumb[i*3] = float32(0.299*r + 0.587*g + 0.114*b)
+		thumb[i*3+1] = float32(128 - 0.168736*r - 0.331264*g + 0.5*b)
+		thumb[i*3+2] = float32(128 + 0.5*r - 0.418688*g - 0.081312*b)
+		tb += float64(sum[i][0])
+		tg += float64(sum[i][1])
+		tr += float64(sum[i][2])
+		tn += n
+	}
+	if tn > 0 {
+		b, g, r := tb/tn, tg/tn, tr/tn
+		meanU = float32(128 - 0.168736*r - 0.331264*g + 0.5*b)
+		meanV = float32(128 + 0.5*r - 0.418688*g - 0.081312*b)
+	}
+	return thumb, meanU, meanV
+}
+
+// One pass gives the luma lookahead.BGRToLuma gives and the thumbnail and
+// chroma means the separate pass gave, to the last bit: the detector's
+// rules read all three.
+func TestBGRLumaThumbYUVMatchesSeparatePasses(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	// Widths and heights below, at and above the thumbnail grid, and ones
+	// it does not divide.
+	for _, size := range [][2]int{{1, 1}, {7, 5}, {32, 18}, {33, 19}, {100, 37}, {322, 182}, {640, 360}} {
+		w, h := size[0], size[1]
+		bgr := make([]byte, w*h*3)
+		rng.Read(bgr)
+		luma, th, u, v := bgrLumaThumbYUV(bgr, w, h)
+		wantTh, wantU, wantV := bgrThumbYUV(bgr, w, h)
+		if !bytes.Equal(luma, lookahead.BGRToLuma(bgr, w, h)) {
+			t.Errorf("%dx%d: luma differs from BGRToLuma", w, h)
+		}
+		if !slices.Equal(th, wantTh) || u != wantU || v != wantV {
+			t.Errorf("%dx%d: thumbnail or chroma means differ", w, h)
+		}
+	}
+	// A buffer too short for the picture gives no luma and an empty thumbnail.
+	luma, th, u, v := bgrLumaThumbYUV(make([]byte, 10), 4, 4)
+	if luma != nil || len(th) != lookahead.ThumbW*lookahead.ThumbH*3 || u != 0 || v != 0 {
+		t.Errorf("short buffer: luma %d bytes, thumb %d, u %v, v %v", len(luma), len(th), u, v)
+	}
+}
+
+func BenchmarkBGRLumaThumbYUV(b *testing.B) {
+	const w, h = 1920, 1080
+	bgr := make([]byte, w*h*3)
+	rand.New(rand.NewSource(4)).Read(bgr)
+	b.Run("one pass", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			bgrLumaThumbYUV(bgr, w, h)
+		}
+	})
+	b.Run("two passes", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			bgrThumbYUV(bgr, w, h)
+			lookahead.BGRToLuma(bgr, w, h)
+		}
+	})
 }

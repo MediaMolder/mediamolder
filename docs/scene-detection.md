@@ -562,6 +562,17 @@ As in x264, each block's motion search starts from the best of the median of
 its neighbours' vectors, each neighbour's own vector and the zero vector, so
 one wrong vector does not spread across the frame.
 
+**Speed.** Most of the time goes to the SATD, the transformed difference of
+two 8×8 blocks that every prediction and every motion-search position is
+scored with. It is computed four 4×4 blocks at a time, one in each 16-bit
+quarter of a 64-bit integer, as x264's C reference does two at a time; the
+half-size picture is filtered eight pixels to an integer the same way. Both
+are plain Go, so they run alike on amd64 and arm64, and both give the numbers
+the one-pixel-at-a-time code gave: the tests hold them to it, because every
+rule below is set on those numbers. On an Apple M1 Pro a 1080p frame costs
+12 to 14 ms of CPU time, decoding aside, where it cost 31 to 33 ms; amd64 has
+not been measured.
+
 **Why not a threshold on the ratio.** On sports footage the lag-1 ratio sits
 anywhere from 0.05 to 0.6 in ordinary play and reaches 0.95 in a fast pan,
 while a dissolve between two views of the same pitch may peak at 0.6. No

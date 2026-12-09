@@ -7,7 +7,10 @@
 
 package imgmath
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 // InitLowres creates a populated LowresFrame from a full-resolution 8-bit
 // luma plane.
@@ -46,21 +49,6 @@ func InitLowres(src []byte, srcW, srcH, srcStride int) (*LowresFrame, error) {
 		f.planeBuf[p] = make([]byte, f.Stride*totalRows)
 	}
 
-	// x264 pre-pads the source with a duplicate last column and duplicate last
-	// row so that frame_init_lowres_core can always access src[2x+2] and
-	// src[2y+2] at the right and bottom edges without a special case.
-	padSrcStride := srcW + 1
-	padSrc := make([]byte, (srcH+1)*padSrcStride)
-	for y := 0; y < srcH; y++ {
-		row := src[y*srcStride : y*srcStride+srcW]
-		dst := padSrc[y*padSrcStride:]
-		copy(dst, row)
-		dst[srcW] = dst[srcW-1] // duplicate last column
-	}
-	// Duplicate last row.
-	lastSrc := padSrc[(srcH-1)*padSrcStride : srcH*padSrcStride]
-	copy(padSrc[srcH*padSrcStride:], lastSrc)
-
 	// frame_init_lowres_core: for each lowres position (x, y), read three
 	// consecutive source rows (2y, 2y+1, 2y+2) and compute four
 	// half-pixel-filtered samples using the FILTER macro.
@@ -70,25 +58,35 @@ func InitLowres(src []byte, srcW, srcH, srcStride int) (*LowresFrame, error) {
 	//   dstv[x] = FILTER(row1[2x],   row2[2x],   row1[2x+1], row2[2x+1])
 	//   dstc[x] = FILTER(row1[2x+1], row2[2x+1], row1[2x+2], row2[2x+2])
 	//
+	// FILTER(a,b,c,d) averages a with b and c with d, then the two results,
+	// each time rounding up. So every output is the average of two
+	// neighbours in the row of vertical averages of its two source rows,
+	// and that row is built once for both outputs that use it, eight pixels
+	// at a time, which is how x264's assembly does it.
+	//
+	// x264 pads the source with a copy of its last column and last row so
+	// that 2x+2 and 2y+2 can be read at the right and bottom edges. Here the
+	// last row is read twice and the last vertical average is repeated.
+	//
 	// Source: x264/common/mc.c, frame_init_lowres_core.
+	va := make([]byte, 2*(2*lrW+1+8))
+	va, vb := va[:len(va)/2], va[len(va)/2:]
 	for y := 0; y < lrH; y++ {
-		row0 := padSrc[(2*y)*padSrcStride:]
-		row1 := padSrc[(2*y+1)*padSrcStride:]
-		row2 := padSrc[(2*y+2)*padSrcStride:]
+		row0 := src[(2*y)*srcStride:][:srcW]
+		row1 := src[(2*y+1)*srcStride:][:srcW]
+		row2 := row1
+		if 2*y+2 < srcH {
+			row2 = src[(2*y+2)*srcStride:][:srcW]
+		}
+		avgRows(va, row0, row1)
+		avgRows(vb, row1, row2)
+		if 2*lrW == srcW {
+			va[srcW], vb[srcW] = va[srcW-1], vb[srcW-1]
+		}
 
 		off := f.planeOffset(0, y)
-		dst0 := f.planeBuf[0][off:]
-		dsth := f.planeBuf[1][off:]
-		dstv := f.planeBuf[2][off:]
-		dstc := f.planeBuf[3][off:]
-
-		for x := 0; x < lrW; x++ {
-			x2 := 2 * x
-			dst0[x] = lrFilter(row0[x2], row1[x2], row0[x2+1], row1[x2+1])
-			dsth[x] = lrFilter(row0[x2+1], row1[x2+1], row0[x2+2], row1[x2+2])
-			dstv[x] = lrFilter(row1[x2], row2[x2], row1[x2+1], row2[x2+1])
-			dstc[x] = lrFilter(row1[x2+1], row2[x2+1], row1[x2+2], row2[x2+2])
-		}
+		avgPairs(f.planeBuf[0][off:off+lrW], f.planeBuf[1][off:off+lrW], va)
+		avgPairs(f.planeBuf[2][off:off+lrW], f.planeBuf[3][off:off+lrW], vb)
 	}
 
 	// Expand borders by replication so that ME can access any position in
@@ -125,6 +123,58 @@ func InitLowres(src []byte, srcW, srcH, srcStride int) (*LowresFrame, error) {
 // implementations (which operate in the same accumulation order).
 func lrFilter(a, b, c, d byte) byte {
 	return byte((((uint16(a) + uint16(b) + 1) >> 1) + ((uint16(c) + uint16(d) + 1) >> 1) + 1) >> 1)
+}
+
+// avgMask clears the top bit of each byte.
+const avgMask = 0x7F7F7F7F7F7F7F7F
+
+// avg8 returns the eight byte-wise averages of a and b, each rounded up:
+// (x+y+1)>>1, the first step of the FILTER macro and what x264's assembly
+// gets from pavgb.
+func avg8(a, b uint64) uint64 {
+	return (a | b) - ((a^b)>>1)&avgMask
+}
+
+// avgRows writes dst[k] = (a[k]+b[k]+1)>>1 for every k of a.
+func avgRows(dst, a, b []byte) {
+	b = b[:len(a)]
+	dst = dst[:len(a)]
+	k := 0
+	for ; k+8 <= len(a); k += 8 {
+		binary.LittleEndian.PutUint64(dst[k:], avg8(binary.LittleEndian.Uint64(a[k:]), binary.LittleEndian.Uint64(b[k:])))
+	}
+	for ; k < len(a); k++ {
+		dst[k] = byte((uint16(a[k]) + uint16(b[k]) + 1) >> 1)
+	}
+}
+
+// evenBytes returns bytes 0, 2, 4 and 6 of v.
+func evenBytes(v uint64) uint32 {
+	v &= 0x00FF00FF00FF00FF
+	v = (v | v>>8) & 0x0000FFFF0000FFFF
+	return uint32(v | v>>16)
+}
+
+// avgPairs writes the averages of neighbours in v, rounded up, the even
+// ones to even and the odd ones to odd:
+//
+//	even[x] = (v[2x]+v[2x+1]+1)>>1
+//	odd[x]  = (v[2x+1]+v[2x+2]+1)>>1
+//
+// v holds 2*len(even)+1 values and at least eight more bytes after them.
+func avgPairs(even, odd, v []byte) {
+	odd = odd[:len(even)]
+	x := 0
+	for ; x+4 <= len(even); x += 4 {
+		h := avg8(binary.LittleEndian.Uint64(v[2*x:]), binary.LittleEndian.Uint64(v[2*x+1:]))
+		binary.LittleEndian.PutUint32(even[x:], evenBytes(h))
+		binary.LittleEndian.PutUint32(odd[x:], evenBytes(h>>8))
+	}
+	for ; x < len(even); x++ {
+		a, b, c := uint16(v[2*x]), uint16(v[2*x+1]), uint16(v[2*x+2])
+		even[x] = byte((a + b + 1) >> 1)
+		odd[x] = byte((b + c + 1) >> 1)
+	}
 }
 
 // expandBorder replicates the image border into the padding region of a single

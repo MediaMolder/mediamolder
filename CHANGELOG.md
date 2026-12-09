@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`Frame.ToBGR24Into`.** `ToBGR24` for a caller that converts frame
+  after frame: the picture is written into the caller's buffer when it is
+  large enough. `ToBGR24` itself now converts straight into the slice it
+  returns, without a second buffer and a copy.
 - **`yolo`: rectangular model inputs.** The `yolo` processor runs a model
   whose input is not square, such as a `[1, 3, 736, 1280]` export for 16:9
   footage, which leaves out the padding rows a 1280 square spends about
@@ -236,6 +240,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`scene_change_mc` takes less than half the CPU time.** A 1080p frame
+  costs 12 to 14 ms of CPU, decoding aside, where it cost 31 to 33 ms
+  (Apple M1 Pro; amd64 not measured). The block comparison behind every
+  cost is computed four 4×4 blocks at a time in 64-bit integers, the
+  half-size picture is filtered eight pixels at a time, the intra search
+  no longer allocates for every prediction, and the BGR picture is read
+  once, into a buffer that is reused. It is all plain Go. The events and
+  the cost matrix are unchanged, to the byte, on 28 clips (40,658 frames).
 - **`av.Resampler` accepts frames with a bare channel count.**
   `ConvertFrame` returned "Input changed" for a frame whose channel layout
   is only a count, as PCM decoders often give, unless the caller relabelled
