@@ -624,6 +624,13 @@ func TestYOLOPrepareInputShape(t *testing.T) {
 	if yolo.reqInputW != 1280 || yolo.reqInputH != 736 || yolo.reqInputSize != 0 {
 		t.Fatalf("asked %d×%d, size %d", yolo.reqInputW, yolo.reqInputH, yolo.reqInputSize)
 	}
+	// A Go caller may give a whole number as an int, where JSON gives a float64.
+	for _, v := range []any{640.0, 640, int64(640)} {
+		p := &YOLODetector{name: "yolo"}
+		if err := p.prepare(map[string]any{"model": model, "input_size": v}); err != nil || p.reqInputSize != 640 {
+			t.Errorf("input_size %T: asked %d, err %v, want 640", v, p.reqInputSize, err)
+		}
+	}
 	for name, c := range map[string]struct {
 		legacy bool
 		params map[string]any
@@ -631,6 +638,11 @@ func TestYOLOPrepareInputShape(t *testing.T) {
 	}{
 		"size with width":   {false, map[string]any{"input_size": 1280.0, "input_width": 1280.0}, "input_size cannot be combined"},
 		"size with height":  {false, map[string]any{"input_size": 736.0, "input_height": 736.0}, "input_size cannot be combined"},
+		"int size, width":   {false, map[string]any{"input_size": 1280, "input_width": 1280}, "input_size cannot be combined"},
+		"negative size":     {false, map[string]any{"input_size": -640.0}, "input_size -640"},
+		"fractional size":   {false, map[string]any{"input_size": 640.5}, "input_size 640.5"},
+		"size as text":      {false, map[string]any{"input_size": "640"}, "input_size 640 is not a number"},
+		"text size, alias":  {true, map[string]any{"input_size": "640"}, "input_size 640 is not a number"},
 		"negative width":    {false, map[string]any{"input_width": -1280.0}, "input_width -1280"},
 		"fractional height": {false, map[string]any{"input_height": 736.5}, "input_height 736.5"},
 		"width as text":     {false, map[string]any{"input_width": "1280"}, "input_width 1280 is not a number"},

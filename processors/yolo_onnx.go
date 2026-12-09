@@ -17,6 +17,9 @@ import (
 	ort "github.com/yalue/onnxruntime_go"
 )
 
+// yoloMaxThreads is the most threads a session may be asked to start.
+const yoloMaxThreads = 1024
+
 // YOLODetector runs YOLO object detection via ONNX Runtime.
 // It is only compiled when the "with_onnx" build tag is set.
 //
@@ -121,10 +124,10 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 	if v, ok := params["iou"].(float64); ok && v > 0 {
 		p.iouThresh = v
 	}
-	if v, ok := params["input_size"].(float64); ok && v > 0 {
-		p.reqInputSize = int(v)
-	}
 	var err error
+	if p.reqInputSize, err = yoloIntParam(params, "input_size"); err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
 	if p.reqInputW, err = yoloIntParam(params, "input_width"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
