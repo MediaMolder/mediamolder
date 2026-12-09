@@ -17,6 +17,9 @@ import (
 	ort "github.com/yalue/onnxruntime_go"
 )
 
+// yoloMaxThreads is the most threads a session may be asked to start.
+const yoloMaxThreads = 1024
+
 // YOLODetector runs YOLO object detection via ONNX Runtime.
 // It is only compiled when the "with_onnx" build tag is set.
 //
