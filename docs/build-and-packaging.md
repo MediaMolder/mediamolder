@@ -65,6 +65,7 @@ The `Makefile` ships these top-level targets:
 | `make build-gui-whisper` | GUI binary, `ffstatic,with_whisper` (+ `EXTRA_TAGS`) | Static |
 | `make build-gui-onnx` | GUI binary, `ffstatic,with_onnx` — `yolo`, the `yolo_v8` alias, and `face_detect`; no whisper | Static |
 | `make build-gui-all` | GUI binary with **every** opt-in node family: `ffstatic,with_whisper,with_onnx,with_libraw` (runs `bundle-libraw` if needed; requires libwhisper + the static FFmpeg tree) | Static |
+| `make build-x264asm` / `make test-x264asm` | `go build -tags=ffstatic,with_x264asm ./...` — `scene_change_mc` on x264's assembly kernels (needs a built `../x264` tree) | Static |
 | `make test-all` | Test suite with `with_whisper,with_onnx,with_libraw` (integration tests skip without their runtime pieces) | Shared |
 | `make build-debug` | `mediamolder` + `mediamolder-build.log` | Shared |
 | `make build-gui-debug` | `mediamolder` + `mediamolder-build.log` | Shared (+ frontend) |
@@ -109,6 +110,7 @@ building or running, including environment variables.
 | `vidi_analyzer` (multimodal) | *(none)* | Vidi 2.5 Python inference service | [`bytedance/vidi`](https://github.com/bytedance/vidi) | `service_url` param → the running service |
 | `twelvelabs_*` (cloud understanding) | *(none)* | TwelveLabs cloud API | [twelvelabs.io](https://twelvelabs.io) | `TWELVELABS_API_KEY` env (or `api_key` param / `~/.config/mediamolder/twelvelabs.json`) |
 | `raw_decode` (camera-RAW develop) | `with_libraw` | LibRaw (bundled, static) | built from pinned source by `scripts/bundle-libraw.sh` | none — linked statically, no runtime lib; `input` param → RAW file path |
+| `scene_change_mc` on x264's assembly (same output, about half the CPU) | `with_x264asm` | A built x264 source tree at `../x264` (headers and `libx264.a`) | [`MediaMolder/x264`](https://github.com/MediaMolder/x264), built with `./configure --enable-static --enable-pic --disable-cli --disable-opencl && make libx264.a` | none — linked statically |
 
 One tag selects a library, not a node: `with_turbojpeg` makes the
 [`jpegenc`](jpeg-encoding.md) package encode with libjpeg-turbo (install
@@ -170,6 +172,52 @@ make test-libraw
 
 Unlike whisper, LibRaw is linked **statically** — there is no runtime library or
 rpath. See [Camera-RAW Decode Guide](raw-decode-guide.md).
+
+### Example: run `scene_change_mc` on x264's assembly
+
+`scene_change_mc` scores frames with a port of x264's lookahead. The
+`with_x264asm` tag swaps the Go kernels for x264's own, in assembly, for about
+half the CPU time and the same output (see
+[Scene Detection](scene-detection.md#how-it-works)). Those kernels are internal
+to x264, so the build needs x264's source tree, built, beside the MediaMolder
+repository; a system or Homebrew `libx264` will not do. It is the tree the
+static FFmpeg build (`ffstatic`) already uses.
+
+```bash
+# 1. Build x264 as a static library, next to the MediaMolder checkout.
+#    x86 needs nasm 2.13 or later. These are the flags CI builds it with.
+git clone https://github.com/MediaMolder/x264 ../x264
+(cd ../x264 && ./configure --enable-static --enable-pic --disable-cli --disable-opencl \
+  && make -j8 libx264.a)
+
+# 2. Build MediaMolder with the tag, from the repo root. The targets use the
+#    static FFmpeg build, which links the same libx264.a.
+make build-x264asm                          # CLI/library
+make build-gui-onnx EXTRA_TAGS=with_x264asm # GUI single binary, with the ONNX nodes
+
+# 3. Check the x264 engine against the Go engine (needs no FFmpeg).
+make test-x264asm
+```
+
+What to know before using it:
+
+- **Build x264 for 8-bit.** The engine uses x264's 8-bit kernels. The default
+  configure builds 8- and 10-bit together and is fine; `--bit-depth=10` alone
+  leaves them out and the link fails with undefined `x264_8_*` symbols.
+- **Use it with the static FFmpeg build.** The engine links `../x264/libx264.a`
+  by path. The `ffstatic` build links FFmpeg against that same archive, so the
+  binary holds one x264. A build against a shared FFmpeg would hold two, the
+  static one and the shared `libx264` that FFmpeg's libavcodec loads, and on
+  Linux a symbol of one can be bound in place of the other's. That
+  combination is not tested; the Make targets above avoid it.
+- **Headers and library come from one tree.** The engine is compiled against
+  the headers of `../x264` and linked with its `libx264.a`, so the two always
+  match. Rebuild MediaMolder after updating the tree.
+- **Unix with cgo only.** On Windows, and in a build without cgo, the tag has
+  no effect and the Go engine runs; `lookahead.CostEngine` says which one a
+  build has.
+- **Licence.** x264 is GPL, as the Go port of its lookahead in
+  `lookahead/internal` already is.
 
 ### Stacking node tags with `EXTRA_TAGS`
 

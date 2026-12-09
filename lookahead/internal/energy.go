@@ -33,13 +33,8 @@ func sadVsZero8x8(pix []byte, stride int) int32 {
 	return sum
 }
 
-// LowresFrameACEnergy returns the frame's psy AC energy: the sum over
-// interior macroblocks (same crop as the frame cost aggregation) of
-// SATD8x8(block, zero) − SAD(block, zero)>>1. The raw interior-MB sum is
-// returned (same convention as the frame intra cost): normalise by MB count
-// before comparing across resolutions. int64 because a large lowres plane's
-// sum exceeds int32.
-func LowresFrameACEnergy(f *LowresFrame) int64 {
+// lowresFrameACEnergyGo is the Go engine behind LowresFrameACEnergy.
+func lowresFrameACEnergyGo(f *LowresFrame) int64 {
 	xLo, xHi := 0, f.MBW
 	yLo, yHi := 0, f.MBH
 	if f.MBW > 2 && f.MBH > 2 {

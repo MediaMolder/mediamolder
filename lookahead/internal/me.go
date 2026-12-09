@@ -364,7 +364,10 @@ func LowresFrameCostReverse(fenc, ref *LowresFrame, lag int) (pCost, iCost int32
 	return lowresFrameCostDir(fenc, ref, lag, true)
 }
 
-func lowresFrameCostDir(fenc, ref *LowresFrame, lag int, rev bool) (pCost, iCost int32) {
+// lowresFrameCostDirGo is the Go engine behind lowresFrameCostDir: the one
+// used unless the package is built with the with_x264asm tag, and the
+// reference the x264 engine is held to.
+func lowresFrameCostDirGo(fenc, ref *LowresFrame, lag int, rev bool) (pCost, iCost int32) {
 	// Compute and cache intra costs for all MBs on first call.
 	if !fenc.IntraCalc {
 		for mby := 0; mby < fenc.MBH; mby++ {

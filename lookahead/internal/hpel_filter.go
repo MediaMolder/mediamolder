@@ -69,7 +69,7 @@ func InitLowres(src []byte, srcW, srcH, srcStride int) (*LowresFrame, error) {
 	// last row is read twice and the last vertical average is repeated.
 	//
 	// Source: x264/common/mc.c, frame_init_lowres_core.
-	va := make([]byte, 2*(2*lrW+1+8))
+	va := make([]byte, 2*(2*lrW+1))
 	va, vb := va[:len(va)/2], va[len(va)/2:]
 	for y := 0; y < lrH; y++ {
 		row0 := src[(2*y)*srcStride:][:srcW]
@@ -161,7 +161,8 @@ func evenBytes(v uint64) uint32 {
 //	even[x] = (v[2x]+v[2x+1]+1)>>1
 //	odd[x]  = (v[2x+1]+v[2x+2]+1)>>1
 //
-// v holds 2*len(even)+1 values and at least eight more bytes after them.
+// v holds 2*len(even)+1 values. The eight-at-a-time loop reads no further:
+// its last pair of loads ends at v[2*len(even)].
 func avgPairs(even, odd, v []byte) {
 	odd = odd[:len(even)]
 	x := 0

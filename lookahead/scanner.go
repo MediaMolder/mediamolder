@@ -152,6 +152,12 @@ type lowresState struct {
 	failed bool
 }
 
+// CostEngine names the code that computes the frame costs: "go", or "x264"
+// in a build with the with_x264asm tag, which runs the same search on x264's
+// assembly kernels. Both give the same costs. The tag has no effect without
+// cgo or on Windows.
+const CostEngine = imgmath.Engine
+
 // builtLowres is the state of a frame whose planes were built by the caller.
 var builtLowres = func() *lowresState {
 	st := &lowresState{done: make(chan struct{})}
