@@ -339,6 +339,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`yolo`: `input_size` given as a Go `int`.** The param was read only
+  as the `float64` JSON gives, so a Go caller's `"input_size": 1280` was
+  dropped without a word: the size was not checked against the model, and
+  setting it with `input_width` or `input_height` was not refused.
+  `input_size` now takes an `int`, `int64` or `float64`, like the other
+  size params. A value that is negative, fractional or not a number was
+  ignored or truncated before, and is now an Init error naming the param.
 - **`ar`, `ac`, `channel_layout` and `sample_fmt` on an audio encoder now
   convert the audio.** They only relabelled it: `-ac 2` on a 5.1 source
   wrote the six channels out under a header of its own choosing, and
