@@ -562,12 +562,13 @@ jobs:
 
       - name: Test the engine with ASan
         # The C engine and the Go memory it is handed are instrumented;
-        # x264's assembly is not. Clang 19 for the reason given in the asan
-        # job; x264 itself stays the GCC build above.
+        # x264's assembly is not. Both packages, so that the scanner's
+        # workers call the engine side by side as well. Clang 19 for the
+        # reason given in the asan job; x264 itself stays the GCC build above.
         env:
           CC: clang-19
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-        run: go test -asan -tags with_x264asm -count=1 ./lookahead/internal/
+        run: go test -asan -tags with_x264asm -count=1 ./lookahead/...
 
   # Gated leg for camera-RAW develop. The raw package links the bundled LibRaw
   # statically and has NO FFmpeg/ONNX dependency, so this needs only zlib for the
