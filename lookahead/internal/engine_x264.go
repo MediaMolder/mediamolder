@@ -1,7 +1,7 @@
 // Copyright (C) 2003-2025 x264 project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//go:build with_x264asm
+//go:build with_x264asm && cgo && !windows
 
 package imgmath
 
@@ -23,7 +23,8 @@ import "C"
 import "unsafe"
 
 // Engine names the code that computes the frame costs: "go", or "x264" when
-// the package is built with the with_x264asm tag.
+// the package is built with the with_x264asm tag (with cgo, and not on
+// Windows, where the engine has not been built or tested).
 const Engine = "x264"
 
 func init() {

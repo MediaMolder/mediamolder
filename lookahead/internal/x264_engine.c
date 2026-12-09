@@ -1,4 +1,4 @@
-//go:build with_x264asm
+//go:build with_x264asm && cgo && !windows
 
 /* Copyright (C) 2003-2025 x264 project
  * SPDX-License-Identifier: GPL-2.0-or-later

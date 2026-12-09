@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 MediaMolder contributors.
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-//go:build with_x264asm
+//go:build with_x264asm && cgo && !windows
 
 package imgmath
 
