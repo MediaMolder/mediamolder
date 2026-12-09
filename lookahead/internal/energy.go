@@ -20,8 +20,6 @@
 // sits at the edges.
 package imgmath
 
-var zeroBlock [8]byte
-
 // sadVsZero8x8 returns the sum of the 64 pixels of an 8×8 block — the SAD
 // against a zero reference for unsigned pixels.
 func sadVsZero8x8(pix []byte, stride int) int32 {
@@ -49,11 +47,13 @@ func LowresFrameACEnergy(f *LowresFrame) int64 {
 		yLo, yHi = 1, f.MBH-1
 	}
 	var sum int64
+	var blkP, zero satdBlock
 	for mby := yLo; mby < yHi; mby++ {
 		for mbx := xLo; mbx < xHi; mbx++ {
 			off := f.planeOffset(mbx*MBSize, mby*MBSize)
 			blk := f.planeBuf[0][off:]
-			satd := SATD8x8(blk, f.Stride, zeroBlock[:], 0)
+			satdPack(&blkP, blk, f.Stride)
+			satd := satdPacked(&blkP, &zero)
 			dc := sadVsZero8x8(blk, f.Stride) >> 1
 			sum += int64(satd - dc)
 		}

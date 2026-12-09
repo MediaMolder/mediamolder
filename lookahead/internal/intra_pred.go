@@ -31,18 +31,32 @@ func IntraSATD3_8x8c(
 	topRow [8]byte,
 	leftCol [8]byte,
 ) (dcSATD, hSATD, vSATD int32) {
+	var srcP satdBlock
+	satdPack(&srcP, src, srcStride)
+	return intraSATD3Packed(&srcP, topRow, leftCol)
+}
+
+// intraSATD3Packed is IntraSATD3_8x8c for a source block already packed.
+func intraSATD3Packed(src *satdBlock, topRow, leftCol [8]byte) (dcSATD, hSATD, vSATD int32) {
 	var pred [64]byte
 
 	predict8x8cDC(topRow, leftCol, &pred)
-	dcSATD = SATD8x8(src, srcStride, pred[:], 8)
+	dcSATD = satdPred(src, &pred)
 
 	predict8x8cH(leftCol, &pred)
-	hSATD = SATD8x8(src, srcStride, pred[:], 8)
+	hSATD = satdPred(src, &pred)
 
 	predict8x8cV(topRow, &pred)
-	vSATD = SATD8x8(src, srcStride, pred[:], 8)
+	vSATD = satdPred(src, &pred)
 
 	return dcSATD, hSATD, vSATD
+}
+
+// satdPred returns the SATD of a packed source block and a prediction.
+func satdPred(src *satdBlock, pred *[64]byte) int32 {
+	var p satdBlock
+	satdPack(&p, pred[:], 8)
+	return satdPacked(src, &p)
 }
 
 // predict8x8cDC fills pred with the 8×8 chroma DC intra prediction.
@@ -216,18 +230,19 @@ func predict8x8Filter(top [16]byte, left [8]byte, lt byte, hasTR bool, edge *[36
 // full8x8IntraSATD returns min SATD over DC/H/V + P + DDL/DDR/VR/HD/VL/HU
 // (matches x264 lookahead intra when subpel_refine > 1, which is always).
 func full8x8IntraSATD(f *LowresFrame, mbx, mby int, src []byte, stride int, baseTop [8]byte, baseLeft [8]byte) int32 {
-	dc, hh, vv := IntraSATD3_8x8c(src, stride, baseTop, baseLeft)
+	// The source is packed once for the ten predictions it is compared with.
+	var srcP satdBlock
+	satdPack(&srcP, src, stride)
+	dc, hh, vv := intraSATD3Packed(&srcP, baseTop, baseLeft)
 	minS := imin3(dc, hh, vv)
 	// P
 	tl := byte(128)
 	if mby > 0 && mbx > 0 {
 		tl = f.planeBuf[0][f.planeOffset(mbx*MBSize-1, mby*MBSize-1)]
 	}
-	var p [64]byte
-	predict8x8cP(baseTop, baseLeft, tl, p[:])
-	if ps := SATD8x8(src, stride, p[:], 8); ps < minS {
-		minS = ps
-	}
+	var pred [64]byte
+	predict8x8cP(baseTop, baseLeft, tl, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
 	// 8x8 angled: build topExt[16]
 	var topExt [16]byte
 	copy(topExt[:8], baseTop[:])
@@ -243,15 +258,29 @@ func full8x8IntraSATD(f *LowresFrame, mbx, mby int, src []byte, stride int, base
 	}
 	var edge [36]byte
 	predict8x8Filter(topExt, baseLeft, tl, hasTR, &edge)
-	for _, pr := range []func(*[36]byte, []byte){
-		predict8x8DDL, predict8x8DDR, predict8x8VR, predict8x8HD, predict8x8VL, predict8x8HU,
-	} {
-		var pd [64]byte
-		pr(&edge, pd[:])
-		if s := SATD8x8(src, stride, pd[:], 8); s < minS {
-			minS = s
-		}
-	}
+	// The predictors are called by name: through a slice of functions the
+	// buffer escaped, and every prediction of every block was a heap
+	// allocation. The buffer is cleared for each one, because predict8x8DDR
+	// and predict8x8HD do not write every pixel and the cost has always
+	// been taken with the rest at zero.
+	pred = [64]byte{}
+	predict8x8DDL(&edge, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
+	pred = [64]byte{}
+	predict8x8DDR(&edge, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
+	pred = [64]byte{}
+	predict8x8VR(&edge, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
+	pred = [64]byte{}
+	predict8x8HD(&edge, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
+	pred = [64]byte{}
+	predict8x8VL(&edge, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
+	pred = [64]byte{}
+	predict8x8HU(&edge, pred[:])
+	minS = min(minS, satdPred(&srcP, &pred))
 	return minS
 }
 

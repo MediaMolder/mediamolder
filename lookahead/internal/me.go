@@ -166,9 +166,13 @@ func DiamondME(fenc, ref *LowresFrame, mbx, mby, pmvx, pmvy int, mvc ...[2]int16
 	fOff := fenc.planeOffset(mbx*MBSize, mby*MBSize)
 	fencBlock := fenc.planeBuf[0][fOff:]
 
+	// The source block is packed once for every position it is compared at.
+	var fencP, refP satdBlock
+	satdPack(&fencP, fencBlock, fenc.Stride)
 	satdAt := func(rx, ry int) int32 {
 		rOff := ref.planeOffset(mbx*MBSize+rx, mby*MBSize+ry)
-		return SATD8x8(fencBlock, fenc.Stride, ref.planeBuf[0][rOff:], ref.Stride)
+		satdPack(&refP, ref.planeBuf[0][rOff:], ref.Stride)
+		return satdPacked(&fencP, &refP)
 	}
 
 	// Fast skip: when MVP == (0,0) and SATD@(0,0) < 64, skip ME entirely.
@@ -235,7 +239,8 @@ func DiamondME(fenc, ref *LowresFrame, mbx, mby, pmvx, pmvy int, mvc ...[2]int16
 	bestSatd := satdAt(bmx, bmy)
 	for ph := 1; ph < 4; ph++ {
 		rOff := ref.planeOffset(mbx*MBSize+bmx, mby*MBSize+bmy)
-		if s := SATD8x8(fencBlock, fenc.Stride, ref.planeBuf[ph][rOff:], ref.Stride); s < bestSatd {
+		satdPack(&refP, ref.planeBuf[ph][rOff:], ref.Stride)
+		if s := satdPacked(&fencP, &refP); s < bestSatd {
 			bestSatd = s
 		}
 	}
