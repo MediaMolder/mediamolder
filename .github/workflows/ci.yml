@@ -541,7 +541,7 @@ jobs:
       - name: Install build deps
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y build-essential nasm
+          sudo apt-get install -y build-essential nasm clang-19 libclang-rt-19-dev
 
       - name: Build x264 (pinned commit, static)
         run: |
@@ -559,6 +559,15 @@ jobs:
           go build -tags with_x264asm ./lookahead/...
           go vet -tags with_x264asm ./lookahead/...
           go test -tags with_x264asm -count=1 ./lookahead/...
+
+      - name: Test the engine with ASan
+        # The C engine and the Go memory it is handed are instrumented;
+        # x264's assembly is not. Clang 19 for the reason given in the asan
+        # job; x264 itself stays the GCC build above.
+        env:
+          CC: clang-19
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        run: go test -asan -tags with_x264asm -count=1 ./lookahead/internal/
 
   # Gated leg for camera-RAW develop. The raw package links the bundled LibRaw
   # statically and has NO FFmpeg/ONNX dependency, so this needs only zlib for the
