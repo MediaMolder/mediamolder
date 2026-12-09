@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`Frame.ToBGR24Into`.** `ToBGR24` for a caller that converts frame
+  after frame: the picture is written into the caller's buffer when it is
+  large enough. `ToBGR24` itself now converts straight into the slice it
+  returns, without a second buffer and a copy.
 - **`yolo`: rectangular model inputs.** The `yolo` processor runs a model
   whose input is not square, such as a `[1, 3, 736, 1280]` export for 16:9
   footage, which leaves out the padding rows a 1280 square spends about

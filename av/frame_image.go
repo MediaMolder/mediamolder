@@ -66,6 +66,15 @@ func (f *Frame) ToRGBA() (*image.RGBA, error) {
 // Returns a []byte of length width×height×3. Supports any input pixel format
 // that swscale handles (YUV420P, NV12, RGB24, etc.).
 func (f *Frame) ToBGR24() ([]byte, error) {
+	return f.ToBGR24Into(nil)
+}
+
+// ToBGR24Into is ToBGR24 for a caller that converts one frame after another
+// and wants to reuse a buffer. The picture is written into dst when dst has
+// the capacity for it (width×height×3 bytes), and into a new slice when it
+// has not. The slice holding the picture is returned; whatever dst held
+// before is overwritten.
+func (f *Frame) ToBGR24Into(dst []byte) ([]byte, error) {
 	if f == nil || f.p == nil {
 		return nil, fmt.Errorf("av: ToBGR24 called on nil frame")
 	}
@@ -74,17 +83,19 @@ func (f *Frame) ToBGR24() ([]byte, error) {
 		return nil, fmt.Errorf("av: ToBGR24: invalid frame dimensions %d\u00d7%d", w, h)
 	}
 
-	var outData *C.uint8_t
-	ret := C.frame_to_bgr24(f.p, &outData)
-	if ret < 0 {
+	// The conversion writes straight into Go memory. The buffer is zeroed
+	// first because sws_scale may leave some destination bytes untouched.
+	size := w * h * 3
+	if cap(dst) < size {
+		dst = make([]byte, size)
+	} else {
+		dst = dst[:size]
+		clear(dst)
+	}
+	if ret := C.frame_to_bgr24(f.p, (*C.uint8_t)(unsafe.Pointer(&dst[0]))); ret < 0 {
 		return nil, newErr(ret)
 	}
-	defer C.av_free(unsafe.Pointer(outData))
-
-	size := w * h * 3
-	out := make([]byte, size)
-	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(outData)), size))
-	return out, nil
+	return dst, nil
 }
 
 // FrameSceneScore computes the Mean Absolute Frame Difference (MAFD) between
