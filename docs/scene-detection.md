@@ -573,6 +573,26 @@ rule below is set on those numbers. On an Apple M1 Pro a 1080p frame costs
 12 to 14 ms of CPU time, decoding aside, where it cost 31 to 33 ms; amd64 has
 not been measured.
 
+**x264's assembly (`with_x264asm`).** A build with the `with_x264asm` tag
+runs the same search in C on x264's own kernels (the SATD, the DC, horizontal,
+vertical and planar predictions, and the block copy), each in the assembly
+x264 has for the CPU. A 1080p frame then costs about 6.5 ms of CPU on the same
+machine, and the events and the cost matrix are the same as the Go engine's,
+which the tests check block by block. The Go engine stays the default.
+
+The kernels are internal to x264, not part of its public interface, so the tag
+needs a built x264 source tree beside the repository (`../x264`, holding
+`libx264.a`), the one the static FFmpeg build links: the engine is compiled
+against that tree's headers and linked with its static library. A system
+`libx264` cannot stand in for it. See
+[Build & packaging](build-and-packaging.md#example-run-scene_change_mc-on-x264s-assembly).
+`lookahead.CostEngine` is `"x264"` in such a build and `"go"` otherwise.
+
+Not everything comes from x264. The edge filter and the six angled
+predictions of the intra search are the Go engine's own, in both builds: they
+work in 8-bit arithmetic where x264 works in `int`, and the rules below are
+set on the costs that gives.
+
 **Why not a threshold on the ratio.** On sports footage the lag-1 ratio sits
 anywhere from 0.05 to 0.6 in ordinary play and reaches 0.95 in a fast pan,
 while a dissolve between two views of the same pitch may peak at 0.6. No

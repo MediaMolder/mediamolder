@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`scene_change_mc` on x264's assembly: the `with_x264asm` build tag.**
+  With the tag the detector's frame costs are computed in C on x264's own
+  kernels, in the assembly x264 has for the CPU. A 1080p frame costs about
+  6.5 ms of CPU where the Go engine takes 12 to 14 ms (Apple M1 Pro; amd64
+  not measured). The events and the cost matrix are unchanged, to the byte,
+  on 28 clips, and the tests hold the engine to the Go one block by block.
+  The kernels are internal to x264, so the tag needs a built x264 source
+  tree at `../x264` and links its static library; the Go engine stays the
+  default. `lookahead.CostEngine` names the engine in use. See
+  [docs/build-and-packaging.md](docs/build-and-packaging.md#example-run-scene_change_mc-on-x264s-assembly).
 - **`Frame.ToBGR24Into`.** `ToBGR24` for a caller that converts frame
   after frame: the picture is written into the caller's buffer when it is
   large enough. `ToBGR24` itself now converts straight into the slice it
