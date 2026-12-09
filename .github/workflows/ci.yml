@@ -518,6 +518,48 @@ jobs:
           go vet -tags with_turbojpeg ./jpegenc/...
           go test -tags with_turbojpeg -count=1 ./jpegenc/...
 
+  # Gated leg for scene_change_mc on x264's assembly kernels. The engine is
+  # internal to x264, so it builds against a pinned x264 source tree and its
+  # static library, beside the checkout where the cgo flags look for it. The
+  # lookahead packages need no FFmpeg. This is the only leg that runs the x86
+  # assembly: the tests hold its costs to the Go engine's, which the default
+  # build (build-and-test) runs.
+  x264asm:
+    name: scene_change_mc on x264 kernels (with_x264asm)
+    runs-on: ubuntu-24.04
+    env:
+      X264_REPO: https://github.com/MediaMolder/x264
+      X264_COMMIT: 388f0f6ce5fcfccbee2e7d07fd28725664584772
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y build-essential nasm
+
+      - name: Build x264 (pinned commit, static)
+        run: |
+          git init -q ../x264
+          git -C ../x264 fetch -q --depth 1 "$X264_REPO" "$X264_COMMIT"
+          git -C ../x264 checkout -q FETCH_HEAD
+          test "$(git -C ../x264 rev-parse HEAD)" = "$X264_COMMIT"
+          cd ../x264
+          ./configure --enable-static --enable-pic --disable-cli --disable-opencl
+          make -j"$(nproc)" libx264.a
+
+      - name: Build and test (with_x264asm)
+        run: |
+          grep -o -w -E 'ssse3|sse4_2|avx2|avx512f' /proc/cpuinfo | sort -u | tr '\n' ' ' || true
+          go build -tags with_x264asm ./lookahead/...
+          go vet -tags with_x264asm ./lookahead/...
+          go test -tags with_x264asm -count=1 ./lookahead/...
+
   # Gated leg for camera-RAW develop. The raw package links the bundled LibRaw
   # statically and has NO FFmpeg/ONNX dependency, so this needs only zlib for the
   # bundle build — no FFmpeg-from-source. The default (stub) build stays green in
