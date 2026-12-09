@@ -158,6 +158,12 @@ type sinkResources struct {
 	// the wrong units and play back at the wrong rate.
 	streamRescale []*sinkRescale
 
+	// primingPTS[i] is, for a channel fed by an audio encoder, the PTS
+	// of the earliest packet the encoder's own delay accounts for, in
+	// the encoder's time base: minus its initial padding (-1024 for AAC
+	// at any rate). 0 for every other channel. See encoderPrimingPTS.
+	primingPTS []int64
+
 	// streamBSF[i] is the per-channel bitstream-filter chain (parsed
 	// via av_bsf_list_parse_str from the FFmpeg `-bsf` chain syntax
 	// `f1[=k=v[:k=v]][,f2]`) applied between rescale and WritePacket.

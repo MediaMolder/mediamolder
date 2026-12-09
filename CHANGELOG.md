@@ -41,7 +41,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   in place of the default for the channel count. `EncoderChannelLayouts`
   lists the layouts an encoder accepts, `ChannelLayoutChannels` gives a
   layout name's channel count, `EncoderContext.ChannelLayout` and
-  `FrameSize` report what an encoder was opened with, and
+  `FrameSize` report what an encoder was opened with, `InitialPadding`
+  and `SampleRate` give its delay in samples and its rate, and
   `FilterGraph.SetOutputFrameSize` makes a graph give audio frames of a
   fixed size.
 - **`av.FilterGraph`: downmix information.** `DownmixInfo` on
@@ -346,6 +347,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `input_size` now takes an `int`, `int64` or `float64`, like the other
   size params. A value that is negative, fractional or not a number was
   ignored or truncated before, and is now an Init error naming the param.
+- **An audio encoder's first packets are written.** An encoder with a
+  delay stamps its first packets below zero: AAC gives one at -1024
+  samples, AC-3 at -256, MP3 one or two. The sink cuts packets from
+  before zero, which is how audio ahead of an input-side `-ss` is
+  removed, and it cut these too. Every AAC, AC-3, E-AC-3, MP2, MP3 and
+  Opus stream that was encoded without an output `-ss`/`-t` lost its
+  first packet (27 ms of audio for AC-3) and, in MP4, the packet the
+  muxer takes the encoder delay from. The cut now starts below the
+  encoder's own delay (`EncoderContext.InitialPadding`). After an input
+  seek the output starts at zero where it started up to a frame late.
 - **`ar`, `ac`, `channel_layout` and `sample_fmt` on an audio encoder now
   convert the audio.** They only relabelled it: `-ac 2` on a 5.1 source
   wrote the six channels out under a header of its own choosing, and
