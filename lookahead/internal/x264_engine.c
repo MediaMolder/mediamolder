@@ -48,8 +48,15 @@ void mm_x264_init(const int32_t *mv_cost, int n_mv_cost)
     x264_pixel_init(cpu, &mm_pixf);
     x264_mc_init(cpu, &mm_mc, 0);
     x264_predict_8x8c_init(cpu, mm_predict_8x8c);
+    /* mm_mv_cost_one reads entry n-1 for a long vector, so there is always
+     * at least one entry: with no table every vector costs nothing. */
     if (n_mv_cost > 65)
         n_mv_cost = 65;
+    if (n_mv_cost < 1 || !mv_cost) {
+        mm_mv_cost[0] = 0;
+        mm_n_mv_cost = 1;
+        return;
+    }
     memcpy(mm_mv_cost, mv_cost, n_mv_cost * sizeof(*mv_cost));
     mm_n_mv_cost = n_mv_cost;
 }
@@ -638,11 +645,6 @@ static inline int32_t mm_mv_cost_at(int dx, int dy)
 static inline int mm_median(int a, int b, int c)
 {
     return x264_median(a, b, c);
-}
-
-static inline int mm_clip(int v, int lo, int hi)
-{
-    return v < lo ? lo : v > hi ? hi : v;
 }
 
 /* DiamondME. mvc holds n candidate vectors; the result goes to *bx, *by. */
