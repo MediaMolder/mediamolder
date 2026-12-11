@@ -382,7 +382,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `width`, `height`, `sample_rate`, `channels` or `time_base` entry that
   is negative or fractional, was ignored or truncated before, and is now
   an Init error naming the field. A `null` is still unset. `time_base`
-  given as a Go `[]int` was ignored for the default, and is now read.
+  given as a Go `[]int` was ignored for the default, and is now read. A
+  `time_base` entry of 0 is refused: frames were stamped in 1/90000 while
+  the output stream was declared with the time base as given.
 - **`bitstream_trace`: number params given as a Go `int`.** `max_packets`
   and the numeric entries of `unit_types` were read only as the `float64`
   JSON gives, so a Go caller's `"max_packets": 25` traced every packet

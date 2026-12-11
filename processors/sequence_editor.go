@@ -303,6 +303,11 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 			if err != nil {
 				return fmt.Errorf("sequence_editor: %w", err)
 			}
+			// The streams are declared with this time base as given, so
+			// a zero cannot be left for the renderer to replace.
+			if n == 0 {
+				return fmt.Errorf("sequence_editor: format time_base %v needs two numbers above 0", tb)
+			}
 			se.format.TimeBase[i] = n
 		}
 	} else {

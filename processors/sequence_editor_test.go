@@ -180,6 +180,13 @@ func TestSequenceEditor_GoNumberTypes(t *testing.T) {
 			t.Errorf("time_base %T: got %v, err %v, want [1 48000]", tb, got.format.TimeBase, err)
 		}
 	}
+	// A time base needs both entries above zero.
+	for _, tb := range []any{[]any{1.0, 0.0}, []any{0.0, 90000.0}, []any{0.0, 0.0}, []int{1, 0}} {
+		err := (&SequenceEditor{}).Init(set([]string{"format", "time_base"}, tb))
+		if err == nil || !strings.HasPrefix(err.Error(), "sequence_editor: ") || !strings.Contains(err.Error(), "time_base") {
+			t.Errorf("time_base %v: error = %v, want one naming time_base", tb, err)
+		}
+	}
 	// NaN and the infinities are not numbers to place a clip by. NaN <= 0
 	// is false, so they must not be left to the range checks.
 	for _, path := range [][]string{

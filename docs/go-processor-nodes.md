@@ -780,7 +780,7 @@ see the `transition` field below.
 | `width` / `height` | int | Output resolution; sources are scaled to it. |
 | `pix_fmt` | string | Output pixel format (e.g. `yuv420p`). |
 | `frame_rate` | number | Constant output frame rate. |
-| `time_base` | [int,int] | Continuous sequence timebase (e.g. `[1, 90000]`). |
+| `time_base` | [int,int] | Continuous sequence timebase (e.g. `[1, 90000]`). Both entries above 0. |
 | `length_sec` | number | Exact sequence length; overrides the computed duration. |
 
 | Field (in `tracks[].clips[]`) | Type | Description |
