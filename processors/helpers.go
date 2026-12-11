@@ -314,28 +314,47 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// intParam reads an optional whole-number param that must not be
-// negative. JSON gives a float64 and a Go caller may give any integer
-// or float type. A missing key is 0, which most such params read as
-// unset.
-func intParam(params map[string]any, key string) (int, error) {
+// paramNumber reads params[key] as a float64. JSON gives a float64 and
+// a Go caller may give any integer or float type. given is false when
+// the key is missing.
+func paramNumber(params map[string]any, key string) (f float64, given bool, err error) {
 	v, ok := params[key]
 	if !ok {
-		return 0, nil
+		return 0, false, nil
 	}
-	var f float64
 	switch n := reflect.ValueOf(v); {
 	case n.CanInt():
-		f = float64(n.Int())
+		return float64(n.Int()), true, nil
 	case n.CanUint():
-		f = float64(n.Uint())
+		return float64(n.Uint()), true, nil
 	case n.CanFloat():
-		f = n.Float()
-	default:
-		return 0, fmt.Errorf("%s %v is not a number", key, v)
+		return n.Float(), true, nil
+	}
+	return 0, true, fmt.Errorf("%s %v is not a number", key, v)
+}
+
+// intParam reads an optional whole-number param that must not be
+// negative. A missing key is 0, which most such params read as unset.
+func intParam(params map[string]any, key string) (int, error) {
+	f, _, err := paramNumber(params, key)
+	if err != nil {
+		return 0, err
 	}
 	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
-		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", key, v)
+		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", key, params[key])
 	}
 	return int(f), nil
+}
+
+// floatParam reads an optional param that is a finite number of 0 or
+// more and need not be whole. A missing key is 0.
+func floatParam(params map[string]any, key string) (float64, error) {
+	f, _, err := paramNumber(params, key)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("%s %v is not a number of 0 or more", key, params[key])
+	}
+	return f, nil
 }

@@ -419,3 +419,25 @@ func TestIntParam(t *testing.T) {
 		}
 	}
 }
+
+func TestFloatParam(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want float64
+	}{
+		{30.0, 30}, {0.5, 0.5}, {60, 60}, {int64(4), 4}, {uint8(7), 7}, {float32(2.5), 2.5}, {0.0, 0}, {0, 0}, {1e12, 1e12},
+	} {
+		got, err := floatParam(map[string]any{"k": c.v}, "k")
+		if err != nil || got != c.want {
+			t.Errorf("%v (%T): %v, %v, want %v", c.v, c.v, got, err, c.want)
+		}
+	}
+	if got, err := floatParam(map[string]any{}, "k"); err != nil || got != 0 {
+		t.Errorf("missing key: %v, %v, want 0", got, err)
+	}
+	for _, v := range []any{-0.5, -1, int8(-1), math.NaN(), math.Inf(1), math.Inf(-1), "30", true, nil, []float64{1}} {
+		if got, err := floatParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
+			t.Errorf("%v (%T): %v, %v, want an error naming the param", v, v, got, err)
+		}
+	}
+}
