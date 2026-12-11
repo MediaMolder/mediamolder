@@ -264,8 +264,12 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 		se.format.FrameRate = v
 	}
 	if tb, ok := fm["time_base"].([]any); ok && len(tb) == 2 {
-		se.format.TimeBase[0] = int(tb[0].(float64))
-		se.format.TimeBase[1] = int(tb[1].(float64))
+		num, okNum := tb[0].(float64)
+		den, okDen := tb[1].(float64)
+		if !okNum || !okDen {
+			return fmt.Errorf("sequence_editor: format time_base %v must be two numbers", tb)
+		}
+		se.format.TimeBase = [2]int{int(num), int(den)}
 	} else {
 		se.format.TimeBase = [2]int{1, 90000} // continuous high-resolution default
 	}

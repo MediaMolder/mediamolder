@@ -38,6 +38,42 @@ func initWithTransition(t *testing.T, transition string) error {
 	return (&SequenceEditor{}).Init(params)
 }
 
+// A time_base entry that is not a number must fail Init, not panic.
+func TestSequenceEditor_TimeBaseNotANumber(t *testing.T) {
+	for _, tb := range []string{`[1, "90000"]`, `["1", 90000]`, `[1, null]`, `[true, 90000]`, `[[1], 90000]`} {
+		raw := `{
+      "format": { "width": 64, "height": 64, "frame_rate": 30, "time_base": ` + tb + ` },
+      "tracks": [ { "id": "V1", "type": "video", "clips": [
+        { "url": "a.mp4", "source_in": 0, "source_out": 3, "timeline_in": 0 } ] } ]
+    }`
+		var params map[string]any
+		if err := json.Unmarshal([]byte(raw), &params); err != nil {
+			t.Fatalf("test JSON invalid: %v", err)
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("time_base %s: Init panicked: %v", tb, r)
+				}
+			}()
+			err := (&SequenceEditor{}).Init(params)
+			if err == nil || !strings.Contains(err.Error(), "time_base") {
+				t.Errorf("time_base %s: error = %v, want one naming time_base", tb, err)
+			}
+		}()
+	}
+	// A time base of two numbers is read.
+	se := &SequenceEditor{}
+	err := se.Init(map[string]any{
+		"format": map[string]any{"width": 64.0, "height": 64.0, "frame_rate": 30.0, "time_base": []any{1.0, 48000.0}},
+		"tracks": []any{map[string]any{"id": "V1", "type": "video", "clips": []any{
+			map[string]any{"url": "a.mp4", "source_in": 0.0, "source_out": 3.0, "timeline_in": 0.0}}}},
+	})
+	if err != nil || se.format.TimeBase != [2]int{1, 48000} {
+		t.Errorf("time_base [1, 48000]: got %v, err %v", se.format.TimeBase, err)
+	}
+}
+
 // An unsupported transition type must be rejected at Init (not silently
 // rendered as a hard cut).
 func TestSequenceEditor_RejectsUnsupportedTransition(t *testing.T) {
