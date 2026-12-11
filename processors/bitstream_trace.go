@@ -286,21 +286,33 @@ func (p *BitstreamTrace) Init(params map[string]any) error {
 			switch t := v.(type) {
 			case string:
 				p.cfg.Options.UnitTypes = append(p.cfg.Options.UnitTypes, t)
-			case float64:
-				p.cfg.Options.UnitTypes = append(p.cfg.Options.UnitTypes, strconv.Itoa(int(t)))
+			default:
+				n, err := intValue(v, "unit_types entry")
+				if err != nil {
+					return fmt.Errorf("bitstream_trace: %w", err)
+				}
+				p.cfg.Options.UnitTypes = append(p.cfg.Options.UnitTypes, strconv.Itoa(n))
 			}
 		}
 	}
-	if v, ok := params["max_packets"].(float64); ok {
-		p.cfg.Options.MaxPackets = int64(v)
+	maxPackets, err := intParam(params, "max_packets")
+	if err != nil {
+		return fmt.Errorf("bitstream_trace: %w", err)
 	}
+	p.cfg.Options.MaxPackets = int64(maxPackets)
 	if raw, ok := params["packet_range"].([]any); ok {
 		if len(raw) != 2 {
 			return fmt.Errorf("bitstream_trace: packet_range wants [first, last], got %d entries", len(raw))
 		}
-		a, okA := raw[0].(float64)
-		b, okB := raw[1].(float64)
-		if !okA || !okB || a < 0 || b < a {
+		a, err := intValue(raw[0], "packet_range entry")
+		if err != nil {
+			return fmt.Errorf("bitstream_trace: %w", err)
+		}
+		b, err := intValue(raw[1], "packet_range entry")
+		if err != nil {
+			return fmt.Errorf("bitstream_trace: %w", err)
+		}
+		if b < a {
 			return fmt.Errorf("bitstream_trace: invalid packet_range %v", raw)
 		}
 		p.cfg.Options.Range = [2]int64{int64(a), int64(b)}

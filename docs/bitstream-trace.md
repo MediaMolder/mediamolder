@@ -82,7 +82,7 @@ processing of the same input.
 | `output_format` | `json` | `json`, `jsonl`, `csv`, `text` |
 | `detail` | `headers` | `summary`, `headers`, `elements` |
 | `unit_types` | all | e.g. `["sps", "pps", "sei"]` or numeric types (family names match across codecs) |
-| `max_packets`, `packet_range` | all | limit scope (`packet_range`: `[first, last]`, 0-based inclusive) |
+| `max_packets`, `packet_range` | all | limit scope (`packet_range`: `[first, last]`, 0-based inclusive). Whole numbers of 0 or more; anything else fails Init |
 | `emit_events` | `false` | per-packet unit summaries on the events bus (GUI, `metadata_file_writer`) |
 
 Supported codecs: H.264/AVC, H.265/HEVC, AV1 — in any container

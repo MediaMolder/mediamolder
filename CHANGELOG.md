@@ -373,6 +373,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   fractional value for any but `timeout_s`, or a `jpeg_quality` above
   100, was ignored or truncated before, and is now an Init error naming
   the param. `0` or unset still means the default.
+- **`bitstream_trace`: number params given as a Go `int`.** `max_packets`
+  and the numeric entries of `unit_types` were read only as the `float64`
+  JSON gives, so a Go caller's `"max_packets": 25` traced every packet
+  and a numeric unit type was left out of the filter, without a word; a
+  `packet_range` of Go ints was refused as invalid. All three now take
+  any Go integer or float type. A `max_packets` or unit type that is
+  negative, fractional or not a number was ignored or truncated before,
+  and is now an Init error naming the param.
 - **TwelveLabs processors: number params given as a Go `int`.**
   `poll_interval_s`, `poll_max_interval_s`, `max_concurrent`,
   `request_timeout_s`, `temperature`, `window_s`, `page_limit`,
