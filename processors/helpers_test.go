@@ -458,7 +458,14 @@ func TestSecondsParam(t *testing.T) {
 	if got, err := secondsParam(map[string]any{}, "k"); err != nil || got != 0 {
 		t.Errorf("missing key: %v, %v, want 0", got, err)
 	}
-	for _, v := range []any{-1.0, -1, 1e12, math.NaN(), math.Inf(1), "30", true} {
+	// The longest duration is just under 2^63 ns; the float64 nearest that
+	// many seconds rounds up to 2^63 ns, which does not fit.
+	limit := math.MaxInt64 / float64(time.Second)
+	if got, err := secondsParam(map[string]any{"k": math.Nextafter(limit, 0)}, "k"); err != nil || got <= 0 {
+		t.Errorf("just under the limit: %v, %v, want a positive duration", got, err)
+	}
+	// 1e-10 s is a positive time that rounds to no time at all.
+	for _, v := range []any{-1.0, -1, 1e12, limit, 1e-10, math.NaN(), math.Inf(1), "30", true} {
 		if got, err := secondsParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
 			t.Errorf("%v (%T): %v, %v, want an error naming the param", v, v, got, err)
 		}

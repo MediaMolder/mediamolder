@@ -375,14 +375,21 @@ func floatParam(params map[string]any, key string) (float64, error) {
 }
 
 // secondsParam reads an optional param that is a number of seconds, whole
-// or not, as a duration. A missing key is 0.
+// or not, as a duration. A missing key is 0, and so is a 0; a positive
+// time always gives a positive duration.
 func secondsParam(params map[string]any, key string) (time.Duration, error) {
 	secs, err := floatParam(params, key)
 	if err != nil {
 		return 0, err
 	}
-	if secs > math.MaxInt64/float64(time.Second) {
+	// float64(math.MaxInt64) is 2^63, one more than a duration holds, and
+	// every float64 below it converts exactly.
+	ns := secs * float64(time.Second)
+	if ns >= float64(math.MaxInt64) {
 		return 0, fmt.Errorf("%s %v is too long", key, secs)
 	}
-	return time.Duration(secs * float64(time.Second)), nil
+	if secs > 0 && ns < 1 {
+		return 0, fmt.Errorf("%s %v is shorter than a nanosecond", key, secs)
+	}
+	return time.Duration(ns), nil
 }
