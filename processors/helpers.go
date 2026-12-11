@@ -315,49 +315,63 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// paramNumber reads params[key] as a float64. JSON gives a float64 and
-// a Go caller may give any integer or float type. given is false when
-// the key is missing.
-func paramNumber(params map[string]any, key string) (f float64, given bool, err error) {
-	v, ok := params[key]
-	if !ok {
-		return 0, false, nil
-	}
+// numberValue reads v as a float64. JSON gives a float64 and a Go caller
+// may give any integer or float type. name is the param, for the error.
+func numberValue(v any, name string) (float64, error) {
 	switch n := reflect.ValueOf(v); {
 	case n.CanInt():
-		return float64(n.Int()), true, nil
+		return float64(n.Int()), nil
 	case n.CanUint():
-		return float64(n.Uint()), true, nil
+		return float64(n.Uint()), nil
 	case n.CanFloat():
-		return n.Float(), true, nil
+		return n.Float(), nil
 	}
-	return 0, true, fmt.Errorf("%s %v is not a number", key, v)
+	return 0, fmt.Errorf("%s %v is not a number", name, v)
+}
+
+// intValue reads v as a whole number that is not negative.
+func intValue(v any, name string) (int, error) {
+	f, err := numberValue(v, name)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
+		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", name, v)
+	}
+	return int(f), nil
+}
+
+// floatValue reads v as a finite number of 0 or more that need not be
+// whole.
+func floatValue(v any, name string) (float64, error) {
+	f, err := numberValue(v, name)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("%s %v is not a number of 0 or more", name, v)
+	}
+	return f, nil
 }
 
 // intParam reads an optional whole-number param that must not be
 // negative. A missing key is 0, which most such params read as unset.
 func intParam(params map[string]any, key string) (int, error) {
-	f, _, err := paramNumber(params, key)
-	if err != nil {
-		return 0, err
+	v, ok := params[key]
+	if !ok {
+		return 0, nil
 	}
-	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
-		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", key, params[key])
-	}
-	return int(f), nil
+	return intValue(v, key)
 }
 
 // floatParam reads an optional param that is a finite number of 0 or
 // more and need not be whole. A missing key is 0.
 func floatParam(params map[string]any, key string) (float64, error) {
-	f, _, err := paramNumber(params, key)
-	if err != nil {
-		return 0, err
+	v, ok := params[key]
+	if !ok {
+		return 0, nil
 	}
-	if f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, fmt.Errorf("%s %v is not a number of 0 or more", key, params[key])
-	}
-	return f, nil
+	return floatValue(v, key)
 }
 
 // secondsParam reads an optional param that is a number of seconds, whole
