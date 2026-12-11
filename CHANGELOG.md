@@ -373,6 +373,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   fractional value for any but `timeout_s`, or a `jpeg_quality` above
   100, was ignored or truncated before, and is now an Init error naming
   the param. `0` or unset still means the default.
+- **`sequence_editor`: numbers given as a Go `int`.** Every number in
+  the params was read only as the `float64` JSON gives. A Go caller's
+  `"width": 1280` failed Init for want of a width, and an `int` clip
+  time, transition duration, `sample_rate` or top-level `duration` was
+  read as unset without a word. Every number now takes any Go integer or
+  float type. A field holding something that is not a number, or a
+  `width`, `height`, `sample_rate`, `channels` or `time_base` entry that
+  is negative or fractional, was ignored or truncated before, and is now
+  an Init error naming the field. A `null` is still unset.
 - **`bitstream_trace`: number params given as a Go `int`.** `max_packets`
   and the numeric entries of `unit_types` were read only as the `float64`
   JSON gives, so a Go caller's `"max_packets": 25` traced every packet

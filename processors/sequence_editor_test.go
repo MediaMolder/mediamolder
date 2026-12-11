@@ -74,6 +74,110 @@ func TestSequenceEditor_TimeBaseNotANumber(t *testing.T) {
 	}
 }
 
+// A Go caller may build the params with any number type, where JSON gives
+// a float64. Init must read both the same.
+func TestSequenceEditor_GoNumberTypes(t *testing.T) {
+	build := func(n func(float64) any) map[string]any {
+		return map[string]any{
+			"format": map[string]any{
+				"width": n(320), "height": n(240), "frame_rate": n(30), "time_base": []any{n(1), n(48000)},
+				"sample_rate": n(48000), "channels": n(1),
+			},
+			"duration": n(20),
+			"tracks": []any{map[string]any{"id": "V1", "type": "video", "clips": []any{
+				map[string]any{"url": "a.mp4", "sequence_in": n(0), "source_in": n(1), "duration": n(3),
+					"transition": map[string]any{"type": "dissolve", "duration": n(1), "audio": map[string]any{"duration": n(2)}}},
+				map[string]any{"url": "b.mp4", "timeline_in": n(3), "ss": n(2), "source_out": n(6)},
+				map[string]any{"url": "c.mp4", "in": n(7), "t": n(5)},
+			}}},
+		}
+	}
+	type state struct {
+		format   seqFormat
+		duration float64
+		clips    []seqClip
+		trans    seqTransition
+	}
+	read := func(params map[string]any) (state, error) {
+		se := &SequenceEditor{}
+		if err := se.Init(params); err != nil {
+			return state{}, err
+		}
+		st := state{format: se.format, duration: se.duration}
+		for _, c := range se.tracks[0].Clips {
+			if c.Transition != nil {
+				st.trans = *c.Transition
+			}
+			c.Transition = nil
+			st.clips = append(st.clips, c)
+		}
+		return st, nil
+	}
+	want, err := read(build(func(f float64) any { return f }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.format.Width != 320 || want.format.TimeBase != [2]int{1, 48000} || want.format.Channels != 1 ||
+		want.duration != 20 || len(want.clips) != 3 || want.clips[1].SeqIn != 3 || want.clips[1].Duration != 4 ||
+		want.clips[2].SeqIn != 7 || want.clips[2].Duration != 5 || want.trans.Duration != 1 || want.trans.AudioDuration != 2 {
+		t.Fatalf("float64 params read as %+v", want)
+	}
+	for name, n := range map[string]func(float64) any{
+		"int":   func(f float64) any { return int(f) },
+		"int64": func(f float64) any { return int64(f) },
+		"uint":  func(f float64) any { return uint(f) },
+	} {
+		got, err := read(build(n))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
+			t.Errorf("%s params read as\n%+v\nwant\n%+v", name, got, want)
+		}
+	}
+
+	// A value that is not a number is refused, wherever it sits.
+	set := func(path []string, v any) map[string]any {
+		params := build(func(f float64) any { return f })
+		var m any = params
+		for _, k := range path[:len(path)-1] {
+			m = m.(map[string]any)[k]
+			if l, ok := m.([]any); ok {
+				m = l[0]
+			}
+		}
+		m.(map[string]any)[path[len(path)-1]] = v
+		return params
+	}
+	for _, path := range [][]string{
+		{"format", "width"}, {"format", "height"}, {"format", "frame_rate"}, {"format", "sample_rate"}, {"format", "channels"},
+		{"duration"},
+		{"tracks", "clips", "sequence_in"}, {"tracks", "clips", "source_in"}, {"tracks", "clips", "duration"},
+		{"tracks", "clips", "transition", "duration"}, {"tracks", "clips", "transition", "audio", "duration"},
+	} {
+		key := path[len(path)-1]
+		for _, v := range []any{"3", true} {
+			err := (&SequenceEditor{}).Init(set(path, v))
+			if err == nil || !strings.HasPrefix(err.Error(), "sequence_editor: ") || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s = %v (%T): error = %v, want one naming %s", strings.Join(path, "."), v, v, err, key)
+			}
+		}
+	}
+	for _, path := range [][]string{{"format", "width"}, {"format", "height"}, {"format", "sample_rate"}, {"format", "channels"}} {
+		for _, v := range []any{-2.0, 2.5} {
+			err := (&SequenceEditor{}).Init(set(path, v))
+			if err == nil || !strings.Contains(err.Error(), path[1]) {
+				t.Errorf("%s = %v: error = %v, want one naming %s", strings.Join(path, "."), v, err, path[1])
+			}
+		}
+	}
+	// A JSON null is unset, as before.
+	if _, err := read(set([]string{"format", "length_sec"}, nil)); err != nil {
+		t.Errorf("null length_sec: %v", err)
+	}
+}
+
 // An unsupported transition type must be rejected at Init (not silently
 // rendered as a hard cut).
 func TestSequenceEditor_RejectsUnsupportedTransition(t *testing.T) {

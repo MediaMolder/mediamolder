@@ -791,6 +791,11 @@ see the `transition` field below.
 | `timeline_in` | number | Where the clip begins on the output timeline (seconds). |
 | `transition` | object | Optional `{ "type": "<name>", "duration": <sec> }` transition into the next clip. `dissolve` is a linear cross-fade (the `blend` filter — *not* xfade's dithered dissolve); every other name is a **libavfilter `xfade` transition** (`fade`, `wipeleft/right/up/down`, `slideleft/right/…`, `circleopen/close`, `fadeblack/white/grays`, `radial`, `zoomin`, `hblur`, …) composited per-window via an xfade graph. Transitions are within-track (between two adjacent clips on the same track); they do not compose across track layers. Unsupported names are rejected at load time. |
 
+A field that should be a number and holds something else, such as a
+string, fails Init with an error naming the field. So does a `width`,
+`height`, `sample_rate`, `channels` or `time_base` entry that is negative
+or fractional. A field left out or set to `null` is unset.
+
 `sequence_log` (optional): a path to write one JSON-Lines record per output
 frame describing what the renderer did (winning track/clip, source time
 fetched, hold vs. fresh content) — useful for debugging timeline math.
