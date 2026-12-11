@@ -142,8 +142,8 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 			return fmt.Errorf("%s: input_size cannot be combined with input_width or input_height", p.name)
 		}
 	}
-	if v, ok := params["num_classes"].(float64); ok && v > 0 {
-		p.reqNumClasses = int(v)
+	if p.reqNumClasses, err = yoloIntParam(params, "num_classes"); err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
 	}
 	if p.intraOpThreads, err = yoloIntParam(params, "intra_op_threads"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)

@@ -364,6 +364,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`yolo`: `num_classes` given as a Go `int`.** The param was read only
+  as the `float64` JSON gives, so a Go caller's `"num_classes": 5` was
+  dropped without a word: the count was not checked against the model,
+  and the `yolo_v8` alias fell back to 80 classes on a model with a
+  dynamic shape. `num_classes` now takes an `int`, `int64` or `float64`.
+  A value that is negative, fractional or not a number was ignored or
+  truncated before, and is now an Init error naming the param.
 - **`yolo`: `input_size` given as a Go `int`.** The param was read only
   as the `float64` JSON gives, so a Go caller's `"input_size": 1280` was
   dropped without a word: the size was not checked against the model, and
