@@ -471,3 +471,29 @@ func TestSecondsParam(t *testing.T) {
 		}
 	}
 }
+
+func TestListValue(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want []any
+	}{
+		{[]any{1.0, "a"}, []any{1.0, "a"}}, {[]int{1, 2}, []any{1, 2}}, {[2]float64{1, 2}, []any{1.0, 2.0}},
+		{[]string{"a"}, []any{"a"}}, {[]any{}, []any{}}, {[]int(nil), []any{}},
+	} {
+		got, ok := listValue(c.v)
+		if !ok || len(got) != len(c.want) {
+			t.Errorf("%T %v: got %v, %v, want %v", c.v, c.v, got, ok, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%T %v: entry %d is %v (%T), want %v (%T)", c.v, c.v, i, got[i], got[i], c.want[i], c.want[i])
+			}
+		}
+	}
+	for _, v := range []any{nil, 1, "ab", map[string]any{}, true} {
+		if got, ok := listValue(v); ok {
+			t.Errorf("%T %v: read as the list %v", v, v, got)
+		}
+	}
+}

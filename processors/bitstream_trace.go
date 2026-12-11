@@ -281,7 +281,7 @@ func (p *BitstreamTrace) Init(params map[string]any) error {
 		return fmt.Errorf("bitstream_trace: detail %q is not valid (want summary, headers, elements)", p.cfg.Options.Detail)
 	}
 
-	if raw, ok := params["unit_types"].([]any); ok {
+	if raw, ok := listValue(params["unit_types"]); ok {
 		for _, v := range raw {
 			switch t := v.(type) {
 			case string:
@@ -300,7 +300,7 @@ func (p *BitstreamTrace) Init(params map[string]any) error {
 		return fmt.Errorf("bitstream_trace: %w", err)
 	}
 	p.cfg.Options.MaxPackets = int64(maxPackets)
-	if raw, ok := params["packet_range"].([]any); ok {
+	if raw, ok := listValue(params["packet_range"]); ok {
 		if len(raw) != 2 {
 			return fmt.Errorf("bitstream_trace: packet_range wants [first, last], got %d entries", len(raw))
 		}

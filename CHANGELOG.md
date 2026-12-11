@@ -381,7 +381,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   float type. A field holding something that is not a number, or a
   `width`, `height`, `sample_rate`, `channels` or `time_base` entry that
   is negative or fractional, was ignored or truncated before, and is now
-  an Init error naming the field. A `null` is still unset.
+  an Init error naming the field. A `null` is still unset. `time_base`
+  given as a Go `[]int` was ignored for the default, and is now read.
 - **`bitstream_trace`: number params given as a Go `int`.** `max_packets`
   and the numeric entries of `unit_types` were read only as the `float64`
   JSON gives, so a Go caller's `"max_packets": 25` traced every packet
@@ -389,7 +390,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `packet_range` of Go ints was refused as invalid. All three now take
   any Go integer or float type. A `max_packets` or unit type that is
   negative, fractional or not a number was ignored or truncated before,
-  and is now an Init error naming the param.
+  and is now an Init error naming the param. `unit_types` and
+  `packet_range` given as a Go slice other than `[]any`, such as
+  `[]string` or `[]int`, were ignored, and are now read.
 - **TwelveLabs processors: number params given as a Go `int`.**
   `poll_interval_s`, `poll_max_interval_s`, `max_concurrent`,
   `request_timeout_s`, `temperature`, `window_s`, `page_limit`,

@@ -297,7 +297,7 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 	if se.format.FrameRate, _, _, err = seqNumber(fm, "format", "frame_rate"); err != nil {
 		return err
 	}
-	if tb, ok := fm["time_base"].([]any); ok && len(tb) == 2 {
+	if tb, ok := listValue(fm["time_base"]); ok && len(tb) == 2 {
 		for i, v := range tb {
 			n, err := intValue(v, "format time_base entry")
 			if err != nil {

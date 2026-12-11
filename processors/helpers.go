@@ -315,6 +315,23 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
+// listValue reads v as a list. JSON gives a []any and a Go caller may
+// give a slice or array of any type.
+func listValue(v any) ([]any, bool) {
+	if l, ok := v.([]any); ok {
+		return l, true
+	}
+	rv := reflect.ValueOf(v)
+	if k := rv.Kind(); k != reflect.Slice && k != reflect.Array {
+		return nil, false
+	}
+	l := make([]any, rv.Len())
+	for i := range l {
+		l[i] = rv.Index(i).Interface()
+	}
+	return l, true
+}
+
 // numberValue reads v as a finite float64. JSON gives a float64 and a Go
 // caller may give any integer or float type. name is the param, for the
 // error.

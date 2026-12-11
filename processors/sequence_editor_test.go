@@ -173,6 +173,13 @@ func TestSequenceEditor_GoNumberTypes(t *testing.T) {
 			}
 		}
 	}
+	// A Go caller's list need not be a []any.
+	for _, tb := range []any{[]int{1, 48000}, [2]int{1, 48000}, []float64{1, 48000}, []int64{1, 48000}} {
+		got, err := read(set([]string{"format", "time_base"}, tb))
+		if err != nil || got.format.TimeBase != [2]int{1, 48000} {
+			t.Errorf("time_base %T: got %v, err %v, want [1 48000]", tb, got.format.TimeBase, err)
+		}
+	}
 	// NaN and the infinities are not numbers to place a clip by. NaN <= 0
 	// is false, so they must not be left to the range checks.
 	for _, path := range [][]string{

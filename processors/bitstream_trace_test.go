@@ -49,12 +49,12 @@ func TestBitstreamTrace_InitNumberTypes(t *testing.T) {
 			t.Errorf("max_packets %T: got %d, err %v, want 25", v, p.cfg.Options.MaxPackets, err)
 		}
 	}
-	for _, r := range [][]any{{2.0, 9.0}, {2, 9}, {int64(2), uint8(9)}} {
+	for _, r := range []any{[]any{2.0, 9.0}, []any{2, 9}, []any{int64(2), uint8(9)}, []int{2, 9}, [2]int64{2, 9}, []float64{2, 9}} {
 		p := &BitstreamTrace{}
 		params := base()
 		params["packet_range"] = r
 		if err := p.Init(params); err != nil || !p.cfg.Options.RangeSet || p.cfg.Options.Range != [2]int64{2, 9} {
-			t.Errorf("packet_range %T: got %v set %v, err %v, want [2 9]", r[0], p.cfg.Options.Range, p.cfg.Options.RangeSet, err)
+			t.Errorf("packet_range %T: got %v set %v, err %v, want [2 9]", r, p.cfg.Options.Range, p.cfg.Options.RangeSet, err)
 		}
 	}
 	p := &BitstreamTrace{}
@@ -62,6 +62,20 @@ func TestBitstreamTrace_InitNumberTypes(t *testing.T) {
 	params["unit_types"] = []any{"sps", 7.0, 8, int64(5)}
 	if err := p.Init(params); err != nil || strings.Join(p.cfg.Options.UnitTypes, ",") != "sps,7,8,5" {
 		t.Errorf("unit_types: got %v, err %v, want [sps 7 8 5]", p.cfg.Options.UnitTypes, err)
+	}
+
+	for _, c := range []struct {
+		units any
+		want  string
+	}{
+		{[]string{"sps", "pps"}, "sps,pps"}, {[]int{7, 8}, "7,8"}, {[2]uint8{7, 8}, "7,8"},
+	} {
+		p := &BitstreamTrace{}
+		params := base()
+		params["unit_types"] = c.units
+		if err := p.Init(params); err != nil || strings.Join(p.cfg.Options.UnitTypes, ",") != c.want {
+			t.Errorf("unit_types %T: got %v, err %v, want %s", c.units, p.cfg.Options.UnitTypes, err, c.want)
+		}
 	}
 
 	for name, bad := range map[string][]any{
