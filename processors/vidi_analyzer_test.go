@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/MediaMolder/MediaMolder/av"
@@ -90,6 +91,35 @@ func TestVidiAnalyzer_Init_ValidParams(t *testing.T) {
 	}
 	if p.task != "grounding" {
 		t.Errorf("task = %q, want grounding", p.task)
+	}
+}
+
+// A Go caller may give process_every as an int, where JSON gives a float64.
+func TestVidiAnalyzer_Init_ProcessEvery(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want uint64
+	}{
+		{nil, 1}, {0.0, 1}, {0, 1}, {1.0, 1}, {3.0, 3}, {3, 3}, {int64(3), 3}, {uint8(3), 3},
+	} {
+		p := &VidiAnalyzer{}
+		params := map[string]any{"service_url": "http://localhost:8000"}
+		if c.v != nil {
+			params["process_every"] = c.v
+		}
+		if err := p.Init(params); err != nil {
+			t.Fatalf("process_every %T %v: %v", c.v, c.v, err)
+		}
+		if p.processEvery != c.want {
+			t.Errorf("process_every %T %v: every %d, want %d", c.v, c.v, p.processEvery, c.want)
+		}
+	}
+	for _, v := range []any{-3.0, -3, 2.5, 0.5, 1e12, "3", true} {
+		p := &VidiAnalyzer{}
+		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "process_every": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: process_every ") {
+			t.Errorf("process_every %T %v: error = %v, want one naming process_every", v, v, err)
+		}
 	}
 }
 

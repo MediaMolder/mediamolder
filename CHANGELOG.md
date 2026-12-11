@@ -364,6 +364,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`vidi_analyzer`: `process_every` given as a Go `int`.** The param was
+  read only as the `float64` JSON gives, so a Go caller's
+  `"process_every": 3` was dropped without a word and every frame was
+  sent to the service. It now takes any Go integer or float type. A value
+  that is negative, fractional or not a number was ignored or truncated
+  before, and is now an Init error naming the param.
 - **`yolo`: `process_every` and `pad_value` given as a Go `int`.** Both
   were read only as the `float64` JSON gives, so a Go caller's
   `"process_every": 3` ran inference on every frame and `"pad_value": 0`

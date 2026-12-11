@@ -122,8 +122,12 @@ func (p *VidiAnalyzer) Init(params map[string]any) error {
 	}
 
 	p.processEvery = 1
-	if n, ok := params["process_every"].(float64); ok && n >= 1 {
-		p.processEvery = uint64(n)
+	every, err := intParam(params, "process_every")
+	if err != nil {
+		return fmt.Errorf("vidi_analyzer: %w", err)
+	}
+	if every > 0 {
+		p.processEvery = uint64(every)
 	}
 
 	p.jpegQuality = 75

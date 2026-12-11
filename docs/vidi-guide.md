@@ -248,7 +248,7 @@ Model loading takes 30–60 seconds on first startup (weights are read from disk
 | `query`         | string  | `"describe the scene"` | Natural-language prompt sent with every batch |
 | `task`          | string  | `"captioning"`        | Inference task — see [Tasks](#tasks) |
 | `buffer_frames` | int     | `8`                   | Number of decoded frames to accumulate before firing one `/infer` call. Larger batches give Vidi more temporal context but increase latency. |
-| `process_every` | int     | `1`                   | Only buffer every Nth video frame; others pass through without being sent to the service. Use this to reduce inference frequency. |
+| `process_every` | int     | `1`                   | Only buffer every Nth video frame; others pass through without being sent to the service. Use this to reduce inference frequency. A whole number; `0` or unset is `1`, and anything else fails Init. |
 | `jpeg_quality`  | int     | `75`                  | JPEG quality (1–100) used when encoding frames for the HTTP request. Lower values reduce payload size at the cost of image fidelity. |
 | `timeout_s`     | float   | `30`                  | Per-request HTTP timeout in seconds. The processor uses `context` cancellation, so graph shutdown always interrupts in-flight requests cleanly. |
 
