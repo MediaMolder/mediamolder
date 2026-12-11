@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"reflect"
+	"time"
 
 	"github.com/MediaMolder/MediaMolder/av"
 )
@@ -357,4 +358,17 @@ func floatParam(params map[string]any, key string) (float64, error) {
 		return 0, fmt.Errorf("%s %v is not a number of 0 or more", key, params[key])
 	}
 	return f, nil
+}
+
+// secondsParam reads an optional param that is a number of seconds, whole
+// or not, as a duration. A missing key is 0.
+func secondsParam(params map[string]any, key string) (time.Duration, error) {
+	secs, err := floatParam(params, key)
+	if err != nil {
+		return 0, err
+	}
+	if secs > math.MaxInt64/float64(time.Second) {
+		return 0, fmt.Errorf("%s %v is too long", key, secs)
+	}
+	return time.Duration(secs * float64(time.Second)), nil
 }

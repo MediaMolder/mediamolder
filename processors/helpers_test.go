@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFrameToRGBA_NilFrame(t *testing.T) {
@@ -437,6 +438,28 @@ func TestFloatParam(t *testing.T) {
 	}
 	for _, v := range []any{-0.5, -1, int8(-1), math.NaN(), math.Inf(1), math.Inf(-1), "30", true, nil, []float64{1}} {
 		if got, err := floatParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
+			t.Errorf("%v (%T): %v, %v, want an error naming the param", v, v, got, err)
+		}
+	}
+}
+
+func TestSecondsParam(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want time.Duration
+	}{
+		{30.0, 30 * time.Second}, {0.5, 500 * time.Millisecond}, {60, time.Minute}, {uint8(2), 2 * time.Second}, {0, 0},
+	} {
+		got, err := secondsParam(map[string]any{"k": c.v}, "k")
+		if err != nil || got != c.want {
+			t.Errorf("%v (%T): %v, %v, want %v", c.v, c.v, got, err, c.want)
+		}
+	}
+	if got, err := secondsParam(map[string]any{}, "k"); err != nil || got != 0 {
+		t.Errorf("missing key: %v, %v, want 0", got, err)
+	}
+	for _, v := range []any{-1.0, -1, 1e12, math.NaN(), math.Inf(1), "30", true} {
+		if got, err := secondsParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
 			t.Errorf("%v (%T): %v, %v, want an error naming the param", v, v, got, err)
 		}
 	}

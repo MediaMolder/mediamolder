@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/jpeg"
-	"math"
 	"net/http"
 	"net/url"
 	"time"
@@ -142,15 +141,12 @@ func (p *VidiAnalyzer) Init(params map[string]any) error {
 	}
 
 	p.timeout = 30 * time.Second
-	secs, err := floatParam(params, "timeout_s")
+	timeout, err := secondsParam(params, "timeout_s")
 	if err != nil {
 		return fmt.Errorf("vidi_analyzer: %w", err)
 	}
-	if secs > math.MaxInt64/float64(time.Second) {
-		return fmt.Errorf("vidi_analyzer: timeout_s %v is too long", secs)
-	}
-	if secs > 0 {
-		p.timeout = time.Duration(secs * float64(time.Second))
+	if timeout > 0 {
+		p.timeout = timeout
 	}
 
 	p.client = &http.Client{Timeout: p.timeout}
