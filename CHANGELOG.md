@@ -371,6 +371,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `input_size` now takes an `int`, `int64` or `float64`, like the other
   size params. A value that is negative, fractional or not a number was
   ignored or truncated before, and is now an Init error naming the param.
+- **`sequence_editor`: a `time_base` entry that is not a number.** A
+  graph whose `format.time_base` held anything but two numbers, such as
+  `[1, "90000"]`, crashed the process with a panic at Init. It is now an
+  Init error naming the param.
 - **An audio encoder's first packets are written.** An encoder with a
   delay stamps its first packets below zero: AAC gives one at -1024
   samples, AC-3 at -256, MP3 one or two. The sink cuts packets from
