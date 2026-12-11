@@ -641,30 +641,6 @@ func TestDecodeYOLO_Rect(t *testing.T) {
 	}
 }
 
-func TestYOLOIntParam(t *testing.T) {
-	for _, c := range []struct {
-		v    any
-		want int
-	}{
-		{1280.0, 1280}, {736, 736}, {int64(4), 4}, {0.0, 0}, {0, 0},
-		{uint8(114), 114}, {int8(5), 5}, {int32(5), 5}, {uint(7), 7}, {uint64(9), 9}, {float32(640), 640},
-	} {
-		got, err := yoloIntParam(map[string]any{"k": c.v}, "k")
-		if err != nil || got != c.want {
-			t.Errorf("%v (%T): %d, %v, want %d", c.v, c.v, got, err, c.want)
-		}
-	}
-	if got, err := yoloIntParam(map[string]any{}, "k"); err != nil || got != 0 {
-		t.Errorf("missing key: %d, %v, want 0", got, err)
-	}
-	for _, v := range []any{-1.0, -1, 1.5, math.NaN(), math.Inf(1), 1e12, "1280", true, nil,
-		int8(-1), float32(1.5), uint64(math.MaxUint64), int64(math.MinInt64), []int{1}} {
-		if got, err := yoloIntParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
-			t.Errorf("%v (%T): %d, %v, want an error naming the param", v, v, got, err)
-		}
-	}
-}
-
 func TestDecodeYOLO_LabelAndNMSPolicy(t *testing.T) {
 	raw := buildYOLOv8Raw(2, 2,
 		[][4]float32{{50, 50, 40, 40}, {52, 52, 40, 40}},

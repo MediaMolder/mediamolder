@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"reflect"
 
 	"github.com/MediaMolder/MediaMolder/av"
 )
@@ -311,4 +312,30 @@ func clampInt(v, lo, hi int) int {
 		return hi
 	}
 	return v
+}
+
+// intParam reads an optional whole-number param that must not be
+// negative. JSON gives a float64 and a Go caller may give any integer
+// or float type. A missing key is 0, which most such params read as
+// unset.
+func intParam(params map[string]any, key string) (int, error) {
+	v, ok := params[key]
+	if !ok {
+		return 0, nil
+	}
+	var f float64
+	switch n := reflect.ValueOf(v); {
+	case n.CanInt():
+		f = float64(n.Int())
+	case n.CanUint():
+		f = float64(n.Uint())
+	case n.CanFloat():
+		f = n.Float()
+	default:
+		return 0, fmt.Errorf("%s %v is not a number", key, v)
+	}
+	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
+		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", key, v)
+	}
+	return int(f), nil
 }
