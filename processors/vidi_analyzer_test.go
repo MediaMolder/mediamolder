@@ -123,6 +123,58 @@ func TestVidiAnalyzer_Init_ProcessEvery(t *testing.T) {
 	}
 }
 
+// The other whole-number params take a Go int as well, and refuse what
+// is not a whole number in range.
+func TestVidiAnalyzer_Init_IntParams(t *testing.T) {
+	get := map[string]func(*VidiAnalyzer) int64{
+		"buffer_frames": func(p *VidiAnalyzer) int64 { return int64(p.bufferFrames) },
+		"jpeg_quality":  func(p *VidiAnalyzer) int64 { return int64(p.jpegQuality) },
+		"time_base_num": func(p *VidiAnalyzer) int64 { return p.timeBaseNum },
+		"time_base_den": func(p *VidiAnalyzer) int64 { return p.timeBaseDen },
+	}
+	def := map[string]int64{"buffer_frames": 8, "jpeg_quality": 75, "time_base_num": 1, "time_base_den": 1_000_000}
+	for key, field := range get {
+		for _, c := range []struct {
+			v    any
+			want int64
+		}{
+			{nil, def[key]}, {0.0, def[key]}, {0, def[key]},
+			{1.0, 1}, {1, 1}, {90.0, 90}, {90, 90}, {int64(90), 90}, {uint8(90), 90}, {100, 100},
+		} {
+			p := &VidiAnalyzer{}
+			params := map[string]any{"service_url": "http://localhost:8000"}
+			if c.v != nil {
+				params[key] = c.v
+			}
+			if err := p.Init(params); err != nil {
+				t.Fatalf("%s %T %v: %v", key, c.v, c.v, err)
+			}
+			if got := field(p); got != c.want {
+				t.Errorf("%s %T %v: got %d, want %d", key, c.v, c.v, got, c.want)
+			}
+		}
+		for _, v := range []any{-4.0, -4, 2.5, 1e12, "4", true} {
+			p := &VidiAnalyzer{}
+			err := p.Init(map[string]any{"service_url": "http://localhost:8000", key: v})
+			if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: "+key+" ") {
+				t.Errorf("%s %T %v: error = %v, want one naming %s", key, v, v, err, key)
+			}
+		}
+	}
+	// A time base as large as FFmpeg's int allows.
+	p := &VidiAnalyzer{}
+	if err := p.Init(map[string]any{"service_url": "http://localhost:8000", "time_base_den": 1_000_000_000}); err != nil || p.timeBaseDen != 1_000_000_000 {
+		t.Errorf("time_base_den 1e9: got %d, err %v", p.timeBaseDen, err)
+	}
+	for _, v := range []any{101.0, 101, 1000} {
+		p := &VidiAnalyzer{}
+		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "jpeg_quality": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: jpeg_quality ") {
+			t.Errorf("jpeg_quality %T %v: error = %v, want one naming jpeg_quality", v, v, err)
+		}
+	}
+}
+
 // --- Process: non-video passthrough ---
 
 func TestVidiAnalyzer_Process_AudioPassthrough(t *testing.T) {
