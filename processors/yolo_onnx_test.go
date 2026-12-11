@@ -661,6 +661,153 @@ func TestYOLOPrepareInputShape(t *testing.T) {
 	}
 }
 
+func TestYOLOPrepareNumClasses(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "m.onnx")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		v    any
+		want int
+	}{
+		{nil, 0}, {0.0, 0}, {0, 0}, {5.0, 5}, {5, 5}, {int64(5), 5},
+	} {
+		for _, legacy := range []bool{false, true} {
+			p := &YOLODetector{name: "yolo", legacyV8: legacy}
+			params := map[string]any{"model": model}
+			if c.v != nil {
+				params["num_classes"] = c.v
+			}
+			if err := p.prepare(params); err != nil {
+				t.Fatalf("num_classes %T %v: %v", c.v, c.v, err)
+			}
+			if p.reqNumClasses != c.want {
+				t.Errorf("num_classes %T %v: asked %d, want %d", c.v, c.v, p.reqNumClasses, c.want)
+			}
+		}
+	}
+	for _, v := range []any{-5.0, -5, 5.5, 1e12, "5", true} {
+		for _, legacy := range []bool{false, true} {
+			p := &YOLODetector{name: "yolo", legacyV8: legacy}
+			if legacy {
+				p.name = "yolo_v8"
+			}
+			err := p.prepare(map[string]any{"model": model, "num_classes": v})
+			if err == nil || !strings.Contains(err.Error(), "num_classes") || !strings.HasPrefix(err.Error(), p.name+":") {
+				t.Errorf("num_classes %T %v: error = %v, want one naming num_classes", v, v, err)
+			}
+		}
+	}
+}
+
+// A num_classes that disagrees with the model fails Init however the
+// number is typed.
+func TestYOLONumClassesCheckedAgainstModel(t *testing.T) {
+	needONNXRuntime(t)
+	const preds = 8
+	base := buildYOLOv8Raw(1, preds, [][4]float32{{32, 32, 8, 8}}, nil)
+	model := writeYOLOModel(t, []int64{1, 3, 64, 64}, []int64{1, 5, preds}, base, make([]float32, len(base)), nil)
+	for _, v := range []any{2.0, 2, int64(2)} {
+		p := &YOLODetector{name: "yolo"}
+		err := p.Init(map[string]any{"model": model, "num_classes": v})
+		if err == nil {
+			p.Close()
+			t.Errorf("num_classes %T 2: Init accepted a one-class model", v)
+			continue
+		}
+		if !strings.Contains(err.Error(), "num_classes 2 does not match model (1)") {
+			t.Errorf("num_classes %T 2: error = %v", v, err)
+		}
+	}
+	for _, v := range []any{1.0, 1, int64(1)} {
+		p := &YOLODetector{name: "yolo"}
+		if err := p.Init(map[string]any{"model": model, "num_classes": v}); err != nil {
+			t.Errorf("num_classes %T 1: %v", v, err)
+			continue
+		}
+		p.Close()
+	}
+}
+
+func TestYOLOPrepareProcessEvery(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "m.onnx")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		v    any
+		want uint64
+	}{
+		{nil, 1}, {0.0, 1}, {0, 1}, {1.0, 1}, {3.0, 3}, {3, 3}, {int64(3), 3},
+	} {
+		for _, legacy := range []bool{false, true} {
+			p := &YOLODetector{name: "yolo", legacyV8: legacy}
+			params := map[string]any{"model": model}
+			if c.v != nil {
+				params["process_every"] = c.v
+			}
+			if err := p.prepare(params); err != nil {
+				t.Fatalf("process_every %T %v: %v", c.v, c.v, err)
+			}
+			if p.processEvery != c.want {
+				t.Errorf("process_every %T %v: every %d, want %d", c.v, c.v, p.processEvery, c.want)
+			}
+		}
+	}
+	for _, v := range []any{-3.0, -3, 2.5, 0.5, 1e12, "3", true} {
+		for _, legacy := range []bool{false, true} {
+			p := &YOLODetector{name: "yolo", legacyV8: legacy}
+			if legacy {
+				p.name = "yolo_v8"
+			}
+			err := p.prepare(map[string]any{"model": model, "process_every": v})
+			if err == nil || !strings.Contains(err.Error(), "process_every") || !strings.HasPrefix(err.Error(), p.name+":") {
+				t.Errorf("process_every %T %v: error = %v, want one naming process_every", v, v, err)
+			}
+		}
+	}
+}
+
+func TestYOLOPreparePadValue(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "m.onnx")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		v    any
+		want uint8
+	}{
+		{nil, 114}, {0.0, 0}, {0, 0}, {int64(0), 0}, {64.0, 64}, {64, 64}, {int64(64), 64}, {255, 255},
+		{uint8(0), 0}, {uint8(64), 64},
+	} {
+		p := &YOLODetector{name: "yolo"}
+		params := map[string]any{"model": model}
+		if c.v != nil {
+			params["pad_value"] = c.v
+		}
+		if err := p.prepare(params); err != nil {
+			t.Fatalf("pad_value %T %v: %v", c.v, c.v, err)
+		}
+		if p.pad != c.want {
+			t.Errorf("pad_value %T %v: pad %d, want %d", c.v, c.v, p.pad, c.want)
+		}
+	}
+	for _, v := range []any{-1.0, -1, 256.0, 256, int64(256), 1.5, "64", true} {
+		p := &YOLODetector{name: "yolo"}
+		err := p.prepare(map[string]any{"model": model, "pad_value": v})
+		if err == nil || !strings.Contains(err.Error(), "pad_value") || !strings.HasPrefix(err.Error(), "yolo:") {
+			t.Errorf("pad_value %T %v: error = %v, want one naming pad_value", v, v, err)
+		}
+	}
+	// The alias ignores the param whatever it holds.
+	for _, v := range []any{64, 999.0, "64"} {
+		p := &YOLODetector{name: "yolo_v8", legacyV8: true}
+		if err := p.prepare(map[string]any{"model": model, "pad_value": v}); err != nil || p.pad != 0 {
+			t.Errorf("alias pad_value %T %v: pad %d, err %v, want 0 and no error", v, v, p.pad, err)
+		}
+	}
+}
+
 func TestYOLOPrepareIntraOpThreads(t *testing.T) {
 	model := filepath.Join(t.TempDir(), "m.onnx")
 	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
