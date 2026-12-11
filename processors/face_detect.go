@@ -47,11 +47,16 @@ func (p *FaceDetect) Init(params map[string]any) error {
 	}
 
 	p.every = 1
-	if v, ok := params["every"].(float64); ok && v >= 1 {
-		p.every = uint64(v)
+	every, err := intParam(params, "every")
+	if err == nil {
+		p.conf, err = floatParam(params, "conf")
 	}
-	if v, ok := params["conf"].(float64); ok && v > 0 {
-		p.conf = v
+	if err != nil {
+		p.hook.close() // don't leak the sidecar file opened above
+		return fmt.Errorf("face_detect: %w", err)
+	}
+	if every > 0 {
+		p.every = uint64(every)
 	}
 	if v, ok := params["embeddings"].(bool); ok {
 		p.embed = v

@@ -702,7 +702,7 @@ Detects faces (YOLOv8-face) in each video frame, aligns each to the canonical 11
 
 | Param           | Type   | Default   | Description |
 |-----------------|--------|-----------|-------------|
-| `every`         | int    | `1`       | Analyse every Nth video frame |
+| `every`         | int    | `1`       | Analyse every Nth video frame. A whole number; `0` or unset is `1` |
 | `conf`          | float  | `0.5`     | Detector confidence threshold (0 = package default) |
 | `embeddings`    | bool   | `false`   | Also compute the 128-d SFace embedding per face |
 | `models_dir`    | string | `""`      | Override `MEDIAMOLDER_FACE_MODELS` |
