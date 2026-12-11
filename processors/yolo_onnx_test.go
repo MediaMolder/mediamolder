@@ -778,6 +778,7 @@ func TestYOLOPreparePadValue(t *testing.T) {
 		want uint8
 	}{
 		{nil, 114}, {0.0, 0}, {0, 0}, {int64(0), 0}, {64.0, 64}, {64, 64}, {int64(64), 64}, {255, 255},
+		{uint8(0), 0}, {uint8(64), 64},
 	} {
 		p := &YOLODetector{name: "yolo"}
 		params := map[string]any{"model": model}

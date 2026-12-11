@@ -367,8 +367,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - **`yolo`: `process_every` and `pad_value` given as a Go `int`.** Both
   were read only as the `float64` JSON gives, so a Go caller's
   `"process_every": 3` ran inference on every frame and `"pad_value": 0`
-  left the fill at 114, without a word. Both now take an `int`, `int64`
-  or `float64`. A `process_every` that is negative, fractional or not a
+  left the fill at 114, without a word. Both now take any Go integer or
+  float type. A `process_every` that is negative, fractional or not a
   number was ignored or truncated before, and a `pad_value` that is not a
   number was ignored; each is now an Init error naming the param. The
   `yolo_v8` alias still ignores `pad_value` whatever it holds.
@@ -376,14 +376,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   as the `float64` JSON gives, so a Go caller's `"num_classes": 5` was
   dropped without a word: the count was not checked against the model,
   and the `yolo_v8` alias fell back to 80 classes on a model with a
-  dynamic shape. `num_classes` now takes an `int`, `int64` or `float64`.
+  dynamic shape. `num_classes` now takes any Go integer or float type.
   A value that is negative, fractional or not a number was ignored or
   truncated before, and is now an Init error naming the param.
 - **`yolo`: `input_size` given as a Go `int`.** The param was read only
   as the `float64` JSON gives, so a Go caller's `"input_size": 1280` was
   dropped without a word: the size was not checked against the model, and
   setting it with `input_width` or `input_height` was not refused.
-  `input_size` now takes an `int`, `int64` or `float64`, like the other
+  `input_size` now takes any Go integer or float type, like the other
   size params. A value that is negative, fractional or not a number was
   ignored or truncated before, and is now an Init error naming the param.
 - **An audio encoder's first packets are written.** An encoder with a
