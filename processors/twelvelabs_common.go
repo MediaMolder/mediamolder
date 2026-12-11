@@ -84,26 +84,40 @@ func tlClientFromParams(params map[string]any) (string, *twelvelabs.Client, erro
 
 // tlPollOpts pulls the optional poll_interval_s / poll_max_interval_s pair
 // out of params, applying the same defaults as the TwelveLabs client itself
-// (2s initial, 30s cap).
-func tlPollOpts(params map[string]any) twelvelabs.WaitOpts {
-	initial := 2 * time.Second
-	if s, ok := params["poll_interval_s"].(float64); ok && s > 0 {
-		initial = time.Duration(s * float64(time.Second))
+// (2s initial, 30s cap). 0 or unset is the default.
+func tlPollOpts(params map[string]any) (twelvelabs.WaitOpts, error) {
+	opts := twelvelabs.WaitOpts{InitialInterval: 2 * time.Second, MaxInterval: 30 * time.Second}
+	initial, err := secondsParam(params, "poll_interval_s")
+	if err != nil {
+		return opts, err
 	}
-	maxI := 30 * time.Second
-	if s, ok := params["poll_max_interval_s"].(float64); ok && s > 0 {
-		maxI = time.Duration(s * float64(time.Second))
+	maxI, err := secondsParam(params, "poll_max_interval_s")
+	if err != nil {
+		return opts, err
 	}
-	return twelvelabs.WaitOpts{InitialInterval: initial, MaxInterval: maxI}
+	if initial > 0 {
+		opts.InitialInterval = initial
+	}
+	if maxI > 0 {
+		opts.MaxInterval = maxI
+	}
+	return opts, nil
 }
 
-// tlMaxConcurrent extracts the max_concurrent param with a default of 2.
-func tlMaxConcurrent(params map[string]any) int {
-	n := 2
-	if v, ok := params["max_concurrent"].(float64); ok && v >= 1 && v <= 64 {
-		n = int(v)
+// tlMaxConcurrent extracts the max_concurrent param, a whole number from 1
+// to 64. 0 or unset is the default of 2.
+func tlMaxConcurrent(params map[string]any) (int, error) {
+	n, err := intParam(params, "max_concurrent")
+	if err != nil {
+		return 0, err
 	}
-	return n
+	if n == 0 {
+		return 2, nil
+	}
+	if n > 64 {
+		return 0, fmt.Errorf("max_concurrent %d is above 64", n)
+	}
+	return n, nil
 }
 
 // tlStringList parses a []any (the JSON-decoded form of a string list) or a

@@ -77,17 +77,17 @@ func (p *TwelveLabsSearcher) Init(params map[string]any) error {
 	if s, ok := params["threshold"].(string); ok && s != "" {
 		p.threshold = s
 	}
-	if v, ok := params["page_limit"].(float64); ok && v > 0 {
-		p.pageLimit = int(v)
+	if p.pageLimit, err = intParam(params, "page_limit"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if v, ok := params["min_score"].(float64); ok && v > 0 {
-		p.minScore = v
+	if p.minScore, err = floatParam(params, "min_score"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if v, ok := params["interval_s"].(float64); ok && v > 0 {
-		p.intervalS = v
+	if p.intervalS, err = floatParam(params, "interval_s"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if v, ok := params["request_timeout_s"].(float64); ok && v > 0 {
-		p.timeout = time.Duration(v * float64(time.Second))
+	if p.timeout, err = secondsParam(params, "request_timeout_s"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
 
 	if p.intervalS > 0 {

@@ -64,19 +64,27 @@ func (p *TwelveLabsAnalyzer) Init(params map[string]any) error {
 	if s, ok := params["prompt"].(string); ok && s != "" {
 		p.prompt = s
 	}
+	// 0 is a temperature, not unset, so the key says whether it was given.
 	p.temperature = 0.2
-	if v, ok := params["temperature"].(float64); ok {
+	if _, ok := params["temperature"]; ok {
+		v, err := floatParam(params, "temperature")
+		if err != nil {
+			return fmt.Errorf("twelvelabs_analyzer: %w", err)
+		}
 		p.temperature = float32(v)
 	}
 	if v, ok := params["segments"].(bool); ok {
 		p.segments = v
 	}
-	if v, ok := params["request_timeout_s"].(float64); ok && v > 0 {
-		p.timeout = time.Duration(v * float64(time.Second))
+	if p.timeout, err = secondsParam(params, "request_timeout_s"); err != nil {
+		return fmt.Errorf("twelvelabs_analyzer: %w", err)
 	}
-
-	p.pollOpts = tlPollOpts(params)
-	p.maxConc = tlMaxConcurrent(params)
+	if p.pollOpts, err = tlPollOpts(params); err != nil {
+		return fmt.Errorf("twelvelabs_analyzer: %w", err)
+	}
+	if p.maxConc, err = tlMaxConcurrent(params); err != nil {
+		return fmt.Errorf("twelvelabs_analyzer: %w", err)
+	}
 	p.sem = make(chan struct{}, p.maxConc)
 	return nil
 }

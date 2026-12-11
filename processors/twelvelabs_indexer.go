@@ -104,18 +104,14 @@ func (p *TwelveLabsIndexer) Init(params map[string]any) error {
 		p.waitForReady = b
 	}
 
-	p.pollInterval = 2 * time.Second
-	if s, ok := params["poll_interval_s"].(float64); ok && s > 0 {
-		p.pollInterval = time.Duration(s * float64(time.Second))
+	poll, err := tlPollOpts(params)
+	if err != nil {
+		return fmt.Errorf("twelvelabs_indexer: %w", err)
 	}
-	p.pollMaxInterval = 30 * time.Second
-	if s, ok := params["poll_max_interval_s"].(float64); ok && s > 0 {
-		p.pollMaxInterval = time.Duration(s * float64(time.Second))
-	}
+	p.pollInterval, p.pollMaxInterval = poll.InitialInterval, poll.MaxInterval
 
-	p.maxConcurrent = 2
-	if n, ok := params["max_concurrent"].(float64); ok && n >= 1 && n <= 64 {
-		p.maxConcurrent = int(n)
+	if p.maxConcurrent, err = tlMaxConcurrent(params); err != nil {
+		return fmt.Errorf("twelvelabs_indexer: %w", err)
 	}
 	p.sem = make(chan struct{}, p.maxConcurrent)
 

@@ -373,6 +373,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   fractional value for any but `timeout_s`, or a `jpeg_quality` above
   100, was ignored or truncated before, and is now an Init error naming
   the param. `0` or unset still means the default.
+- **TwelveLabs processors: number params given as a Go `int`.**
+  `poll_interval_s`, `poll_max_interval_s`, `max_concurrent`,
+  `request_timeout_s`, `temperature`, `window_s`, `page_limit`,
+  `min_score` and `interval_s` were read only as the `float64` JSON
+  gives, so a Go caller's `"max_concurrent": 4` or
+  `"request_timeout_s": 60` was dropped without a word and the default
+  was used. They now take any Go integer or float type. A value that is
+  negative or not a number, a fractional `max_concurrent` or
+  `page_limit`, or a `max_concurrent` above 64, was ignored or truncated
+  before, and is now an Init error naming the param.
 - **`face_detect`: `every` and `conf` given as a Go `int`.** Both were
   read only as the `float64` JSON gives, so a Go caller's `"every": 5`
   analysed every frame and `"conf": 1` left the default threshold,

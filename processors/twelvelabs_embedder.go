@@ -67,8 +67,12 @@ func (p *TwelveLabsEmbedder) Init(params map[string]any) error {
 		p.scopes = []string{"clip"}
 	}
 	p.windowS = 6
-	if v, ok := params["window_s"].(float64); ok && v > 0 {
-		p.windowS = v
+	window, err := floatParam(params, "window_s")
+	if err != nil {
+		return fmt.Errorf("twelvelabs_embedder: %w", err)
+	}
+	if window > 0 {
+		p.windowS = window
 	}
 	if s, ok := params["out_dir"].(string); ok {
 		clean := filepath.Clean(s)
@@ -90,12 +94,15 @@ func (p *TwelveLabsEmbedder) Init(params map[string]any) error {
 		}
 		p.outFormat = s
 	}
-	if v, ok := params["request_timeout_s"].(float64); ok && v > 0 {
-		p.timeout = time.Duration(v * float64(time.Second))
+	if p.timeout, err = secondsParam(params, "request_timeout_s"); err != nil {
+		return fmt.Errorf("twelvelabs_embedder: %w", err)
 	}
-
-	p.pollOpts = tlPollOpts(params)
-	p.maxConc = tlMaxConcurrent(params)
+	if p.pollOpts, err = tlPollOpts(params); err != nil {
+		return fmt.Errorf("twelvelabs_embedder: %w", err)
+	}
+	if p.maxConc, err = tlMaxConcurrent(params); err != nil {
+		return fmt.Errorf("twelvelabs_embedder: %w", err)
+	}
 	p.sem = make(chan struct{}, p.maxConc)
 
 	if p.outDir != "" {
