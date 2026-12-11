@@ -6,10 +6,12 @@ package processors
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MediaMolder/MediaMolder/av"
 )
@@ -171,6 +173,38 @@ func TestVidiAnalyzer_Init_IntParams(t *testing.T) {
 		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "jpeg_quality": v})
 		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: jpeg_quality ") {
 			t.Errorf("jpeg_quality %T %v: error = %v, want one naming jpeg_quality", v, v, err)
+		}
+	}
+}
+
+// timeout_s is a number of seconds that need not be whole, and a Go
+// caller may give it as an int.
+func TestVidiAnalyzer_Init_Timeout(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want time.Duration
+	}{
+		{nil, 30 * time.Second}, {0.0, 30 * time.Second}, {0, 30 * time.Second},
+		{60.0, time.Minute}, {60, time.Minute}, {int64(60), time.Minute}, {uint8(60), time.Minute},
+		{0.5, 500 * time.Millisecond}, {float32(2.5), 2500 * time.Millisecond},
+	} {
+		p := &VidiAnalyzer{}
+		params := map[string]any{"service_url": "http://localhost:8000"}
+		if c.v != nil {
+			params["timeout_s"] = c.v
+		}
+		if err := p.Init(params); err != nil {
+			t.Fatalf("timeout_s %T %v: %v", c.v, c.v, err)
+		}
+		if p.timeout != c.want || p.client.Timeout != c.want {
+			t.Errorf("timeout_s %T %v: timeout %v, client %v, want %v", c.v, c.v, p.timeout, p.client.Timeout, c.want)
+		}
+	}
+	for _, v := range []any{-1.0, -1, math.NaN(), math.Inf(1), 1e12, "60", true} {
+		p := &VidiAnalyzer{}
+		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "timeout_s": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: timeout_s ") {
+			t.Errorf("timeout_s %T %v: error = %v, want one naming timeout_s", v, v, err)
 		}
 	}
 }
