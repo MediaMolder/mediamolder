@@ -124,6 +124,7 @@ Init reads the file once and builds the session from those bytes. A model that r
 | `input_width` or `input_height` on `yolo_v8` | that the alias's input is square |
 | `input_size`, `input_width`, `input_height`, `num_classes`, `process_every` or `intra_op_threads` negative, fractional or not a number | the param and the value given |
 | `pad_value` outside 0–255, fractional or not a number, on `yolo` | the param and the value given |
+| `conf` or `iou` negative or not a number | the param and the value given |
 | Raw head whose parsed names list is shorter than the class count | names versus class count |
 | External data | the `.onnx.data` path |
 
@@ -198,8 +199,8 @@ Examples: [69_yolo11_basic.json](../testdata/examples/69_yolo11_basic.json), [70
 | `model` | required | required | Path to the `.onnx` file |
 | `layout` | `auto` | `auto` | `auto`, `raw`, or `e2e`. Must match the tensor |
 | `agnostic_nms` | `false` | `true` | Class-agnostic NMS on a raw head. Ignored on an end-to-end head |
-| `conf` | `0.5` | `0.5` | Drop scores below this. A score equal to the threshold is kept |
-| `iou` | `0.45` | `0.45` | NMS overlap on a raw head. On an end-to-end head the value is ignored, and Init warns on stderr when you set the key |
+| `conf` | `0.5` | `0.5` | Drop scores below this. A score equal to the threshold is kept. `0` or unset is `0.5` |
+| `iou` | `0.45` | `0.45` | NMS overlap on a raw head. On an end-to-end head the value is ignored, and Init warns on stderr when you set the key. `0` or unset is `0.45` |
 | `input_size` | from the model | from the model, or 640 on a dynamic alias fallback | When set to a positive whole number, must equal the side of a square model. A rectangular model never matches |
 | `input_width`, `input_height` | from the model | not available | When set to a positive whole number, must equal the model's input width or height. Either can be set alone. Not with `input_size` |
 | `num_classes` | from the model | from the model, or 80 on a dynamic alias fallback | When set to a positive whole number, must equal the raw head's class count. On an end-to-end head it is checked only after `names` parses |

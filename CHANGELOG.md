@@ -373,6 +373,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   fractional value for any but `timeout_s`, or a `jpeg_quality` above
   100, was ignored or truncated before, and is now an Init error naming
   the param. `0` or unset still means the default.
+- **`yolo`: `conf` and `iou` given as a Go `int`.** Both were read only
+  as the `float64` JSON gives, so a Go caller's `"conf": 1` or `"iou": 1`
+  was dropped without a word and the default was used. Both now take any
+  Go integer or float type. A value that is negative or not a number was
+  ignored before, and is now an Init error naming the param. `0` or
+  unset still means the default.
 - **`yolo`: `process_every` and `pad_value` given as a Go `int`.** Both
   were read only as the `float64` JSON gives, so a Go caller's
   `"process_every": 3` ran inference on every frame and `"pad_value": 0`

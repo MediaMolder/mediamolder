@@ -115,16 +115,23 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 		p.bilinear = false
 	}
 	p.ortLib, _ = params["ort_lib"].(string)
-	if v, ok := params["conf"].(float64); ok && v > 0 {
-		p.confThresh = v
+	conf, err := floatParam(params, "conf")
+	if err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if conf > 0 {
+		p.confThresh = conf
 	}
 	if _, ok := params["iou"]; ok {
 		p.iouSet = true
 	}
-	if v, ok := params["iou"].(float64); ok && v > 0 {
-		p.iouThresh = v
+	iou, err := floatParam(params, "iou")
+	if err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	var err error
+	if iou > 0 {
+		p.iouThresh = iou
+	}
 	if p.reqInputSize, err = intParam(params, "input_size"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
