@@ -624,7 +624,7 @@ Requires a separate Python service. See the full [Vidi 2.5 Guide](vidi-guide.md)
 | `query`         | string | `"describe the scene"` | Natural-language prompt sent with every batch |
 | `task`          | string | `"captioning"`         | `captioning` \| `grounding` \| `qa` \| `editing` |
 | `buffer_frames` | int    | `8`                    | Frames to accumulate before each `/infer` call |
-| `process_every` | int    | `1`                    | Only process every Nth video frame |
+| `process_every` | int    | `1`                    | Only process every Nth video frame. A whole number; `0` or unset is `1` |
 | `jpeg_quality`  | int    | `75`                   | JPEG quality for frame encoding (1–100) |
 | `timeout_s`     | float  | `30`                   | Per-request HTTP timeout in seconds |
 
