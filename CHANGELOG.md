@@ -364,6 +364,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`yolo`: `process_every` and `pad_value` given as a Go `int`.** Both
+  were read only as the `float64` JSON gives, so a Go caller's
+  `"process_every": 3` ran inference on every frame and `"pad_value": 0`
+  left the fill at 114, without a word. Both now take an `int`, `int64`
+  or `float64`. A `process_every` that is negative, fractional or not a
+  number was ignored or truncated before, and a `pad_value` that is not a
+  number was ignored; each is now an Init error naming the param. The
+  `yolo_v8` alias still ignores `pad_value` whatever it holds.
 - **`yolo`: `num_classes` given as a Go `int`.** The param was read only
   as the `float64` JSON gives, so a Go caller's `"num_classes": 5` was
   dropped without a word: the count was not checked against the model,

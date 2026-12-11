@@ -330,7 +330,7 @@ func (p *nameParser) quoted() (string, bool) {
 
 // yoloIntParam reads an optional whole-number param that must not be
 // negative. JSON gives a float64 and a Go caller may give an int. A
-// missing key is 0, which every such param reads as unset.
+// missing key is 0, which most such params read as unset.
 func yoloIntParam(params map[string]any, key string) (int, error) {
 	v, ok := params[key]
 	if !ok {

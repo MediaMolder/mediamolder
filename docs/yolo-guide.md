@@ -122,7 +122,8 @@ Init reads the file once and builds the session from those bytes. A model that r
 | `input_size` set for a rectangular model | the model's width and height, and to use `input_width` and `input_height` |
 | `input_size` together with `input_width` or `input_height` | that they cannot be combined |
 | `input_width` or `input_height` on `yolo_v8` | that the alias's input is square |
-| `input_size`, `input_width`, `input_height`, `num_classes` or `intra_op_threads` negative, fractional or not a number | the param and the value given |
+| `input_size`, `input_width`, `input_height`, `num_classes`, `process_every` or `intra_op_threads` negative, fractional or not a number | the param and the value given |
+| `pad_value` outside 0–255, fractional or not a number, on `yolo` | the param and the value given |
 | Raw head whose parsed names list is shorter than the class count | names versus class count |
 | External data | the `.onnx.data` path |
 
@@ -209,7 +210,7 @@ Examples: [69_yolo11_basic.json](../testdata/examples/69_yolo11_basic.json), [70
 | `device` | `cpu` | `cpu` | `cpu` or `cuda`. `cuda:N` is accepted; the index is not read |
 | `ort_lib` | discovery | discovery | Shared library path |
 | `intra_op_threads` | the runtime's choice | the runtime's choice | Most CPU threads one inference is spread over, a whole number from 1 to 1024. `0` or unset leaves ONNX Runtime's default, about one per physical core. See [CPU threads](#cpu-threads) |
-| `process_every` | `1` | `1` | Run inference every Nth video frame |
+| `process_every` | `1` | `1` | Run inference every Nth video frame. A whole number; `0` or unset is `1` |
 
 ## Labels, class id, and NMS
 

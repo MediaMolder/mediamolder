@@ -151,8 +151,12 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 	if p.intraOpThreads > yoloMaxThreads {
 		return fmt.Errorf("%s: intra_op_threads %d is above %d", p.name, p.intraOpThreads, yoloMaxThreads)
 	}
-	if v, ok := params["process_every"].(float64); ok && v >= 1 {
-		p.processEvery = uint64(v)
+	every, err := yoloIntParam(params, "process_every")
+	if err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if every > 0 {
+		p.processEvery = uint64(every)
 	}
 	if v, ok := params["input_name"].(string); ok {
 		p.inputName = v
@@ -172,9 +176,14 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 		p.agnosticNMS = v
 	}
 	if !p.legacyV8 {
-		if v, ok := params["pad_value"].(float64); ok {
-			if v < 0 || v > 255 || v != float64(int(v)) {
-				return fmt.Errorf("%s: pad_value %v is outside 0–255", p.name, v)
+		// 0 is a fill here, not unset, so the key says whether it was given.
+		if _, ok := params["pad_value"]; ok {
+			v, err := yoloIntParam(params, "pad_value")
+			if err != nil {
+				return fmt.Errorf("%s: %w", p.name, err)
+			}
+			if v > 255 {
+				return fmt.Errorf("%s: pad_value %d is outside 0–255", p.name, v)
 			}
 			p.pad = uint8(v)
 		}
