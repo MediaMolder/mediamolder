@@ -31,7 +31,7 @@ type TwelveLabsSearcher struct {
 	threshold     string
 	pageLimit     int
 	minScore      float64
-	intervalS     float64
+	interval      time.Duration
 	timeout       time.Duration
 
 	client    *twelvelabs.Client
@@ -83,14 +83,14 @@ func (p *TwelveLabsSearcher) Init(params map[string]any) error {
 	if p.minScore, err = floatParam(params, "min_score"); err != nil {
 		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if p.intervalS, err = floatParam(params, "interval_s"); err != nil {
+	if p.interval, err = secondsParam(params, "interval_s"); err != nil {
 		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
 	if p.timeout, err = secondsParam(params, "request_timeout_s"); err != nil {
 		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
 
-	if p.intervalS > 0 {
+	if p.interval > 0 {
 		p.stopCh = make(chan struct{})
 	}
 	return nil
@@ -115,7 +115,7 @@ func (p *TwelveLabsSearcher) Close() error {
 // mode, kicks off the periodic-query goroutine.
 func (p *TwelveLabsSearcher) SetMetadataEmitter(emit MetadataEmitter) {
 	p.emit = emit
-	if p.intervalS <= 0 {
+	if p.interval <= 0 {
 		return
 	}
 	p.wg.Add(1)
@@ -124,7 +124,7 @@ func (p *TwelveLabsSearcher) SetMetadataEmitter(emit MetadataEmitter) {
 
 func (p *TwelveLabsSearcher) tickerLoop() {
 	defer p.wg.Done()
-	t := time.NewTicker(time.Duration(p.intervalS * float64(time.Second)))
+	t := time.NewTicker(p.interval)
 	defer t.Stop()
 	// Run once immediately so the first result is not delayed by interval_s.
 	p.runQuery(context.Background(), SegmentEvent{})
@@ -140,7 +140,7 @@ func (p *TwelveLabsSearcher) tickerLoop() {
 
 // OnSegmentCompleted runs one query per completed segment (segment mode only).
 func (p *TwelveLabsSearcher) OnSegmentCompleted(ctx context.Context, ev SegmentEvent) {
-	if p.intervalS > 0 {
+	if p.interval > 0 {
 		// Ignored in timer mode.
 		return
 	}
