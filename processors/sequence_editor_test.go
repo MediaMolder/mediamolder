@@ -6,6 +6,7 @@ package processors
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -169,6 +170,21 @@ func TestSequenceEditor_GoNumberTypes(t *testing.T) {
 			err := (&SequenceEditor{}).Init(set(path, v))
 			if err == nil || !strings.Contains(err.Error(), path[1]) {
 				t.Errorf("%s = %v: error = %v, want one naming %s", strings.Join(path, "."), v, err, path[1])
+			}
+		}
+	}
+	// NaN and the infinities are not numbers to place a clip by. NaN <= 0
+	// is false, so they must not be left to the range checks.
+	for _, path := range [][]string{
+		{"format", "frame_rate"}, {"format", "length_sec"}, {"duration"},
+		{"tracks", "clips", "sequence_in"}, {"tracks", "clips", "source_in"}, {"tracks", "clips", "duration"},
+		{"tracks", "clips", "transition", "duration"}, {"tracks", "clips", "transition", "audio", "duration"},
+	} {
+		key := path[len(path)-1]
+		for _, v := range []any{math.NaN(), math.Inf(1), math.Inf(-1)} {
+			err := (&SequenceEditor{}).Init(set(path, v))
+			if err == nil || !strings.HasPrefix(err.Error(), "sequence_editor: ") || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s = %v: error = %v, want one naming %s", strings.Join(path, "."), v, err, key)
 			}
 		}
 	}

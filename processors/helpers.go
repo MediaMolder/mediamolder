@@ -315,8 +315,9 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// numberValue reads v as a float64. JSON gives a float64 and a Go caller
-// may give any integer or float type. name is the param, for the error.
+// numberValue reads v as a finite float64. JSON gives a float64 and a Go
+// caller may give any integer or float type. name is the param, for the
+// error.
 func numberValue(v any, name string) (float64, error) {
 	switch n := reflect.ValueOf(v); {
 	case n.CanInt():
@@ -324,7 +325,11 @@ func numberValue(v any, name string) (float64, error) {
 	case n.CanUint():
 		return float64(n.Uint()), nil
 	case n.CanFloat():
-		return n.Float(), nil
+		// A range check does not catch these: NaN <= 0 is false.
+		if f := n.Float(); !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, nil
+		}
+		return 0, fmt.Errorf("%s %v is not a finite number", name, v)
 	}
 	return 0, fmt.Errorf("%s %v is not a number", name, v)
 }
@@ -341,14 +346,13 @@ func intValue(v any, name string) (int, error) {
 	return int(f), nil
 }
 
-// floatValue reads v as a finite number of 0 or more that need not be
-// whole.
+// floatValue reads v as a number of 0 or more that need not be whole.
 func floatValue(v any, name string) (float64, error) {
 	f, err := numberValue(v, name)
 	if err != nil {
 		return 0, err
 	}
-	if f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+	if f < 0 {
 		return 0, fmt.Errorf("%s %v is not a number of 0 or more", name, v)
 	}
 	return f, nil
