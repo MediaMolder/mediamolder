@@ -52,26 +52,22 @@ func (p *SceneChange) Init(params map[string]any) error {
 	}
 
 	if v, ok := params["threshold"]; ok {
-		switch n := v.(type) {
-		case float64:
-			if n < 0 || n > 100 {
-				return fmt.Errorf("scene_change: threshold must be 0-100, got %f", n)
-			}
-			p.threshold = n
-		default:
-			return fmt.Errorf("scene_change: threshold must be a number, got %T", v)
+		n, err := numberValue(v, "threshold")
+		if err != nil {
+			return fmt.Errorf("scene_change: %w", err)
 		}
+		if n < 0 || n > 100 {
+			return fmt.Errorf("scene_change: threshold must be 0-100, got %v", n)
+		}
+		p.threshold = n
 	}
 
 	if v, ok := params["pts_threshold"]; ok {
-		switch n := v.(type) {
-		case float64:
-			p.ptsThreshold = int64(n)
-		case int:
-			p.ptsThreshold = int64(n)
-		default:
-			return fmt.Errorf("scene_change: pts_threshold must be a number, got %T", v)
+		n, err := int64Value(v, "pts_threshold")
+		if err != nil {
+			return fmt.Errorf("scene_change: %w", err)
 		}
+		p.ptsThreshold = n
 	}
 
 	return nil

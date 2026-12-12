@@ -379,6 +379,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Number params refused for their Go type.** `scene_change`
+  `threshold` given as a Go `int`, `log_every` on `frame_counter` and
+  `frame_info` given as an `int64`, `pts_threshold` on `scene_change`
+  given as an `int64`, and `fps` and `count` on `split_manifest_writer`
+  given as an `int64` all failed Init with "must be a number, got int64"
+  or the like. Each now takes any Go integer or float type. Along with
+  that, values that used to be dropped or cut without a word are refused
+  by name: a `log_every`, `pts_threshold` or `count` that is negative or
+  fractional (a negative `log_every` meant 1, `2.7` meant 2), a negative
+  `fps`, and a `threshold` or `fps` that is NaN or infinite, which passed
+  the range check and then never matched anything. `0` or unset still
+  means the default. A whole number too big for the param now says "is
+  too large" where it said "is not a whole number".
 - **`vidi_analyzer`: number params given as a Go `int`.**
   `process_every`, `buffer_frames`, `jpeg_quality`, `time_base_num`,
   `time_base_den` and `timeout_s` were read only as the `float64` JSON
