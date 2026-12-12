@@ -242,6 +242,39 @@ type SequenceEditor struct {
 // Init parses "format" and "tracks".
 // "clips" entries inside tracks may use "url" (after engine resolution) or "input_id"
 // (which causes an explicit error so the engine knows it must resolve first).
+// seqInt reads the whole number m holds under key. JSON gives a float64
+// and a Go caller may give any number type. Unset or null is 0. what
+// names the object for the error.
+func seqInt(m map[string]any, what, key string) (int, error) {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return 0, nil
+	}
+	n, err := intValue(v, strings.TrimSpace(what+" "+key))
+	if err != nil {
+		return 0, fmt.Errorf("sequence_editor: %w", err)
+	}
+	return n, nil
+}
+
+// seqNumber reads the number m holds under the first of keys it has, and
+// says which key that was. A null counts as unset; ok is false, and the
+// number 0, when m has none of them.
+func seqNumber(m map[string]any, what string, keys ...string) (f float64, key string, ok bool, err error) {
+	for _, k := range keys {
+		v, has := m[k]
+		if !has || v == nil {
+			continue
+		}
+		f, err = numberValue(v, strings.TrimSpace(what+" "+k))
+		if err != nil {
+			return 0, k, false, fmt.Errorf("sequence_editor: %w", err)
+		}
+		return f, k, true, nil
+	}
+	return 0, "", false, nil
+}
+
 func (se *SequenceEditor) Init(params map[string]any) error {
 	se.readers = make(map[string]*clipReader)
 
@@ -250,39 +283,54 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 	if !ok {
 		return fmt.Errorf("sequence_editor: 'format' object is required")
 	}
-	if v, ok := fm["width"].(float64); ok {
-		se.format.Width = int(v)
+	var err error
+	if se.format.Width, err = seqInt(fm, "format", "width"); err != nil {
+		return err
 	}
-	if v, ok := fm["height"].(float64); ok {
-		se.format.Height = int(v)
+	if se.format.Height, err = seqInt(fm, "format", "height"); err != nil {
+		return err
 	}
 	if v, ok := fm["pix_fmt"].(string); ok {
 		se.format.PixFmt = v
 		se.format.PixFmtInt = pixFmtFromName(v)
 	}
-	if v, ok := fm["frame_rate"].(float64); ok {
-		se.format.FrameRate = v
+	if se.format.FrameRate, _, _, err = seqNumber(fm, "format", "frame_rate"); err != nil {
+		return err
 	}
-	if tb, ok := fm["time_base"].([]any); ok && len(tb) == 2 {
-		num, okNum := tb[0].(float64)
-		den, okDen := tb[1].(float64)
-		if !okNum || !okDen {
-			return fmt.Errorf("sequence_editor: format time_base %v must be two numbers", tb)
+	if tb, ok := listValue(fm["time_base"]); ok && len(tb) == 2 {
+		for i, v := range tb {
+			n, err := intValue(v, "format time_base entry")
+			if err != nil {
+				return fmt.Errorf("sequence_editor: %w", err)
+			}
+			// The streams are declared with this time base as given, so
+			// a zero cannot be left for the renderer to replace.
+			if n == 0 {
+				return fmt.Errorf("sequence_editor: format time_base %v needs two numbers above 0", tb)
+			}
+			se.format.TimeBase[i] = n
 		}
-		se.format.TimeBase = [2]int{int(num), int(den)}
 	} else {
 		se.format.TimeBase = [2]int{1, 90000} // continuous high-resolution default
 	}
-	if v, ok := fm["length_sec"].(float64); ok {
-		se.format.LengthSec = v
+	if se.format.LengthSec, _, _, err = seqNumber(fm, "format", "length_sec"); err != nil {
+		return err
 	}
 	// Audio output is opt-in: a positive sample_rate enables a mixed audio
 	// stream; channels defaults to 2.
-	if v, ok := fm["sample_rate"].(float64); ok && v > 0 {
-		se.format.SampleRate = int(v)
+	sampleRate, err := seqInt(fm, "format", "sample_rate")
+	if err != nil {
+		return err
+	}
+	channels, err := seqInt(fm, "format", "channels")
+	if err != nil {
+		return err
+	}
+	if sampleRate > 0 {
+		se.format.SampleRate = sampleRate
 		se.format.Channels = 2
-		if c, ok := fm["channels"].(float64); ok && c > 0 {
-			se.format.Channels = int(c)
+		if channels > 0 {
+			se.format.Channels = channels
 		}
 	}
 	if se.format.Width <= 0 || se.format.Height <= 0 || se.format.FrameRate <= 0 {
@@ -322,25 +370,20 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 			} else {
 				return fmt.Errorf("sequence_editor: clip is missing 'url'")
 			}
-			if v, ok := cm["sequence_in"].(float64); ok {
-				c.SeqIn = v
-			} else if v, ok := cm["in"].(float64); ok {
-				c.SeqIn = v
-			} else if v, ok := cm["timeline_in"].(float64); ok {
-				c.SeqIn = v
+			if c.SeqIn, _, _, err = seqNumber(cm, "clip", "sequence_in", "in", "timeline_in"); err != nil {
+				return err
 			}
-			if v, ok := cm["source_in"].(float64); ok {
-				c.SourceIn = v
-			} else if v, ok := cm["ss"].(float64); ok {
-				c.SourceIn = v
+			if c.SourceIn, _, _, err = seqNumber(cm, "clip", "source_in", "ss"); err != nil {
+				return err
 			}
-			if v, ok := cm["duration"].(float64); ok {
-				c.Duration = v
-			} else if v, ok := cm["t"].(float64); ok {
-				c.Duration = v
-			} else if so, has := cm["source_out"].(float64); has {
-				c.Duration = so - c.SourceIn
+			v, key, _, err := seqNumber(cm, "clip", "duration", "t", "source_out")
+			if err != nil {
+				return err
 			}
+			if key == "source_out" {
+				v -= c.SourceIn
+			}
+			c.Duration = v
 			if c.Duration <= 0 {
 				return fmt.Errorf("sequence_editor: clip duration must be > 0 (sequence_in=%v source_in=%v)", c.SeqIn, c.SourceIn)
 			}
@@ -355,7 +398,10 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 				if !seqSupportedTransitions[st.Type] {
 					return fmt.Errorf("sequence_editor: unsupported transition type %q (supported: %s)", st.Type, seqSupportedTransitionList)
 				}
-				dur, ok := transm["duration"].(float64)
+				dur, _, ok, err := seqNumber(transm, "transition", "duration")
+				if err != nil {
+					return err
+				}
 				if !ok || dur <= 0 {
 					return fmt.Errorf("sequence_editor: transition %q requires a positive 'duration' in seconds", st.Type)
 				}
@@ -367,7 +413,11 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 					if cv, ok := am["curve"].(string); ok {
 						st.AudioCurve = cv
 					}
-					if ad, ok := am["duration"].(float64); ok && ad > 0 {
+					ad, _, _, err := seqNumber(am, "transition audio", "duration")
+					if err != nil {
+						return err
+					}
+					if ad > 0 {
 						st.AudioDuration = ad
 					}
 					if off, ok := am["off"].(bool); ok {
@@ -391,10 +441,14 @@ func (se *SequenceEditor) Init(params map[string]any) error {
 			}
 		}
 	}
+	topD, _, _, err := seqNumber(params, "", "duration")
+	if err != nil {
+		return err
+	}
 	// Prefer length_sec from format (new param for exact sequence length)
 	if se.format.LengthSec > 0 {
 		se.duration = se.format.LengthSec
-	} else if topD, ok := params["duration"].(float64); ok && topD > maxEnd {
+	} else if topD > maxEnd {
 		se.duration = topD
 	} else {
 		se.duration = maxEnd

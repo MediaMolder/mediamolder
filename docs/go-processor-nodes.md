@@ -624,7 +624,7 @@ Requires a separate Python service. See the full [Vidi 2.5 Guide](vidi-guide.md)
 | `query`         | string | `"describe the scene"` | Natural-language prompt sent with every batch |
 | `task`          | string | `"captioning"`         | `captioning` \| `grounding` \| `qa` \| `editing` |
 | `buffer_frames` | int    | `8`                    | Frames to accumulate before each `/infer` call |
-| `process_every` | int    | `1`                    | Only process every Nth video frame |
+| `process_every` | int    | `1`                    | Only process every Nth video frame. A whole number; `0` or unset is `1` |
 | `jpeg_quality`  | int    | `75`                   | JPEG quality for frame encoding (1–100) |
 | `timeout_s`     | float  | `30`                   | Per-request HTTP timeout in seconds |
 
@@ -702,7 +702,7 @@ Detects faces (YOLOv8-face) in each video frame, aligns each to the canonical 11
 
 | Param           | Type   | Default   | Description |
 |-----------------|--------|-----------|-------------|
-| `every`         | int    | `1`       | Analyse every Nth video frame |
+| `every`         | int    | `1`       | Analyse every Nth video frame. A whole number; `0` or unset is `1` |
 | `conf`          | float  | `0.5`     | Detector confidence threshold (0 = package default) |
 | `embeddings`    | bool   | `false`   | Also compute the 128-d SFace embedding per face |
 | `models_dir`    | string | `""`      | Override `MEDIAMOLDER_FACE_MODELS` |
@@ -780,7 +780,7 @@ see the `transition` field below.
 | `width` / `height` | int | Output resolution; sources are scaled to it. |
 | `pix_fmt` | string | Output pixel format (e.g. `yuv420p`). |
 | `frame_rate` | number | Constant output frame rate. |
-| `time_base` | [int,int] | Continuous sequence timebase (e.g. `[1, 90000]`). |
+| `time_base` | [int,int] | Continuous sequence timebase (e.g. `[1, 90000]`). Both entries above 0. |
 | `length_sec` | number | Exact sequence length; overrides the computed duration. |
 
 | Field (in `tracks[].clips[]`) | Type | Description |
@@ -790,6 +790,11 @@ see the `transition` field below.
 | `source_out` | number | Source stop time; clip duration = `source_out − source_in` (must be > 0, and includes any transition overlap). |
 | `timeline_in` | number | Where the clip begins on the output timeline (seconds). |
 | `transition` | object | Optional `{ "type": "<name>", "duration": <sec> }` transition into the next clip. `dissolve` is a linear cross-fade (the `blend` filter — *not* xfade's dithered dissolve); every other name is a **libavfilter `xfade` transition** (`fade`, `wipeleft/right/up/down`, `slideleft/right/…`, `circleopen/close`, `fadeblack/white/grays`, `radial`, `zoomin`, `hblur`, …) composited per-window via an xfade graph. Transitions are within-track (between two adjacent clips on the same track); they do not compose across track layers. Unsupported names are rejected at load time. |
+
+A field that should be a number and holds something else, such as a
+string, fails Init with an error naming the field. So does a `width`,
+`height`, `sample_rate`, `channels` or `time_base` entry that is negative
+or fractional. A field left out or set to `null` is unset.
 
 `sequence_log` (optional): a path to write one JSON-Lines record per output
 frame describing what the renderer did (winning track/clip, source time

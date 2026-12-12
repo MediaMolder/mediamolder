@@ -115,23 +115,30 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 		p.bilinear = false
 	}
 	p.ortLib, _ = params["ort_lib"].(string)
-	if v, ok := params["conf"].(float64); ok && v > 0 {
-		p.confThresh = v
+	conf, err := floatParam(params, "conf")
+	if err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if conf > 0 {
+		p.confThresh = conf
 	}
 	if _, ok := params["iou"]; ok {
 		p.iouSet = true
 	}
-	if v, ok := params["iou"].(float64); ok && v > 0 {
-		p.iouThresh = v
-	}
-	var err error
-	if p.reqInputSize, err = yoloIntParam(params, "input_size"); err != nil {
+	iou, err := floatParam(params, "iou")
+	if err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	if p.reqInputW, err = yoloIntParam(params, "input_width"); err != nil {
+	if iou > 0 {
+		p.iouThresh = iou
+	}
+	if p.reqInputSize, err = intParam(params, "input_size"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	if p.reqInputH, err = yoloIntParam(params, "input_height"); err != nil {
+	if p.reqInputW, err = intParam(params, "input_width"); err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	if p.reqInputH, err = intParam(params, "input_height"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
 	if p.reqInputW > 0 || p.reqInputH > 0 {
@@ -142,16 +149,16 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 			return fmt.Errorf("%s: input_size cannot be combined with input_width or input_height", p.name)
 		}
 	}
-	if p.reqNumClasses, err = yoloIntParam(params, "num_classes"); err != nil {
+	if p.reqNumClasses, err = intParam(params, "num_classes"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	if p.intraOpThreads, err = yoloIntParam(params, "intra_op_threads"); err != nil {
+	if p.intraOpThreads, err = intParam(params, "intra_op_threads"); err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
 	if p.intraOpThreads > yoloMaxThreads {
 		return fmt.Errorf("%s: intra_op_threads %d is above %d", p.name, p.intraOpThreads, yoloMaxThreads)
 	}
-	every, err := yoloIntParam(params, "process_every")
+	every, err := intParam(params, "process_every")
 	if err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
@@ -178,7 +185,7 @@ func (p *YOLODetector) prepare(params map[string]any) error {
 	if !p.legacyV8 {
 		// 0 is a fill here, not unset, so the key says whether it was given.
 		if _, ok := params["pad_value"]; ok {
-			v, err := yoloIntParam(params, "pad_value")
+			v, err := intParam(params, "pad_value")
 			if err != nil {
 				return fmt.Errorf("%s: %w", p.name, err)
 			}

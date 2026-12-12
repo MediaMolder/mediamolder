@@ -364,6 +364,59 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`vidi_analyzer`: number params given as a Go `int`.**
+  `process_every`, `buffer_frames`, `jpeg_quality`, `time_base_num`,
+  `time_base_den` and `timeout_s` were read only as the `float64` JSON
+  gives, so a Go caller's `"process_every": 3` or `"timeout_s": 60` was
+  dropped without a word and the default was used. They now take any Go
+  integer or float type. A value that is negative or not a number, a
+  fractional value for any but `timeout_s`, or a `jpeg_quality` above
+  100, was ignored or truncated before, and is now an Init error naming
+  the param. `0` or unset still means the default.
+- **`sequence_editor`: numbers given as a Go `int`.** Every number in
+  the params was read only as the `float64` JSON gives. A Go caller's
+  `"width": 1280` failed Init for want of a width, and an `int` clip
+  time, transition duration, `sample_rate` or top-level `duration` was
+  read as unset without a word. Every number now takes any Go integer or
+  float type. A field holding something that is not a number, or a
+  `width`, `height`, `sample_rate`, `channels` or `time_base` entry that
+  is negative or fractional, was ignored or truncated before, and is now
+  an Init error naming the field. A `null` is still unset. `time_base`
+  given as a Go `[]int` was ignored for the default, and is now read. A
+  `time_base` entry of 0 is refused: frames were stamped in 1/90000 while
+  the output stream was declared with the time base as given.
+- **`bitstream_trace`: number params given as a Go `int`.** `max_packets`
+  and the numeric entries of `unit_types` were read only as the `float64`
+  JSON gives, so a Go caller's `"max_packets": 25` traced every packet
+  and a numeric unit type was left out of the filter, without a word; a
+  `packet_range` of Go ints was refused as invalid. All three now take
+  any Go integer or float type. A `max_packets` or unit type that is
+  negative, fractional or not a number was ignored or truncated before,
+  and is now an Init error naming the param. `unit_types` and
+  `packet_range` given as a Go slice other than `[]any`, such as
+  `[]string` or `[]int`, were ignored, and are now read.
+- **TwelveLabs processors: number params given as a Go `int`.**
+  `poll_interval_s`, `poll_max_interval_s`, `max_concurrent`,
+  `request_timeout_s`, `temperature`, `window_s`, `page_limit`,
+  `min_score` and `interval_s` were read only as the `float64` JSON
+  gives, so a Go caller's `"max_concurrent": 4` or
+  `"request_timeout_s": 60` was dropped without a word and the default
+  was used. They now take any Go integer or float type. A value that is
+  negative or not a number, a fractional `max_concurrent` or
+  `page_limit`, or a `max_concurrent` above 64, was ignored or truncated
+  before, and is now an Init error naming the param.
+- **`face_detect`: `every` and `conf` given as a Go `int`.** Both were
+  read only as the `float64` JSON gives, so a Go caller's `"every": 5`
+  analysed every frame and `"conf": 1` left the default threshold,
+  without a word. Both now take any Go integer or float type. A value
+  that is negative or not a number, or a fractional `every`, was ignored
+  or truncated before, and is now an Init error naming the param.
+- **`yolo`: `conf` and `iou` given as a Go `int`.** Both were read only
+  as the `float64` JSON gives, so a Go caller's `"conf": 1` or `"iou": 1`
+  was dropped without a word and the default was used. Both now take any
+  Go integer or float type. A value that is negative or not a number was
+  ignored before, and is now an Init error naming the param. `0` or
+  unset still means the default.
 - **`yolo`: `process_every` and `pad_value` given as a Go `int`.** Both
   were read only as the `float64` JSON gives, so a Go caller's
   `"process_every": 3` ran inference on every frame and `"pad_value": 0`

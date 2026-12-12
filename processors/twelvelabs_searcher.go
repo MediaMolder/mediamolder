@@ -31,7 +31,7 @@ type TwelveLabsSearcher struct {
 	threshold     string
 	pageLimit     int
 	minScore      float64
-	intervalS     float64
+	interval      time.Duration
 	timeout       time.Duration
 
 	client    *twelvelabs.Client
@@ -77,20 +77,20 @@ func (p *TwelveLabsSearcher) Init(params map[string]any) error {
 	if s, ok := params["threshold"].(string); ok && s != "" {
 		p.threshold = s
 	}
-	if v, ok := params["page_limit"].(float64); ok && v > 0 {
-		p.pageLimit = int(v)
+	if p.pageLimit, err = intParam(params, "page_limit"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if v, ok := params["min_score"].(float64); ok && v > 0 {
-		p.minScore = v
+	if p.minScore, err = floatParam(params, "min_score"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if v, ok := params["interval_s"].(float64); ok && v > 0 {
-		p.intervalS = v
+	if p.interval, err = secondsParam(params, "interval_s"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
-	if v, ok := params["request_timeout_s"].(float64); ok && v > 0 {
-		p.timeout = time.Duration(v * float64(time.Second))
+	if p.timeout, err = secondsParam(params, "request_timeout_s"); err != nil {
+		return fmt.Errorf("twelvelabs_searcher: %w", err)
 	}
 
-	if p.intervalS > 0 {
+	if p.interval > 0 {
 		p.stopCh = make(chan struct{})
 	}
 	return nil
@@ -115,7 +115,7 @@ func (p *TwelveLabsSearcher) Close() error {
 // mode, kicks off the periodic-query goroutine.
 func (p *TwelveLabsSearcher) SetMetadataEmitter(emit MetadataEmitter) {
 	p.emit = emit
-	if p.intervalS <= 0 {
+	if p.interval <= 0 {
 		return
 	}
 	p.wg.Add(1)
@@ -124,7 +124,7 @@ func (p *TwelveLabsSearcher) SetMetadataEmitter(emit MetadataEmitter) {
 
 func (p *TwelveLabsSearcher) tickerLoop() {
 	defer p.wg.Done()
-	t := time.NewTicker(time.Duration(p.intervalS * float64(time.Second)))
+	t := time.NewTicker(p.interval)
 	defer t.Stop()
 	// Run once immediately so the first result is not delayed by interval_s.
 	p.runQuery(context.Background(), SegmentEvent{})
@@ -140,7 +140,7 @@ func (p *TwelveLabsSearcher) tickerLoop() {
 
 // OnSegmentCompleted runs one query per completed segment (segment mode only).
 func (p *TwelveLabsSearcher) OnSegmentCompleted(ctx context.Context, ev SegmentEvent) {
-	if p.intervalS > 0 {
+	if p.interval > 0 {
 		// Ignored in timer mode.
 		return
 	}

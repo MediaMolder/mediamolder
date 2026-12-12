@@ -808,6 +808,55 @@ func TestYOLOPreparePadValue(t *testing.T) {
 	}
 }
 
+// conf and iou are fractions, and a Go caller may give 1 as an int.
+func TestYOLOPrepareThresholds(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "m.onnx")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	get := map[string]func(*YOLODetector) float64{
+		"conf": func(p *YOLODetector) float64 { return p.confThresh },
+		"iou":  func(p *YOLODetector) float64 { return p.iouThresh },
+	}
+	def := map[string]float64{"conf": 0.5, "iou": 0.45}
+	for key, field := range get {
+		for _, legacy := range []bool{false, true} {
+			for _, c := range []struct {
+				v    any
+				want float64
+			}{
+				{nil, def[key]}, {0.0, def[key]}, {0, def[key]},
+				{0.2, 0.2}, {float32(0.25), 0.25}, {1.0, 1}, {1, 1}, {int64(1), 1}, {uint8(1), 1},
+			} {
+				p := &YOLODetector{name: "yolo", legacyV8: legacy}
+				params := map[string]any{"model": model}
+				if c.v != nil {
+					params[key] = c.v
+				}
+				if err := p.prepare(params); err != nil {
+					t.Fatalf("%s %T %v: %v", key, c.v, c.v, err)
+				}
+				if got := field(p); got != c.want {
+					t.Errorf("%s %T %v: got %v, want %v", key, c.v, c.v, got, c.want)
+				}
+				if key == "iou" && p.iouSet != (c.v != nil) {
+					t.Errorf("iou %T %v: iouSet %v", c.v, c.v, p.iouSet)
+				}
+			}
+			for _, v := range []any{-0.1, -1, math.NaN(), math.Inf(1), "0.5", true} {
+				p := &YOLODetector{name: "yolo", legacyV8: legacy}
+				if legacy {
+					p.name = "yolo_v8"
+				}
+				err := p.prepare(map[string]any{"model": model, key: v})
+				if err == nil || !strings.HasPrefix(err.Error(), p.name+": "+key+" ") {
+					t.Errorf("%s %T %v: error = %v, want one naming %s", key, v, v, err, key)
+				}
+			}
+		}
+	}
+}
+
 func TestYOLOPrepareIntraOpThreads(t *testing.T) {
 	model := filepath.Join(t.TempDir(), "m.onnx")
 	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {

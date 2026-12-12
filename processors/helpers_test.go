@@ -7,7 +7,9 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFrameToRGBA_NilFrame(t *testing.T) {
@@ -392,5 +394,106 @@ func TestRGBImage_LetterboxMatchesRGBA(t *testing.T) {
 	}
 	if c := src.At(w, h-1); c != (color.RGBA{}) {
 		t.Errorf("a pixel outside the picture = %v, want transparent black", c)
+	}
+}
+
+func TestIntParam(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want int
+	}{
+		{1280.0, 1280}, {736, 736}, {int64(4), 4}, {0.0, 0}, {0, 0},
+		{uint8(114), 114}, {int8(5), 5}, {int32(5), 5}, {uint(7), 7}, {uint64(9), 9}, {float32(640), 640},
+	} {
+		got, err := intParam(map[string]any{"k": c.v}, "k")
+		if err != nil || got != c.want {
+			t.Errorf("%v (%T): %d, %v, want %d", c.v, c.v, got, err, c.want)
+		}
+	}
+	if got, err := intParam(map[string]any{}, "k"); err != nil || got != 0 {
+		t.Errorf("missing key: %d, %v, want 0", got, err)
+	}
+	for _, v := range []any{-1.0, -1, 1.5, math.NaN(), math.Inf(1), 1e12, "1280", true, nil,
+		int8(-1), float32(1.5), uint64(math.MaxUint64), int64(math.MinInt64), []int{1}} {
+		if got, err := intParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
+			t.Errorf("%v (%T): %d, %v, want an error naming the param", v, v, got, err)
+		}
+	}
+}
+
+func TestFloatParam(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want float64
+	}{
+		{30.0, 30}, {0.5, 0.5}, {60, 60}, {int64(4), 4}, {uint8(7), 7}, {float32(2.5), 2.5}, {0.0, 0}, {0, 0}, {1e12, 1e12},
+	} {
+		got, err := floatParam(map[string]any{"k": c.v}, "k")
+		if err != nil || got != c.want {
+			t.Errorf("%v (%T): %v, %v, want %v", c.v, c.v, got, err, c.want)
+		}
+	}
+	if got, err := floatParam(map[string]any{}, "k"); err != nil || got != 0 {
+		t.Errorf("missing key: %v, %v, want 0", got, err)
+	}
+	for _, v := range []any{-0.5, -1, int8(-1), math.NaN(), math.Inf(1), math.Inf(-1), "30", true, nil, []float64{1}} {
+		if got, err := floatParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
+			t.Errorf("%v (%T): %v, %v, want an error naming the param", v, v, got, err)
+		}
+	}
+}
+
+func TestSecondsParam(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want time.Duration
+	}{
+		{30.0, 30 * time.Second}, {0.5, 500 * time.Millisecond}, {60, time.Minute}, {uint8(2), 2 * time.Second}, {0, 0},
+	} {
+		got, err := secondsParam(map[string]any{"k": c.v}, "k")
+		if err != nil || got != c.want {
+			t.Errorf("%v (%T): %v, %v, want %v", c.v, c.v, got, err, c.want)
+		}
+	}
+	if got, err := secondsParam(map[string]any{}, "k"); err != nil || got != 0 {
+		t.Errorf("missing key: %v, %v, want 0", got, err)
+	}
+	// The longest duration is just under 2^63 ns; the float64 nearest that
+	// many seconds rounds up to 2^63 ns, which does not fit.
+	limit := math.MaxInt64 / float64(time.Second)
+	if got, err := secondsParam(map[string]any{"k": math.Nextafter(limit, 0)}, "k"); err != nil || got <= 0 {
+		t.Errorf("just under the limit: %v, %v, want a positive duration", got, err)
+	}
+	// 1e-10 s is a positive time that rounds to no time at all.
+	for _, v := range []any{-1.0, -1, 1e12, limit, 1e-10, math.NaN(), math.Inf(1), "30", true} {
+		if got, err := secondsParam(map[string]any{"k": v}, "k"); err == nil || !strings.HasPrefix(err.Error(), "k ") {
+			t.Errorf("%v (%T): %v, %v, want an error naming the param", v, v, got, err)
+		}
+	}
+}
+
+func TestListValue(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want []any
+	}{
+		{[]any{1.0, "a"}, []any{1.0, "a"}}, {[]int{1, 2}, []any{1, 2}}, {[2]float64{1, 2}, []any{1.0, 2.0}},
+		{[]string{"a"}, []any{"a"}}, {[]any{}, []any{}}, {[]int(nil), []any{}},
+	} {
+		got, ok := listValue(c.v)
+		if !ok || len(got) != len(c.want) {
+			t.Errorf("%T %v: got %v, %v, want %v", c.v, c.v, got, ok, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%T %v: entry %d is %v (%T), want %v (%T)", c.v, c.v, i, got[i], got[i], c.want[i], c.want[i])
+			}
+		}
+	}
+	for _, v := range []any{nil, 1, "ab", map[string]any{}, true} {
+		if got, ok := listValue(v); ok {
+			t.Errorf("%T %v: read as the list %v", v, v, got)
+		}
 	}
 }

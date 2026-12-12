@@ -9,6 +9,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"reflect"
+	"time"
 
 	"github.com/MediaMolder/MediaMolder/av"
 )
@@ -311,4 +313,104 @@ func clampInt(v, lo, hi int) int {
 		return hi
 	}
 	return v
+}
+
+// listValue reads v as a list. JSON gives a []any and a Go caller may
+// give a slice or array of any type.
+func listValue(v any) ([]any, bool) {
+	if l, ok := v.([]any); ok {
+		return l, true
+	}
+	rv := reflect.ValueOf(v)
+	if k := rv.Kind(); k != reflect.Slice && k != reflect.Array {
+		return nil, false
+	}
+	l := make([]any, rv.Len())
+	for i := range l {
+		l[i] = rv.Index(i).Interface()
+	}
+	return l, true
+}
+
+// numberValue reads v as a finite float64. JSON gives a float64 and a Go
+// caller may give any integer or float type. name is the param, for the
+// error.
+func numberValue(v any, name string) (float64, error) {
+	switch n := reflect.ValueOf(v); {
+	case n.CanInt():
+		return float64(n.Int()), nil
+	case n.CanUint():
+		return float64(n.Uint()), nil
+	case n.CanFloat():
+		// A range check does not catch these: NaN <= 0 is false.
+		if f := n.Float(); !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, nil
+		}
+		return 0, fmt.Errorf("%s %v is not a finite number", name, v)
+	}
+	return 0, fmt.Errorf("%s %v is not a number", name, v)
+}
+
+// intValue reads v as a whole number that is not negative.
+func intValue(v any, name string) (int, error) {
+	f, err := numberValue(v, name)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
+		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", name, v)
+	}
+	return int(f), nil
+}
+
+// floatValue reads v as a number of 0 or more that need not be whole.
+func floatValue(v any, name string) (float64, error) {
+	f, err := numberValue(v, name)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 {
+		return 0, fmt.Errorf("%s %v is not a number of 0 or more", name, v)
+	}
+	return f, nil
+}
+
+// intParam reads an optional whole-number param that must not be
+// negative. A missing key is 0, which most such params read as unset.
+func intParam(params map[string]any, key string) (int, error) {
+	v, ok := params[key]
+	if !ok {
+		return 0, nil
+	}
+	return intValue(v, key)
+}
+
+// floatParam reads an optional param that is a finite number of 0 or
+// more and need not be whole. A missing key is 0.
+func floatParam(params map[string]any, key string) (float64, error) {
+	v, ok := params[key]
+	if !ok {
+		return 0, nil
+	}
+	return floatValue(v, key)
+}
+
+// secondsParam reads an optional param that is a number of seconds, whole
+// or not, as a duration. A missing key is 0, and so is a 0; a positive
+// time always gives a positive duration.
+func secondsParam(params map[string]any, key string) (time.Duration, error) {
+	secs, err := floatParam(params, key)
+	if err != nil {
+		return 0, err
+	}
+	// float64(math.MaxInt64) is 2^63, one more than a duration holds, and
+	// every float64 below it converts exactly.
+	ns := secs * float64(time.Second)
+	if ns >= float64(math.MaxInt64) {
+		return 0, fmt.Errorf("%s %v is too long", key, secs)
+	}
+	if secs > 0 && ns < 1 {
+		return 0, fmt.Errorf("%s %v is shorter than a nanosecond", key, secs)
+	}
+	return time.Duration(ns), nil
 }

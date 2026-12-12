@@ -6,9 +6,12 @@ package processors
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/MediaMolder/MediaMolder/av"
 )
@@ -90,6 +93,119 @@ func TestVidiAnalyzer_Init_ValidParams(t *testing.T) {
 	}
 	if p.task != "grounding" {
 		t.Errorf("task = %q, want grounding", p.task)
+	}
+}
+
+// A Go caller may give process_every as an int, where JSON gives a float64.
+func TestVidiAnalyzer_Init_ProcessEvery(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want uint64
+	}{
+		{nil, 1}, {0.0, 1}, {0, 1}, {1.0, 1}, {3.0, 3}, {3, 3}, {int64(3), 3}, {uint8(3), 3},
+	} {
+		p := &VidiAnalyzer{}
+		params := map[string]any{"service_url": "http://localhost:8000"}
+		if c.v != nil {
+			params["process_every"] = c.v
+		}
+		if err := p.Init(params); err != nil {
+			t.Fatalf("process_every %T %v: %v", c.v, c.v, err)
+		}
+		if p.processEvery != c.want {
+			t.Errorf("process_every %T %v: every %d, want %d", c.v, c.v, p.processEvery, c.want)
+		}
+	}
+	for _, v := range []any{-3.0, -3, 2.5, 0.5, 1e12, "3", true} {
+		p := &VidiAnalyzer{}
+		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "process_every": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: process_every ") {
+			t.Errorf("process_every %T %v: error = %v, want one naming process_every", v, v, err)
+		}
+	}
+}
+
+// The other whole-number params take a Go int as well, and refuse what
+// is not a whole number in range.
+func TestVidiAnalyzer_Init_IntParams(t *testing.T) {
+	get := map[string]func(*VidiAnalyzer) int64{
+		"buffer_frames": func(p *VidiAnalyzer) int64 { return int64(p.bufferFrames) },
+		"jpeg_quality":  func(p *VidiAnalyzer) int64 { return int64(p.jpegQuality) },
+		"time_base_num": func(p *VidiAnalyzer) int64 { return p.timeBaseNum },
+		"time_base_den": func(p *VidiAnalyzer) int64 { return p.timeBaseDen },
+	}
+	def := map[string]int64{"buffer_frames": 8, "jpeg_quality": 75, "time_base_num": 1, "time_base_den": 1_000_000}
+	for key, field := range get {
+		for _, c := range []struct {
+			v    any
+			want int64
+		}{
+			{nil, def[key]}, {0.0, def[key]}, {0, def[key]},
+			{1.0, 1}, {1, 1}, {90.0, 90}, {90, 90}, {int64(90), 90}, {uint8(90), 90}, {100, 100},
+		} {
+			p := &VidiAnalyzer{}
+			params := map[string]any{"service_url": "http://localhost:8000"}
+			if c.v != nil {
+				params[key] = c.v
+			}
+			if err := p.Init(params); err != nil {
+				t.Fatalf("%s %T %v: %v", key, c.v, c.v, err)
+			}
+			if got := field(p); got != c.want {
+				t.Errorf("%s %T %v: got %d, want %d", key, c.v, c.v, got, c.want)
+			}
+		}
+		for _, v := range []any{-4.0, -4, 2.5, 1e12, "4", true} {
+			p := &VidiAnalyzer{}
+			err := p.Init(map[string]any{"service_url": "http://localhost:8000", key: v})
+			if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: "+key+" ") {
+				t.Errorf("%s %T %v: error = %v, want one naming %s", key, v, v, err, key)
+			}
+		}
+	}
+	// A time base as large as FFmpeg's int allows.
+	p := &VidiAnalyzer{}
+	if err := p.Init(map[string]any{"service_url": "http://localhost:8000", "time_base_den": 1_000_000_000}); err != nil || p.timeBaseDen != 1_000_000_000 {
+		t.Errorf("time_base_den 1e9: got %d, err %v", p.timeBaseDen, err)
+	}
+	for _, v := range []any{101.0, 101, 1000} {
+		p := &VidiAnalyzer{}
+		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "jpeg_quality": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: jpeg_quality ") {
+			t.Errorf("jpeg_quality %T %v: error = %v, want one naming jpeg_quality", v, v, err)
+		}
+	}
+}
+
+// timeout_s is a number of seconds that need not be whole, and a Go
+// caller may give it as an int.
+func TestVidiAnalyzer_Init_Timeout(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want time.Duration
+	}{
+		{nil, 30 * time.Second}, {0.0, 30 * time.Second}, {0, 30 * time.Second},
+		{60.0, time.Minute}, {60, time.Minute}, {int64(60), time.Minute}, {uint8(60), time.Minute},
+		{0.5, 500 * time.Millisecond}, {float32(2.5), 2500 * time.Millisecond},
+	} {
+		p := &VidiAnalyzer{}
+		params := map[string]any{"service_url": "http://localhost:8000"}
+		if c.v != nil {
+			params["timeout_s"] = c.v
+		}
+		if err := p.Init(params); err != nil {
+			t.Fatalf("timeout_s %T %v: %v", c.v, c.v, err)
+		}
+		if p.timeout != c.want || p.client.Timeout != c.want {
+			t.Errorf("timeout_s %T %v: timeout %v, client %v, want %v", c.v, c.v, p.timeout, p.client.Timeout, c.want)
+		}
+	}
+	for _, v := range []any{-1.0, -1, math.NaN(), math.Inf(1), 1e12, "60", true} {
+		p := &VidiAnalyzer{}
+		err := p.Init(map[string]any{"service_url": "http://localhost:8000", "timeout_s": v})
+		if err == nil || !strings.HasPrefix(err.Error(), "vidi_analyzer: timeout_s ") {
+			t.Errorf("timeout_s %T %v: error = %v, want one naming timeout_s", v, v, err)
+		}
 	}
 }
 

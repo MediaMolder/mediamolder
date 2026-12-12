@@ -116,33 +116,37 @@ func (p *VidiAnalyzer) Init(params map[string]any) error {
 		p.task = t
 	}
 
-	p.bufferFrames = 8
-	if n, ok := params["buffer_frames"].(float64); ok && n >= 1 {
-		p.bufferFrames = int(n)
+	// A whole-number param left at 0 or unset takes its default.
+	var err error
+	whole := func(key string, def int) int {
+		v, e := intParam(params, key)
+		if e != nil && err == nil {
+			err = fmt.Errorf("vidi_analyzer: %w", e)
+		}
+		if v > 0 {
+			return v
+		}
+		return def
 	}
-
-	p.processEvery = 1
-	if n, ok := params["process_every"].(float64); ok && n >= 1 {
-		p.processEvery = uint64(n)
+	p.bufferFrames = whole("buffer_frames", 8)
+	p.processEvery = uint64(whole("process_every", 1))
+	p.jpegQuality = whole("jpeg_quality", 75)
+	p.timeBaseNum = int64(whole("time_base_num", 1))
+	p.timeBaseDen = int64(whole("time_base_den", 1_000_000)) // microsecond PTS by default
+	if err != nil {
+		return err
 	}
-
-	p.jpegQuality = 75
-	if q, ok := params["jpeg_quality"].(float64); ok && q >= 1 && q <= 100 {
-		p.jpegQuality = int(q)
+	if p.jpegQuality > 100 {
+		return fmt.Errorf("vidi_analyzer: jpeg_quality %d is outside 1–100", p.jpegQuality)
 	}
 
 	p.timeout = 30 * time.Second
-	if s, ok := params["timeout_s"].(float64); ok && s > 0 {
-		p.timeout = time.Duration(s * float64(time.Second))
+	timeout, err := secondsParam(params, "timeout_s")
+	if err != nil {
+		return fmt.Errorf("vidi_analyzer: %w", err)
 	}
-
-	p.timeBaseNum = 1
-	if n, ok := params["time_base_num"].(float64); ok && n > 0 {
-		p.timeBaseNum = int64(n)
-	}
-	p.timeBaseDen = 1_000_000 // microsecond PTS by default
-	if d, ok := params["time_base_den"].(float64); ok && d > 0 {
-		p.timeBaseDen = int64(d)
+	if timeout > 0 {
+		p.timeout = timeout
 	}
 
 	p.client = &http.Client{Timeout: p.timeout}

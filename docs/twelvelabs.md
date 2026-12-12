@@ -247,6 +247,11 @@ to those listed below:
 | `poll_max_interval_s` | float | `30` | Backoff ceiling. |
 | `request_timeout_s` | float | *(unbounded)* | Per-request HTTP timeout. |
 
+A number param left at `0` or unset takes its default; `temperature` is
+the exception, where `0` is a value. A number that is negative or not a
+number, a fraction where the type is int, or a `max_concurrent` above 64
+fails Init with an error naming the param.
+
 ### `twelvelabs_indexer`
 
 Uploads each completed segment / file into a TwelveLabs index and emits
@@ -257,7 +262,7 @@ the metadata bus.
 |---|---|---|---|
 | `index_id` | string | **required** | Pre-existing TwelveLabs index. |
 | `wait_for_ready` | bool | `true` | Block until task reaches `ready`. |
-| `max_concurrent` | int | `2` | In-flight uploads per graph. |
+| `max_concurrent` | int | `2` | In-flight uploads per graph, 1 to 64. |
 
 ### `twelvelabs_analyzer`
 
@@ -269,7 +274,7 @@ Runs a Pegasus analyze call on each completed segment.
 | `prompt` | string | `"Describe what happens in this video."` | Pegasus prompt. |
 | `temperature` | float | `0.2` | Pegasus sampling temperature. |
 | `segments` | bool | `false` | Request structured timestamped chapters. |
-| `max_concurrent` | int | `2` | In-flight analyze calls. |
+| `max_concurrent` | int | `2` | In-flight analyze calls, 1 to 64. |
 
 Emits `{event: "analyzed", text, chapters: [...], task_id, video_id, …}`.
 
@@ -302,7 +307,7 @@ Generates a Marengo video embedding per segment.
 | `window_s` | float | `6` | Window length when `scopes` includes `video`. |
 | `out_dir` | string | *(unset)* | If set, write one file per input clip. |
 | `out_format` | string | `"json"` | `json` or `jsonl`. |
-| `max_concurrent` | int | `2` | In-flight embed calls. |
+| `max_concurrent` | int | `2` | In-flight embed calls, 1 to 64. |
 
 Emits `{event: "embedded", dim, count, embeddings|out_file, task_id, …}`.
 When `out_dir` is set, vectors are written to disk and stripped from the
