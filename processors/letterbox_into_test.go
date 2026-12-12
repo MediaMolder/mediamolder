@@ -201,9 +201,20 @@ func TestLetterboxTensorInto_ReusedTensor(t *testing.T) {
 }
 
 // The steady-state path a detector uses must not allocate.
+//
+// Built with -asan the count is four. Fitting the picture calls
+// math.Round twice, and Round converts its argument through
+// unsafe.Pointer. The sanitizer treats that conversion as escaping, so
+// each call puts two values on the heap (golang.org/issue/70079). The
+// ordinary build allocates nothing. Four is the bound a per-pixel
+// allocation would exceed.
 func TestLetterboxTensorInto_NoAllocs(t *testing.T) {
 	const tw, th = 320, 184
 	dst := make([]float32, 3*tw*th)
+	limit := 0.0
+	if asanOn {
+		limit = 4
+	}
 	for _, s := range [][2]int{{320, 180}, {240, 135}, {480, 270}} {
 		for kind, img := range lbSources(s[0], s[1], 1) {
 			if kind != "rgb" && kind != "rgba" {
@@ -211,8 +222,8 @@ func TestLetterboxTensorInto_NoAllocs(t *testing.T) {
 			}
 			for name, mode := range lbModes {
 				n := testing.AllocsPerRun(5, func() { letterboxTensorInto(dst, img, tw, th, 114, mode) })
-				if n != 0 {
-					t.Errorf("%d×%d %s %s: %v allocations a call, want 0", s[0], s[1], kind, name, n)
+				if n > limit {
+					t.Errorf("%d×%d %s %s: %v allocations a call, want at most %v", s[0], s[1], kind, name, n, limit)
 				}
 			}
 		}
