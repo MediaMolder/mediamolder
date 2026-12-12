@@ -39,6 +39,15 @@ mm_x264_cost mm_x264_frame_cost(const uint8_t *f0, const uint8_t *r0,
                                 int padv, int32_t *intra_cost, int do_intra,
                                 int16_t *mv, int32_t *mv_cost);
 
+/* mm_x264_lowres is fillLowres: the active rows of the four lowres planes
+ * of a src_w by src_h luma plane, sixteen pixels at a time. Each d points
+ * at its plane's pixel (0, 0), with rows dst_stride apart. It returns the
+ * sum of the pixels of the first plane. This one is not x264's code: its
+ * lowres assembly wants aligned, padded planes, which these are not. */
+uint64_t mm_x264_lowres(const uint8_t *src, int src_stride, int src_w,
+                        int src_h, uint8_t *d0, uint8_t *dh, uint8_t *dv,
+                        uint8_t *dc, int dst_stride);
+
 /* mm_x264_ac_energy is LowresFrameACEnergy. */
 int64_t mm_x264_ac_energy(const uint8_t *f0, int stride, int mbw, int mbh,
                           int padh, int padv);

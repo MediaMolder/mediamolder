@@ -562,23 +562,44 @@ As in x264, each block's motion search starts from the best of the median of
 its neighbours' vectors, each neighbour's own vector and the zero vector, so
 one wrong vector does not spread across the frame.
 
-**Speed.** Most of the time goes to the SATD, the transformed difference of
-two 8×8 blocks that every prediction and every motion-search position is
-scored with. It is computed four 4×4 blocks at a time, one in each 16-bit
-quarter of a 64-bit integer, as x264's C reference does two at a time; the
-half-size picture is filtered eight pixels to an integer the same way. Both
-are plain Go, so they run alike on amd64 and arm64, and both give the numbers
-the one-pixel-at-a-time code gave: the tests hold them to it, because every
-rule below is set on those numbers. On an Apple M1 Pro a 1080p frame costs
-12 to 14 ms of CPU time, decoding aside, where it cost 31 to 33 ms; amd64 has
-not been measured.
+**Speed.** A frame goes through four stages, and each is held to the
+numbers the one-pixel-at-a-time code gave, because every rule below is set
+on those numbers:
+
+| Stage, one 1080p frame | Default build | `with_x264asm` |
+|---|---|---|
+| Convert to BGR (libswscale) | 0.5 ms | 0.5 ms |
+| Luma, thumbnail and chroma means | 0.5 ms | 0.5 ms |
+| Half-size picture | 1.0 ms | 0.3 ms |
+| Frame costs (intra and motion search) | 9 to 10 ms | 2.1 ms |
+| Total | about 11 ms | about 3.4 ms |
+
+CPU time on one core of an Apple M1 Pro, decoding aside; amd64 has not been
+measured. The two middle stages were 4.2 ms before they were reworked, and
+a run over 28 clips, decoding included, then took 16% less CPU time in the
+default build and 32% less with the tag, with the same events and cost
+matrix to the byte.
+
+- **Luma and thumbnail.** `av.BGR24LumaGrid` reads the BGR picture once,
+  sixteen pixels at a time (NEON on arm64, SSSE3 on x86-64 when the CPU has
+  it, plain C otherwise), and gives the luma plane and the sums the
+  thumbnail and chroma means are made from. It was 2.6 ms in Go.
+- **Half-size picture.** In the default build it is filtered eight pixels
+  to a 64-bit integer, in plain Go, so it runs alike on amd64 and arm64. It
+  was 1.6 ms.
+- **Frame costs.** Most of the time goes to the SATD, the transformed
+  difference of two 8×8 blocks that every prediction and every
+  motion-search position is scored with. The default build computes it four
+  4×4 blocks at a time, one in each 16-bit quarter of a 64-bit integer, as
+  x264's C reference does two at a time.
 
 **x264's assembly (`with_x264asm`).** A build with the `with_x264asm` tag
 runs the same search in C on x264's own kernels (the SATD, the DC, horizontal,
 vertical and planar predictions, and the block copy), each in the assembly
-x264 has for the CPU. A 1080p frame then costs about 6.5 ms of CPU on the same
-machine, and the events and the cost matrix are the same as the Go engine's,
-which the tests check block by block. The Go engine stays the default.
+x264 has for the CPU, and filters the half-size picture in C, sixteen pixels
+at a time. The events and the cost matrix are the same as the default
+build's, which the tests check block by block and plane by plane. The Go
+engine stays the default.
 
 The kernels are internal to x264, not part of its public interface, so the tag
 needs a built x264 source tree beside the repository (`../x264`, holding

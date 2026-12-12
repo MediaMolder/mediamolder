@@ -257,6 +257,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`scene_change_mc`: faster luma, thumbnail and half-size picture.**
+  The two stages ahead of the frame costs took 4.2 ms of a 1080p frame and
+  now take 1.5 ms, or 0.8 ms in a `with_x264asm` build (Apple M1 Pro, one
+  core; amd64 not measured). The luma plane, thumbnail and chroma means
+  come from `av.BGR24LumaGrid` (2.6 ms to 0.5 ms). The half-size picture
+  keeps its row of vertical averages in a register instead of a buffer
+  (1.6 ms to 1.0 ms), and with the `with_x264asm` tag it is filtered in C
+  sixteen pixels at a time (0.3 ms). A whole frame, decoding aside, is now
+  about 11 ms in the default build and 3.4 ms with the tag, where it was
+  14 ms and 6.7 ms. Events and the cost matrix are unchanged, to the byte,
+  on 28 clips in both builds; over those clips the CPU time, decoding
+  included, fell 16% in the default build and 32% with the tag. See
+  [docs/scene-detection.md](docs/scene-detection.md#how-it-works).
 - **`yolo`: the letterbox writes straight into the model's input.**
   `Process`, `DetectImage` and `DetectRGB` resize the picture into the
   session's input tensor in one pass. Before, each call drew the picture

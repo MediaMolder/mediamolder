@@ -127,6 +127,72 @@ func TestX264EngineOtherSizeReference(t *testing.T) {
 	}
 }
 
+// The C fill of the lowres planes must write what the Go one writes, and
+// return the same sum: widths with every length of tail after the
+// sixteen-at-a-time loop, odd and even heights, and a stride wider than
+// the picture.
+func TestX264LowresMatchesGo(t *testing.T) {
+	rng := rand.New(rand.NewSource(8))
+	sizes := [][2]int{{1920, 1080}, {1919, 1079}, {1280, 720}, {322, 194}}
+	for w := 2; w <= 140; w++ {
+		sizes = append(sizes, [2]int{w, 2 + w%9})
+	}
+	for _, size := range sizes {
+		w, h := size[0], size[1]
+		stride := w + rng.Intn(4)
+		src := make([]byte, h*stride)
+		for i := range src {
+			switch rng.Intn(4) {
+			case 0:
+				src[i] = 0
+			case 1:
+				src[i] = 255
+			default:
+				src[i] = byte(rng.Intn(256))
+			}
+		}
+		newFrame := func() *LowresFrame {
+			f, err := NewLowresFrame(w/2, h/2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Stride = w/2 + 2*LowresPadH
+			for p := range f.planeBuf {
+				f.planeBuf[p] = make([]byte, f.Stride*(h/2+2*LowresPadV))
+				for i := range f.planeBuf[p] {
+					f.planeBuf[p][i] = 0xA5 // the padding must be left alone
+				}
+			}
+			return f
+		}
+		c, g := newFrame(), newFrame()
+		cSum, gSum := fillLowres(c, src, w, h, stride), fillLowresGo(g, src, w, h, stride)
+		if cSum != gSum {
+			t.Errorf("%dx%d stride %d: sum %d, Go %d", w, h, stride, cSum, gSum)
+		}
+		for p := range c.planeBuf {
+			if !slices.Equal(c.planeBuf[p], g.planeBuf[p]) {
+				t.Errorf("%dx%d stride %d: plane %d differs from the Go fill", w, h, stride, p)
+			}
+		}
+	}
+}
+
+func BenchmarkFillLowresEngines(b *testing.B) {
+	const w, h = 1920, 1080
+	src := goldenLuma(w, h, w, 0, 0, 1)
+	f, _ := InitLowres(src, w, h, w)
+	for name, fill := range map[string]func(f *LowresFrame, src []byte, srcW, srcH, srcStride int) uint64{
+		"x264": fillLowres, "go": fillLowresGo,
+	} {
+		b.Run(name, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				fill(f, src, w, h, w)
+			}
+		})
+	}
+}
+
 func BenchmarkFrameCostEngines(b *testing.B) {
 	const w, h = 1920, 1080
 	curLuma := goldenLuma(w, h, w, 0, 0, 1)

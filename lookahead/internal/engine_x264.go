@@ -65,8 +65,12 @@ func lowresFrameCostDir(fenc, ref *LowresFrame, lag int, rev bool) (pCost, iCost
 	return int32(c.p), int32(c.i)
 }
 
+// fillLowres is fillLowresGo in C, sixteen pixels at a time.
 func fillLowres(f *LowresFrame, src []byte, srcW, srcH, srcStride int) uint64 {
-	return fillLowresGo(f, src, srcW, srcH, srcStride)
+	off := f.planeOffset(0, 0)
+	return uint64(C.mm_x264_lowres(bytePtr(src), C.int(srcStride), C.int(srcW), C.int(srcH),
+		bytePtr(f.planeBuf[0][off:]), bytePtr(f.planeBuf[1][off:]),
+		bytePtr(f.planeBuf[2][off:]), bytePtr(f.planeBuf[3][off:]), C.int(f.Stride)))
 }
 
 // LowresFrameACEnergy returns the frame's psy AC energy: the sum over
