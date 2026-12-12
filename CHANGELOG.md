@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.BGR24LumaGrid`.** One pass over a packed BGR24 picture gives its
+  luma plane and the sums of B, G and R over each cell of a grid, sixteen
+  pixels at a time: NEON on arm64, SSSE3 on x86-64 when the CPU has it,
+  plain C otherwise, with the same whole numbers on each. See
+  [docs/go-media-api.md](docs/go-media-api.md#luma-and-grid-sums-of-a-bgr-picture).
 - **`scene_change_mc` on x264's assembly: the `with_x264asm` build tag.**
   With the tag the detector's frame costs are computed in C on x264's own
   kernels, in the assembly x264 has for the CPU. A 1080p frame costs about

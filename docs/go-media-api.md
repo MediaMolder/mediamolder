@@ -284,6 +284,34 @@ for i := 0; i < frame.NumPlanes(); i++ {
 - The slice aliases the frame. It is invalid after the frame is closed or
   unreferenced, so copy what you keep.
 
+### Luma and grid sums of a BGR picture
+
+`av.BGR24LumaGrid` reads a packed BGR24 picture, such as `ToBGR24Into`
+returns, once, and gives its 8-bit luma plane and the sums of B, G and R
+over each cell of a grid laid over it. A mean colour per cell, a thumbnail,
+or the picture's mean chroma all follow from the sums.
+
+```go
+bgr, err := frame.ToBGR24Into(buf)
+if err != nil {
+    return err
+}
+w, h := frame.Width(), frame.Height()
+luma := make([]byte, w*h)
+sums := make([]uint64, 32*18*3) // B, G, R for each of 32×18 cells
+if err := av.BGR24LumaGrid(luma, bgr, w, h, 32, 18, sums); err != nil {
+    return err
+}
+```
+
+- Luma is `(77 R + 150 G + 29 B + 128) >> 8`, the full-range BT.601
+  weights, one byte a pixel with no row padding.
+- Cell `(cx, cy)` covers columns `cx*w/32` up to `(cx+1)*w/32` and the rows
+  `y` with `y*18/h == cy`; its three sums are at `sums[(cy*32+cx)*3:]`.
+- It takes sixteen pixels at a time (NEON on arm64, SSSE3 on x86-64 when
+  the CPU has it) and gives the same whole numbers on every CPU: about
+  0.45 ms for a 1080p picture on an Apple M1 Pro.
+
 ## Scale and convert
 
 `av.Scaler` resizes a frame, converts its pixel format, or both, with
