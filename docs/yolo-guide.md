@@ -237,6 +237,18 @@ This processor leaves `track_id` at 0.
 
 The alias uses black bars and nearest-neighbour sampling, the same path as before. `pad_value: 0` on `yolo` still bilinear-samples. To match the alias tensor, set both `pad_value: 0` and `resize: nearest`.
 
+The picture is resized straight into the model's input tensor: no intermediate picture or tensor is made, and the letterbox itself allocates nothing unless the fitted picture is more than 2048 pixels wide, when it allocates one table of column positions. Packed RGB (`DetectRGB`) and `*image.RGBA` (`Process`, `DetectImage`) are read directly from their pixel memory; any other `image.Image` goes through its `At` method and is slower. A picture that needs no scaling, such as 1280×720 into 1280×736, is copied without resampling.
+
+| Letterbox to 1280×736, bilinear, packed RGB | Time | Allocations |
+|---|---|---|
+| 1280×720 (not resized) | about 1.0 ms | 0 |
+| 960×540 or 1920×1080 | about 5.6 ms | 0 |
+| Any of these before this change | about 58 ms | 3.7 million, 30 MB |
+
+Measured on an Apple M1 Pro, one core, with `go test -bench=BenchmarkLetterbox -benchmem ./processors`. amd64 was only run under emulation.
+
+The tensor is bit-for-bit what the earlier canvas-then-convert code produced on arm64 and on amd64, so detections do not move. One detail of that: a bilinear sample can land exactly half way between byte values 127 and 128, and the last bit of the arithmetic then decides. The earlier code left that to the compiler, which on arm64 fused some multiplies into the adds after them and on amd64 fused none, so the two have always differed at such a sample. The letterbox now states the arm64 choice explicitly (`math.FMA`) and rounds every product elsewhere, and the tests hold it to tensors taken from the earlier code on pictures built to contain tens of thousands of these samples. On a build where the earlier code was fused some other way (`GOAMD64=v3`, or another CPU family with fused multiply-add) such a sample can now differ by one byte step.
+
 Boxes are mapped back to the original frame with the float letterbox offset. That offset and the integer pad used to place the image can differ by half a pixel on an odd bar. The reverse mapping stays on the float offset so existing boxes do not move.
 
 ## Empty frames and skipped frames
@@ -348,7 +360,7 @@ dets, err = yolo.DetectRGB(rgb, width, height) // len(rgb) == width*height*3
 - `DetectImage` runs the same letterbox, inference, and decode as `Process`, so an image and the frame it was converted from give the same detections.
 - Boxes are in the image's own pixels, measured from its top-left corner.
 - The result is an empty, non-nil slice when nothing is found.
-- `DetectRGB` reads the caller's buffer in place, with no copy into an image first, and gives the detections `DetectImage` gives for the same pixels. The buffer must hold exactly `width*height*3` bytes. It is not kept after the call.
+- `DetectRGB` reads the caller's buffer in place and resizes it straight into the model's input, with no picture or tensor made on the way, and gives the detections `DetectImage` gives for the same pixels. A call allocates only the detections it returns. The buffer must hold exactly `width*height*3` bytes. It is not kept after the call.
 - Both return an error before `Init`, after `Close`, and on the `yolo_v8` alias, which has no image path.
 - Neither is safe for concurrent use. Serialize calls on one detector.
 - `InputSize`, `InputWidth` and `InputHeight` are read from the model file at `Init` and are `0` before that. `InputSize` is the longer of the two sides: 1280 for a model 1280 wide and 736 high.

@@ -448,23 +448,24 @@ func (p *YOLODetector) Process(frame *av.Frame, ctx ProcessorContext) (*av.Frame
 		return frame, nil, nil
 	}
 
-	var tensor []float32
+	var dets []Detection
 	if p.legacyV8 {
-		t, err := FrameToFloat32Tensor(frame, p.inputSize)
+		tensor, err := FrameToFloat32Tensor(frame, p.inputSize)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: preprocess: %w", p.name, err)
 		}
-		tensor = t
+		if dets, err = p.infer(tensor, frame.Width(), frame.Height()); err != nil {
+			return nil, nil, err
+		}
 	} else {
 		img, err := FrameToRGBA(frame)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: preprocess: %w", p.name, err)
 		}
-		tensor = p.letterbox(img)
-	}
-	dets, err := p.infer(tensor, frame.Width(), frame.Height())
-	if err != nil {
-		return nil, nil, err
+		src, _ := lbPixelsOf(img)
+		if dets, err = p.detectPixels(src); err != nil {
+			return nil, nil, err
+		}
 	}
 	return frame, yoloResultMetadata(p.legacyV8, dets), nil
 }
@@ -480,11 +481,8 @@ func (p *YOLODetector) DetectImage(img image.Image) ([]Detection, error) {
 	if name == "" {
 		name = "yolo"
 	}
-	if p.legacyV8 {
-		return nil, fmt.Errorf("%s: DetectImage is not available on the yolo_v8 alias; use yolo", name)
-	}
-	if p.session == nil {
-		return nil, fmt.Errorf("%s: DetectImage called before Init or after Close", name)
+	if err := p.imageReady(name); err != nil {
+		return nil, err
 	}
 	if img == nil {
 		return nil, fmt.Errorf("%s: nil image", name)
@@ -493,7 +491,16 @@ func (p *YOLODetector) DetectImage(img image.Image) ([]Detection, error) {
 	if b.Dx() <= 0 || b.Dy() <= 0 {
 		return nil, fmt.Errorf("%s: invalid image dimensions %d×%d", name, b.Dx(), b.Dy())
 	}
-	dets, err := p.infer(p.letterbox(img), b.Dx(), b.Dy())
+	var dets []Detection
+	var err error
+	if src, ok := lbPixelsOf(img); ok {
+		dets, err = p.detectPixels(src)
+	} else if in, e := p.input(); e != nil {
+		err = e
+	} else {
+		letterboxTensorInto(in, img, p.inputW, p.inputH, p.pad, p.resizeMode())
+		dets, err = p.run(b.Dx(), b.Dy())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -503,10 +510,25 @@ func (p *YOLODetector) DetectImage(img image.Image) ([]Detection, error) {
 	return dets, nil
 }
 
+// imageReady reports why the image entry points cannot run, in
+// DetectImage's words for DetectRGB too, which has always answered with
+// them.
+func (p *YOLODetector) imageReady(name string) error {
+	if p.legacyV8 {
+		return fmt.Errorf("%s: DetectImage is not available on the yolo_v8 alias; use yolo", name)
+	}
+	if p.session == nil {
+		return fmt.Errorf("%s: DetectImage called before Init or after Close", name)
+	}
+	return nil
+}
+
 // DetectRGB is DetectImage for a picture held as packed 8-bit RGB: three
 // bytes a pixel, rows from the top, no padding between rows, so rgb holds
 // exactly width*height*3 bytes. It gives the detections DetectImage gives
-// for the same pixels. rgb is read during the call and not kept.
+// for the same pixels. rgb is read during the call and not kept: the
+// pixels are resized straight into the model's input, with no picture or
+// tensor made on the way.
 func (p *YOLODetector) DetectRGB(rgb []byte, width, height int) ([]Detection, error) {
 	name := p.name
 	if name == "" {
@@ -520,7 +542,17 @@ func (p *YOLODetector) DetectRGB(rgb []byte, width, height int) ([]Detection, er
 	if want := int64(width) * int64(height) * 3; int64(len(rgb)) != want {
 		return nil, fmt.Errorf("%s: %d bytes of RGB for %d×%d, want %d", name, len(rgb), width, height, want)
 	}
-	return p.DetectImage(rgbImage{pix: rgb, w: width, h: height})
+	if err := p.imageReady(name); err != nil {
+		return nil, err
+	}
+	dets, err := p.detectPixels(lbPixels{pix: rgb, stride: width * 3, bpp: 3, w: width, h: height})
+	if err != nil {
+		return nil, err
+	}
+	if dets == nil {
+		dets = []Detection{}
+	}
+	return dets, nil
 }
 
 // InputSize is the longer side of the model's input, read from the file
@@ -542,22 +574,48 @@ func (p *YOLODetector) InputHeight() int {
 	return p.inputH
 }
 
-func (p *YOLODetector) letterbox(img image.Image) []float32 {
-	mode := ResizeNearest
+func (p *YOLODetector) resizeMode() ResizeMode {
 	if p.bilinear {
-		mode = ResizeBilinear
+		return ResizeBilinear
 	}
-	return LetterboxTensorRect(img, p.inputW, p.inputH, p.pad, mode)
+	return ResizeNearest
 }
 
-// infer reuses the session's bound input and output tensors, so it is not
-// safe to call concurrently on one detector.
+// input is the session's bound input tensor, which the image paths fill
+// in place.
+func (p *YOLODetector) input() ([]float32, error) {
+	in := p.inputTensor.GetData()
+	if want := 3 * p.inputW * p.inputH; len(in) != want {
+		return nil, fmt.Errorf("%s: input tensor holds %d values, want %d", p.name, len(in), want)
+	}
+	return in, nil
+}
+
+// detectPixels letterboxes src into the input tensor and runs the model.
+func (p *YOLODetector) detectPixels(src lbPixels) ([]Detection, error) {
+	in, err := p.input()
+	if err != nil {
+		return nil, err
+	}
+	letterboxPixelsInto(in, src, p.inputW, p.inputH, p.pad, p.resizeMode())
+	return p.run(src.w, src.h)
+}
+
+// infer copies a tensor made elsewhere into the input tensor and runs the
+// model. Only the yolo_v8 alias, whose preprocessing is kept as it was,
+// comes this way.
 func (p *YOLODetector) infer(tensor []float32, origW, origH int) ([]Detection, error) {
 	inSlice := p.inputTensor.GetData()
 	if len(tensor) != len(inSlice) {
 		return nil, fmt.Errorf("%s: preprocess produced %d values, want %d", p.name, len(tensor), len(inSlice))
 	}
 	copy(inSlice, tensor)
+	return p.run(origW, origH)
+}
+
+// run reuses the session's bound input and output tensors, so it is not
+// safe to call concurrently on one detector.
+func (p *YOLODetector) run(origW, origH int) ([]Detection, error) {
 	if err := p.session.Run(); err != nil {
 		return nil, fmt.Errorf("%s: inference: %w", p.name, err)
 	}

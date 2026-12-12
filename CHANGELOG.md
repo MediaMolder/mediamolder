@@ -252,6 +252,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`yolo`: the letterbox writes straight into the model's input.**
+  `Process`, `DetectImage` and `DetectRGB` resize the picture into the
+  session's input tensor in one pass. Before, each call drew the picture
+  on an RGBA canvas one pixel at a time, converted the canvas to a new
+  tensor, and copied that into the session's. For a 1280×736 model and
+  packed RGB, the letterbox of a 1280×720 picture, which is not resized,
+  takes about 1.0 ms where it took 58 ms, and that of a 960×540 or
+  1920×1080 picture about 5.6 ms; it allocates nothing, where it made 3.7
+  million allocations and 30 MB a call (Apple M1 Pro; amd64 was only run
+  under emulation). The tensor is the same to the bit, in both `resize`
+  modes, on arm64 and amd64, so detections do not move: the tests hold
+  the new code to the old, and to tensors taken from the old on pictures
+  full of samples that lie exactly between two bytes. `LetterboxTensor` and `LetterboxTensorRect` use
+  the same code and still return a new tensor. The `yolo_v8` alias keeps
+  its own path. See [docs/yolo-guide.md](docs/yolo-guide.md#letterbox).
 - **`scene_change_mc` takes less than half the CPU time.** A 1080p frame
   costs 12 to 14 ms of CPU, decoding aside, where it cost 31 to 33 ms
   (Apple M1 Pro; amd64 not measured). The block comparison behind every
