@@ -82,13 +82,12 @@ func LetterboxTensor(img image.Image, size int, pad uint8, mode ResizeMode) []fl
 // axes and centred, with bars on whichever axis has room left over. The
 // tensor holds 3*targetH*targetW values, each plane in row order.
 func LetterboxTensorRect(img image.Image, targetW, targetH int, pad uint8, mode ResizeMode) []float32 {
-	var lb *image.RGBA
-	if mode == ResizeBilinear {
-		lb = letterboxBilinear(img, targetW, targetH, pad)
-	} else {
-		lb = letterboxNearest(img, targetW, targetH, pad)
+	if targetW <= 0 || targetH <= 0 {
+		return []float32{}
 	}
-	return rgbaToPlanar(lb)
+	dst := make([]float32, 3*targetW*targetH)
+	letterboxTensorInto(dst, img, targetW, targetH, pad, mode)
+	return dst
 }
 
 // rgbImage reads packed 8-bit RGB, three bytes a pixel and no padding
@@ -145,7 +144,10 @@ type letterboxGeom struct {
 }
 
 func letterboxGeomOf(src image.Image, targetW, targetH int) (letterboxGeom, bool) {
-	srcB := src.Bounds()
+	return letterboxGeomFor(src.Bounds(), targetW, targetH)
+}
+
+func letterboxGeomFor(srcB image.Rectangle, targetW, targetH int) (letterboxGeom, bool) {
 	origW := srcB.Dx()
 	origH := srcB.Dy()
 	if origW == 0 || origH == 0 {
@@ -205,57 +207,6 @@ func letterboxNearest(src image.Image, targetW, targetH int, pad uint8) *image.R
 				G: uint8(gch >> 8),
 				B: uint8(b >> 8),
 				A: uint8(a >> 8),
-			})
-		}
-	}
-	return dst
-}
-
-func letterboxBilinear(src image.Image, targetW, targetH int, pad uint8) *image.RGBA {
-	g, ok := letterboxGeomOf(src, targetW, targetH)
-	if !ok {
-		return newLetterboxCanvas(targetW, targetH, pad)
-	}
-	dst := newLetterboxCanvas(targetW, targetH, pad)
-	scaleX := float64(g.origW) / float64(g.newW)
-	scaleY := float64(g.origH) / float64(g.newH)
-	maxX := float64(g.origW - 1)
-	maxY := float64(g.origH - 1)
-	for dy := 0; dy < g.newH; dy++ {
-		fy := (float64(dy)+0.5)*scaleY - 0.5
-		if fy < 0 {
-			fy = 0
-		} else if fy > maxY {
-			fy = maxY
-		}
-		y0 := int(math.Floor(fy))
-		y1 := y0 + 1
-		if y1 > g.origH-1 {
-			y1 = g.origH - 1
-		}
-		ty := fy - float64(y0)
-		for dx := 0; dx < g.newW; dx++ {
-			fx := (float64(dx)+0.5)*scaleX - 0.5
-			if fx < 0 {
-				fx = 0
-			} else if fx > maxX {
-				fx = maxX
-			}
-			x0 := int(math.Floor(fx))
-			x1 := x0 + 1
-			if x1 > g.origW-1 {
-				x1 = g.origW - 1
-			}
-			tx := fx - float64(x0)
-			c00 := colorRGBA16(src.At(g.srcB.Min.X+x0, g.srcB.Min.Y+y0))
-			c10 := colorRGBA16(src.At(g.srcB.Min.X+x1, g.srcB.Min.Y+y0))
-			c01 := colorRGBA16(src.At(g.srcB.Min.X+x0, g.srcB.Min.Y+y1))
-			c11 := colorRGBA16(src.At(g.srcB.Min.X+x1, g.srcB.Min.Y+y1))
-			dst.SetRGBA(g.offsetX+dx, g.offsetY+dy, color.RGBA{
-				R: bilinearChannel(c00, c10, c01, c11, 0, tx, ty),
-				G: bilinearChannel(c00, c10, c01, c11, 1, tx, ty),
-				B: bilinearChannel(c00, c10, c01, c11, 2, tx, ty),
-				A: bilinearChannel(c00, c10, c01, c11, 3, tx, ty),
 			})
 		}
 	}
