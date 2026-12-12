@@ -262,8 +262,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   1920×1080 picture about 5.6 ms; it allocates nothing, where it made 3.7
   million allocations and 30 MB a call (Apple M1 Pro; amd64 was only run
   under emulation). The tensor is the same to the bit, in both `resize`
-  modes, so detections do not move: the tests hold the new code to the
-  old on arm64 and amd64. `LetterboxTensor` and `LetterboxTensorRect` use
+  modes, on arm64 and amd64, so detections do not move: the tests hold
+  the new code to the old, and to tensors taken from the old on pictures
+  full of samples that lie exactly between two bytes. `LetterboxTensor` and `LetterboxTensorRect` use
   the same code and still return a new tensor. The `yolo_v8` alias keeps
   its own path. See [docs/yolo-guide.md](docs/yolo-guide.md#letterbox).
 - **`scene_change_mc` takes less than half the CPU time.** A 1080p frame

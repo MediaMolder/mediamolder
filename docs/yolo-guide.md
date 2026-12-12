@@ -237,7 +237,7 @@ This processor leaves `track_id` at 0.
 
 The alias uses black bars and nearest-neighbour sampling, the same path as before. `pad_value: 0` on `yolo` still bilinear-samples. To match the alias tensor, set both `pad_value: 0` and `resize: nearest`.
 
-The picture is resized straight into the model's input tensor: no intermediate picture or tensor is made, and the letterbox itself allocates nothing. Packed RGB (`DetectRGB`) and `*image.RGBA` (`Process`, `DetectImage`) are read directly from their pixel memory; any other `image.Image` goes through its `At` method and is slower. A picture that needs no scaling, such as 1280×720 into 1280×736, is copied without resampling.
+The picture is resized straight into the model's input tensor: no intermediate picture or tensor is made, and the letterbox itself allocates nothing unless the fitted picture is more than 2048 pixels wide, when it allocates one table of column positions. Packed RGB (`DetectRGB`) and `*image.RGBA` (`Process`, `DetectImage`) are read directly from their pixel memory; any other `image.Image` goes through its `At` method and is slower. A picture that needs no scaling, such as 1280×720 into 1280×736, is copied without resampling.
 
 | Letterbox to 1280×736, bilinear, packed RGB | Time | Allocations |
 |---|---|---|
@@ -247,7 +247,7 @@ The picture is resized straight into the model's input tensor: no intermediate p
 
 Measured on an Apple M1 Pro, one core, with `go test -bench=BenchmarkLetterbox -benchmem ./processors`. amd64 was only run under emulation.
 
-The tensor is bit-for-bit what the earlier canvas-then-convert code produced, and the tests compare the two on arm64 and amd64. One detail of that: a bilinear sample can land exactly half way between two byte values, and which way it rounds depends on whether the CPU's fused multiply-add is used in the weighted sum. amd64 builds do not use it; arm64 builds do, and the code is written so that they keep using it for the same product as before.
+The tensor is bit-for-bit what the earlier canvas-then-convert code produced on arm64 and on amd64, so detections do not move. One detail of that: a bilinear sample can land exactly half way between byte values 127 and 128, and the last bit of the arithmetic then decides. The earlier code left that to the compiler, which on arm64 fused some multiplies into the adds after them and on amd64 fused none, so the two have always differed at such a sample. The letterbox now states the arm64 choice explicitly (`math.FMA`) and rounds every product elsewhere, and the tests hold it to tensors taken from the earlier code on pictures built to contain tens of thousands of these samples. On a build where the earlier code was fused some other way (`GOAMD64=v3`, or another CPU family with fused multiply-add) such a sample can now differ by one byte step.
 
 Boxes are mapped back to the original frame with the float letterbox offset. That offset and the integer pad used to place the image can differ by half a pixel on an odd bar. The reverse mapping stays on the float offset so existing boxes do not move.
 

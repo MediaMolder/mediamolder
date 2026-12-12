@@ -209,8 +209,9 @@ type lbCol struct {
 }
 
 // lbBilinearPixels interpolates between four source pixels, as
-// letterboxBilinear does. The arithmetic is that function's, operation
-// for operation, because a float result depends on the order.
+// letterboxBilinear did. The arithmetic is that function's, operation
+// for operation, because a float result depends on the order; lbPos and
+// lbSum hold the two steps where it also depends on the CPU.
 func lbBilinearPixels(dst []float32, src lbPixels, g letterboxGeom, c lbClip, targetW int) {
 	var stack [lbStackCols]lbCol
 	n := c.dx1 - c.dx0
@@ -226,7 +227,7 @@ func lbBilinearPixels(dst []float32, src lbPixels, g letterboxGeom, c lbClip, ta
 	maxY := float64(g.origH - 1)
 	for i := range cols {
 		dx := c.dx0 + i
-		fx := (float64(dx)+0.5)*scaleX - 0.5
+		fx := lbPos(dx, scaleX)
 		if fx < 0 {
 			fx = 0
 		} else if fx > maxX {
@@ -241,7 +242,7 @@ func lbBilinearPixels(dst []float32, src lbPixels, g letterboxGeom, c lbClip, ta
 		cols[i] = lbCol{o0: int32(x0 * src.bpp), o1: int32(x1 * src.bpp), tx: tx, omtx: 1 - tx}
 	}
 	for dy := c.dy0; dy < c.dy1; dy++ {
-		fy := (float64(dy)+0.5)*scaleY - 0.5
+		fy := lbPos(dy, scaleY)
 		if fy < 0 {
 			fy = 0
 		} else if fy > maxY {
@@ -283,27 +284,31 @@ var wideLUT = func() (t [256]float64) {
 	return t
 }()
 
-// lbMix is bilinearChannel for four 8-bit channels, and must give its
-// byte exactly.
+// lbMix is the byte a bilinear sample of four 8-bit channels rounds to.
 //
-// The sum is bilinearChannel's, term for term. Its value can sit exactly
-// half way between two results, and which way it then falls depends on
-// whether a product is rounded before it is added. On amd64 every
-// product is rounded. On arm64 the compiler may fuse a product into the
-// add that follows, and of the first two products it has fused the first
-// in bilinearChannel. The conversion on the second product leaves it that
-// one choice here: Go does not fuse across an explicit conversion.
-//
-// bilinearChannel then rounds with math.Round, clamps to 16 bits and
-// keeps the high byte. Here the weights are never negative and add up to
+// The code this replaced rounded with math.Round, clamped to 16 bits and
+// kept the high byte. Here the weights are never negative and add up to
 // 1 give or take a few parts in 1e16, so v is in [0, 65535.5) and the
 // clamp never acts. For such a v, int(v+0.5) and math.Round(v) have the
 // same high byte: v+0.5 is exact, or is rounded only on crossing a power
 // of two, where it lands on or beside that power and truncates to it
 // either way; and below 0.5, where the two can differ, both give 0.
 func lbMix(w00, w10, w01, w11 float64, c00, c10, c01, c11 uint8) uint8 {
-	v := w00*wideLUT[c00] + float64(w10*wideLUT[c10]) + w01*wideLUT[c01] + w11*wideLUT[c11]
+	v := lbSum(w00, w10, w01, w11, wideLUT[c00], wideLUT[c10], wideLUT[c01], wideLUT[c11])
 	return uint8(int(v+0.5) >> 8)
+}
+
+// lbMix16 is lbMix for 16-bit channels from any color model, which are
+// not held to a range, so it rounds and clamps as the earlier code did.
+func lbMix16(w00, w10, w01, w11 float64, c00, c10, c01, c11 uint32) uint8 {
+	v := lbSum(w00, w10, w01, w11, float64(c00), float64(c10), float64(c01), float64(c11))
+	rounded := int(math.Round(v))
+	if rounded < 0 {
+		rounded = 0
+	} else if rounded > 65535 {
+		rounded = 65535
+	}
+	return uint8(rounded >> 8)
 }
 
 // lbNearestGeneric is lbNearestPixels through the image.Image interface.
@@ -334,7 +339,7 @@ func lbBilinearGeneric(dst []float32, src image.Image, g letterboxGeom, c lbClip
 	maxX := float64(g.origW - 1)
 	maxY := float64(g.origH - 1)
 	for dy := c.dy0; dy < c.dy1; dy++ {
-		fy := (float64(dy)+0.5)*scaleY - 0.5
+		fy := lbPos(dy, scaleY)
 		if fy < 0 {
 			fy = 0
 		} else if fy > maxY {
@@ -348,7 +353,7 @@ func lbBilinearGeneric(dst []float32, src image.Image, g letterboxGeom, c lbClip
 		ty := fy - float64(y0)
 		dr, dg, db := lbRows(dst, g, c, targetW, dy)
 		for i := range dr {
-			fx := (float64(c.dx0+i)+0.5)*scaleX - 0.5
+			fx := lbPos(c.dx0+i, scaleX)
 			if fx < 0 {
 				fx = 0
 			} else if fx > maxX {
@@ -364,9 +369,11 @@ func lbBilinearGeneric(dst []float32, src image.Image, g letterboxGeom, c lbClip
 			c10 := colorRGBA16(src.At(g.srcB.Min.X+x1, g.srcB.Min.Y+y0))
 			c01 := colorRGBA16(src.At(g.srcB.Min.X+x0, g.srcB.Min.Y+y1))
 			c11 := colorRGBA16(src.At(g.srcB.Min.X+x1, g.srcB.Min.Y+y1))
-			dr[i] = unitLUT[bilinearChannel(c00, c10, c01, c11, 0, tx, ty)]
-			dg[i] = unitLUT[bilinearChannel(c00, c10, c01, c11, 1, tx, ty)]
-			db[i] = unitLUT[bilinearChannel(c00, c10, c01, c11, 2, tx, ty)]
+			w00, w10 := (1-tx)*(1-ty), tx*(1-ty)
+			w01, w11 := (1-tx)*ty, tx*ty
+			dr[i] = unitLUT[lbMix16(w00, w10, w01, w11, c00[0], c10[0], c01[0], c11[0])]
+			dg[i] = unitLUT[lbMix16(w00, w10, w01, w11, c00[1], c10[1], c01[1], c11[1])]
+			db[i] = unitLUT[lbMix16(w00, w10, w01, w11, c00[2], c10[2], c01[2], c11[2])]
 		}
 	}
 }

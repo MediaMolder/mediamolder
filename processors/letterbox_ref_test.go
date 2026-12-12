@@ -72,3 +72,16 @@ func letterboxBilinear(src image.Image, targetW, targetH int, pad uint8) *image.
 	}
 	return dst
 }
+
+// bilinearChannel is the mixing step of the earlier code, as it was.
+func bilinearChannel(c00, c10, c01, c11 [4]uint32, ch int, tx, ty float64) uint8 {
+	v := (1-tx)*(1-ty)*float64(c00[ch]) + tx*(1-ty)*float64(c10[ch]) +
+		(1-tx)*ty*float64(c01[ch]) + tx*ty*float64(c11[ch])
+	rounded := int(math.Round(v))
+	if rounded < 0 {
+		rounded = 0
+	} else if rounded > 65535 {
+		rounded = 65535
+	}
+	return uint8(rounded >> 8)
+}
