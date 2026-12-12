@@ -65,6 +65,10 @@ func lowresFrameCostDir(fenc, ref *LowresFrame, lag int, rev bool) (pCost, iCost
 	return int32(c.p), int32(c.i)
 }
 
+func fillLowres(f *LowresFrame, src []byte, srcW, srcH, srcStride int) uint64 {
+	return fillLowresGo(f, src, srcW, srcH, srcStride)
+}
+
 // LowresFrameACEnergy returns the frame's psy AC energy: the sum over
 // interior macroblocks (same crop as the frame cost aggregation) of
 // SATD8x8(block, zero) − SAD(block, zero)>>1. The raw interior-MB sum is
