@@ -39,11 +39,11 @@ func initLowresRef(src []byte, srcW, srcH, srcStride int) (planes [4][]byte, lrW
 	return planes, lrW, lrH
 }
 
-// Every width from 2 to 40 covers each length of the eight-at-a-time loops
-// and their tails, odd and even, and both parities of the height.
+// Every width from 2 to 72 covers each length of the eight-at-a-time loop
+// and its tail, odd and even, and both parities of the height.
 func TestInitLowresMatchesPlain(t *testing.T) {
 	rng := rand.New(rand.NewSource(2))
-	for w := 2; w <= 40; w++ {
+	for w := 2; w <= 72; w++ {
 		for _, h := range []int{2, 3, 8, 9} {
 			stride := w + rng.Intn(3)
 			src := make([]byte, h*stride)
@@ -71,6 +71,50 @@ func TestInitLowresMatchesPlain(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// sumBytes folds its 16-bit sums every 128 words: lengths either side of
+// that, all-255 bytes that fill a sum fastest, and the tail of under eight.
+func TestSumBytes(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	for _, n := range []int{0, 1, 7, 8, 9, 15, 16, 1023, 1024, 1025, 1031, 2048, 5000, 518400} {
+		for _, fill := range []string{"random", "max"} {
+			p := make([]byte, n)
+			var want uint64
+			for i := range p {
+				p[i] = 255
+				if fill == "random" {
+					p[i] = byte(rng.Intn(256))
+				}
+				want += uint64(p[i])
+			}
+			if got := sumBytes(p); got != want {
+				t.Errorf("%d bytes, %s: %d, want %d", n, fill, got, want)
+			}
+		}
+	}
+}
+
+// The mean luma of the frame is that of its integer-pel lowres plane.
+func TestInitLowresAvgLuma(t *testing.T) {
+	rng := rand.New(rand.NewSource(6))
+	for _, size := range [][2]int{{2, 2}, {17, 9}, {64, 36}, {1920, 1080}, {1919, 1079}} {
+		w, h := size[0], size[1]
+		src := make([]byte, w*h)
+		rng.Read(src)
+		f, err := InitLowres(src, w, h, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		planes, lrW, lrH := initLowresRef(src, w, h, w)
+		var sum uint64
+		for _, v := range planes[0] {
+			sum += uint64(v)
+		}
+		if want := float32(sum) / float32(lrW*lrH); f.AvgLuma != want {
+			t.Errorf("%dx%d: AvgLuma %v, want %v", w, h, f.AvgLuma, want)
 		}
 	}
 }

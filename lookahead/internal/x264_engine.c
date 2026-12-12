@@ -29,6 +29,12 @@
 
 #include "x264_engine.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 #define MB 8
 #define ME_RANGE 16
 #define LOWRES_PENALTY 4
@@ -852,5 +858,83 @@ int64_t mm_x264_ac_energy(const uint8_t *f0, int stride, int mbw, int mbh,
             sum += satd - (dc >> 1);
         }
     x264_emms();
+    return sum;
+}
+
+/* ---- lowres planes (InitLowres) ---- */
+
+static inline uint8_t mm_avg1(uint8_t a, uint8_t b)
+{
+    return (uint8_t)((a + b + 1) >> 1);
+}
+
+/* mm_filter_rows is filterRows: one row of two lowres planes from two
+ * source rows a and b of n pixels. With v[k] = avg(a[k], b[k]), and the
+ * last v repeated when n is even, even[x] = avg(v[2x], v[2x+1]) and
+ * odd[x] = avg(v[2x+1], v[2x+2]), for x below lrw = n/2. Every average
+ * rounds up, which is what pavgb and urhadd do. */
+static void mm_filter_rows(uint8_t *even, uint8_t *odd, const uint8_t *a,
+                           const uint8_t *b, int n, int lrw)
+{
+    int x = 0;
+#if defined(__aarch64__)
+    /* Sixteen outputs to each plane a turn, from v[2x] to v[2x+32]. */
+    for (; 2 * x + 33 <= n; x += 16) {
+        const uint8_t *pa = a + 2 * x, *pb = b + 2 * x;
+        uint8x16_t v0 = vrhaddq_u8(vld1q_u8(pa), vld1q_u8(pb));
+        uint8x16_t v1 = vrhaddq_u8(vld1q_u8(pa + 16), vld1q_u8(pb + 16));
+        uint8x16_t s0 = vrhaddq_u8(vld1q_u8(pa + 1), vld1q_u8(pb + 1));
+        uint8x16_t s1 = vrhaddq_u8(vld1q_u8(pa + 17), vld1q_u8(pb + 17));
+        uint8x16_t h0 = vrhaddq_u8(v0, s0), h1 = vrhaddq_u8(v1, s1);
+        vst1q_u8(even + x, vuzp1q_u8(h0, h1));
+        vst1q_u8(odd + x, vuzp2q_u8(h0, h1));
+    }
+#elif defined(__SSE2__)
+    const __m128i lo = _mm_set1_epi16(0x00FF);
+    for (; 2 * x + 33 <= n; x += 16) {
+        const uint8_t *pa = a + 2 * x, *pb = b + 2 * x;
+#define L(p) _mm_loadu_si128((const __m128i *)(p))
+        __m128i v0 = _mm_avg_epu8(L(pa), L(pb));
+        __m128i v1 = _mm_avg_epu8(L(pa + 16), L(pb + 16));
+        __m128i s0 = _mm_avg_epu8(L(pa + 1), L(pb + 1));
+        __m128i s1 = _mm_avg_epu8(L(pa + 17), L(pb + 17));
+#undef L
+        __m128i h0 = _mm_avg_epu8(v0, s0), h1 = _mm_avg_epu8(v1, s1);
+        _mm_storeu_si128((__m128i *)(even + x),
+                         _mm_packus_epi16(_mm_and_si128(h0, lo), _mm_and_si128(h1, lo)));
+        _mm_storeu_si128((__m128i *)(odd + x),
+                         _mm_packus_epi16(_mm_srli_epi16(h0, 8), _mm_srli_epi16(h1, 8)));
+    }
+#endif
+    for (; x < lrw; x++) {
+        int i2 = 2 * x + 2 < n ? 2 * x + 2 : n - 1;
+        uint8_t v0 = mm_avg1(a[2 * x], b[2 * x]);
+        uint8_t v1 = mm_avg1(a[2 * x + 1], b[2 * x + 1]);
+        uint8_t v2 = mm_avg1(a[i2], b[i2]);
+        even[x] = mm_avg1(v0, v1);
+        odd[x] = mm_avg1(v1, v2);
+    }
+}
+
+uint64_t mm_x264_lowres(const uint8_t *src, int src_stride, int src_w,
+                        int src_h, uint8_t *d0, uint8_t *dh, uint8_t *dv,
+                        uint8_t *dc, int dst_stride)
+{
+    int lrw = src_w / 2, lrh = src_h / 2;
+    uint64_t sum = 0;
+
+    for (int y = 0; y < lrh; y++) {
+        const uint8_t *row0 = src + (size_t)(2 * y) * src_stride;
+        const uint8_t *row1 = row0 + src_stride;
+        const uint8_t *row2 = 2 * y + 2 < src_h ? row1 + src_stride : row1;
+        size_t off = (size_t)y * dst_stride;
+        uint32_t s = 0;
+
+        mm_filter_rows(d0 + off, dh + off, row0, row1, src_w, lrw);
+        mm_filter_rows(dv + off, dc + off, row1, row2, src_w, lrw);
+        for (int x = 0; x < lrw; x++)
+            s += d0[off + x];
+        sum += s;
+    }
     return sum;
 }

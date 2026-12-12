@@ -110,7 +110,7 @@ building or running, including environment variables.
 | `vidi_analyzer` (multimodal) | *(none)* | Vidi 2.5 Python inference service | [`bytedance/vidi`](https://github.com/bytedance/vidi) | `service_url` param → the running service |
 | `twelvelabs_*` (cloud understanding) | *(none)* | TwelveLabs cloud API | [twelvelabs.io](https://twelvelabs.io) | `TWELVELABS_API_KEY` env (or `api_key` param / `~/.config/mediamolder/twelvelabs.json`) |
 | `raw_decode` (camera-RAW develop) | `with_libraw` | LibRaw (bundled, static) | built from pinned source by `scripts/bundle-libraw.sh` | none — linked statically, no runtime lib; `input` param → RAW file path |
-| `scene_change_mc` on x264's assembly (same output, about half the CPU) | `with_x264asm` | A built x264 source tree at `../x264` (headers and `libx264.a`) | [`MediaMolder/x264`](https://github.com/MediaMolder/x264), built with `./configure --enable-static --enable-pic --disable-cli --disable-opencl && make libx264.a` | none — linked statically |
+| `scene_change_mc` on x264's assembly (same output, about a third of the CPU) | `with_x264asm` | A built x264 source tree at `../x264` (headers and `libx264.a`) | [`MediaMolder/x264`](https://github.com/MediaMolder/x264), built with `./configure --enable-static --enable-pic --disable-cli --disable-opencl && make libx264.a` | none — linked statically |
 
 One tag selects a library, not a node: `with_turbojpeg` makes the
 [`jpegenc`](jpeg-encoding.md) package encode with libjpeg-turbo (install
@@ -177,7 +177,7 @@ rpath. See [Camera-RAW Decode Guide](raw-decode-guide.md).
 
 `scene_change_mc` scores frames with a port of x264's lookahead. The
 `with_x264asm` tag swaps the Go kernels for x264's own, in assembly, for about
-half the CPU time and the same output (see
+a third of the CPU time and the same output (see
 [Scene Detection](scene-detection.md#how-it-works)). Those kernels are internal
 to x264, so the build needs x264's source tree, built, beside the MediaMolder
 repository; a system or Homebrew `libx264` will not do. It is the tree the
