@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/MediaMolder/MediaMolder/av"
@@ -944,6 +945,191 @@ func TestYOLODetectRGB(t *testing.T) {
 	} {
 		if dets, err := yolo.DetectRGB(c.rgb, c.w, c.h); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, %v, want an error holding %q", name, dets, err, c.want)
+		}
+	}
+}
+
+// gradientRGB is a w×h picture that is not uniform, as packed RGB and as
+// the same pixels in an *image.RGBA. seed moves its brightness.
+func gradientRGB(w, h, seed int) ([]byte, *image.RGBA) {
+	rgb := make([]byte, w*h*3)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := (y*w + x) * 3
+			rgb[i], rgb[i+1], rgb[i+2] = uint8(x+seed), uint8(y*3+seed), uint8(x+y)
+			o := img.PixOffset(x, y)
+			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = rgb[i], rgb[i+1], rgb[i+2], 255
+		}
+	}
+	return rgb, img
+}
+
+// Every image entry point leaves in the session's input tensor exactly
+// the letterbox the canvas-then-convert code made, whatever picture was
+// there before.
+func TestYOLOInputTensorIsTheLetterbox(t *testing.T) {
+	needONNXRuntime(t)
+	for _, resize := range []string{"bilinear", "nearest"} {
+		t.Run(resize, func(t *testing.T) {
+			yolo := &YOLODetector{name: "yolo"}
+			if err := yolo.Init(map[string]any{"model": rectE2EModel(t), "conf": 0.25, "resize": resize}); err != nil {
+				t.Fatal(err)
+			}
+			defer yolo.Close()
+			check := func(what string, img image.Image) {
+				t.Helper()
+				want := letterboxTensorRef(img, yolo.inputW, yolo.inputH, yolo.pad, yolo.resizeMode())
+				got := yolo.inputTensor.GetData()
+				if len(got) != len(want) {
+					t.Fatalf("%s: %d values in the input tensor, want %d", what, len(got), len(want))
+				}
+				for i := range want {
+					if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+						t.Fatalf("%s: input tensor value %d is %v, want %v", what, i, got[i], want[i])
+					}
+				}
+			}
+			// The sizes change the bars from one call to the next: none
+			// left and right, then wide ones, then none above and below.
+			for _, size := range [][2]int{{1280, 720}, {300, 400}, {960, 540}, {1280, 736}, {1921, 1079}} {
+				w, h := size[0], size[1]
+				what := fmt.Sprintf("%dx%d", w, h)
+				rgb, img := gradientRGB(w, h, w)
+
+				if _, err := yolo.DetectRGB(rgb, w, h); err != nil {
+					t.Fatal(err)
+				}
+				check("DetectRGB "+what, img)
+
+				if _, err := yolo.DetectImage(whiteImage(64, 48)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := yolo.DetectImage(img); err != nil {
+					t.Fatal(err)
+				}
+				check("DetectImage "+what, img)
+
+				// A type with no direct pixel access takes the general path.
+				nrgba := image.NewNRGBA(img.Rect)
+				for i := 0; i < len(nrgba.Pix); i += 4 {
+					copy(nrgba.Pix[i:i+3], img.Pix[i:i+3])
+					nrgba.Pix[i+3] = uint8(i)
+				}
+				if _, err := yolo.DetectImage(nrgba); err != nil {
+					t.Fatal(err)
+				}
+				check("DetectImage NRGBA "+what, nrgba)
+
+				frame, err := av.NewVideoFrame(w, h, av.PixFmtRGBA())
+				if err != nil {
+					t.Fatal(err)
+				}
+				plane := frame.Plane(0)
+				for i := range plane {
+					plane[i] = uint8(i * 7)
+				}
+				fimg, err := FrameToRGBA(frame)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := yolo.Process(frame, ProcessorContext{MediaType: av.MediaTypeVideo}); err != nil {
+					t.Fatal(err)
+				}
+				check("Process "+what, fimg)
+				frame.Close()
+			}
+		})
+	}
+}
+
+// Eight detectors, each on its own goroutine with its own picture, give
+// what each gives alone: nothing is shared between them. Run it under
+// -race.
+func TestYOLODetectRGBConcurrent(t *testing.T) {
+	needONNXRuntime(t)
+	const detectors, rounds = 8, 12
+	model := rectE2EModel(t)
+	type job struct {
+		yolo *YOLODetector
+		rgb  []byte
+		w, h int
+		want []Detection
+	}
+	jobs := make([]job, detectors)
+	scores := map[float64]bool{}
+	for i := range jobs {
+		yolo := &YOLODetector{name: "yolo"}
+		if err := yolo.Init(map[string]any{"model": model, "conf": 0.05, "intra_op_threads": 1}); err != nil {
+			t.Fatal(err)
+		}
+		defer yolo.Close()
+		w, h := 320+40*i, 180+30*(i%3)
+		rgb, _ := gradientRGB(w, h, 23*i)
+		want, err := yolo.DetectRGB(rgb, w, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(want) != 2 {
+			t.Fatalf("detector %d: %d detections, want 2", i, len(want))
+		}
+		for _, d := range want {
+			if d.ClassID == 0 {
+				scores[d.Confidence] = true
+			}
+		}
+		jobs[i] = job{yolo, rgb, w, h, want}
+	}
+	if len(scores) != detectors {
+		t.Fatalf("%d distinct scores from %d pictures: the pictures cannot be told apart", len(scores), detectors)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, detectors)
+	for i := range jobs {
+		wg.Add(1)
+		go func(i int, j job) {
+			defer wg.Done()
+			for r := 0; r < rounds; r++ {
+				got, err := j.yolo.DetectRGB(j.rgb, j.w, j.h)
+				if err != nil {
+					errs <- fmt.Errorf("detector %d: %w", i, err)
+					return
+				}
+				if !reflect.DeepEqual(got, j.want) {
+					errs <- fmt.Errorf("detector %d round %d: %+v, want %+v", i, r, got, j.want)
+					return
+				}
+			}
+		}(i, jobs[i])
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+// DetectRGB makes no picture and no tensor on the way to the model: what
+// a call allocates is the detections it returns and little else. Before,
+// a call made over three million small allocations.
+func TestYOLODetectRGBAllocs(t *testing.T) {
+	needONNXRuntime(t)
+	yolo := &YOLODetector{name: "yolo"}
+	if err := yolo.Init(map[string]any{"model": rectE2EModel(t), "conf": 0.25}); err != nil {
+		t.Fatal(err)
+	}
+	defer yolo.Close()
+	for _, size := range [][2]int{{1280, 720}, {960, 540}} {
+		w, h := size[0], size[1]
+		rgb, _ := gradientRGB(w, h, 3)
+		allocs := testing.AllocsPerRun(5, func() {
+			if _, err := yolo.DetectRGB(rgb, w, h); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if allocs > 32 {
+			t.Errorf("%dx%d: %.0f allocations a call, want a handful", w, h, allocs)
 		}
 	}
 }

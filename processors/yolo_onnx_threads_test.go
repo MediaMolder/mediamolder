@@ -49,14 +49,20 @@ func TestYOLOIntraOpThreads(t *testing.T) {
 			t.Fatalf("intra_op_threads %d: %v", threads, err)
 		}
 		defer yolo.Close()
-		tensor := yolo.letterbox(img)
-		dets, err := yolo.infer(tensor, 1920, 1080) // the first run warms up
+		// The picture is put in the input tensor once, so only inference
+		// is timed.
+		in, err := yolo.input()
+		if err != nil {
+			t.Fatal(err)
+		}
+		letterboxTensorInto(in, img, yolo.inputW, yolo.inputH, yolo.pad, yolo.resizeMode())
+		dets, err := yolo.run(1920, 1080) // the first run warms up
 		if err != nil {
 			t.Fatal(err)
 		}
 		cpu, start := cpuSeconds(t), time.Now()
 		for i := 0; i < 4; i++ {
-			if _, err := yolo.infer(tensor, 1920, 1080); err != nil {
+			if _, err := yolo.run(1920, 1080); err != nil {
 				t.Fatal(err)
 			}
 		}
