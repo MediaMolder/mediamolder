@@ -495,7 +495,8 @@ func bgrMeanUV(bgr []byte, n int) (float32, float32) {
 // lookahead.ThumbW×ThumbH thumbnail as per-cell mean Y,U,V (full-range
 // BT.601, the bgrMeanUV transform applied to the cell's mean B,G,R) and the
 // whole-frame mean U and V. The picture is three times the size of its luma
-// and does not fit in the cache, so it is read once for both.
+// and does not fit in the cache, so it is read once for both, by
+// av.BGR24LumaGrid, which does it sixteen pixels at a time.
 func bgrLumaThumbYUV(bgr []byte, w, h int) (luma []byte, thumb []float32, meanU, meanV float32) {
 	const tw, th = lookahead.ThumbW, lookahead.ThumbH
 	thumb = make([]float32, tw*th*3)
@@ -503,46 +504,30 @@ func bgrLumaThumbYUV(bgr []byte, w, h int) (luma []byte, thumb []float32, meanU,
 		return nil, thumb, 0, 0
 	}
 	luma = make([]byte, w*h)
-	var sum [tw * th][3]uint64
-	var cnt [tw * th]uint64
+	var sum [tw * th * 3]uint64
+	if err := av.BGR24LumaGrid(luma, bgr, w, h, tw, th, sum[:]); err != nil {
+		return nil, thumb, 0, 0
+	}
+	// The pixels in a cell: its columns times the rows that map to it.
+	var rows [th]int
 	for y := 0; y < h; y++ {
-		cy := y * th / h
-		row := bgr[y*w*3 : (y+1)*w*3]
-		lrow := luma[y*w : (y+1)*w]
-		for cx := 0; cx < tw; cx++ {
-			// The cells tile the row, so every pixel's luma is written.
-			x0, x1 := cx*w/tw, (cx+1)*w/tw
-			px := row[x0*3 : x1*3]
-			out := lrow[x0:x1]
-			var sb, sg, sr uint64
-			for i := range out {
-				p := px[3*i : 3*i+3 : 3*i+3]
-				b, g, r := uint64(p[0]), uint64(p[1]), uint64(p[2])
-				sb += b
-				sg += g
-				sr += r
-				out[i] = byte((77*r + 150*g + 29*b + 128) >> 8)
-			}
-			c := &sum[cy*tw+cx]
-			c[0] += sb
-			c[1] += sg
-			c[2] += sr
-			cnt[cy*tw+cx] += uint64(x1 - x0)
-		}
+		rows[y*th/h]++
 	}
 	var tb, tg, tr, tn float64
-	for i := range sum {
-		n := float64(cnt[i])
+	for i := 0; i < tw*th; i++ {
+		cx, cy := i%tw, i/tw
+		n := float64(((cx+1)*w/tw - cx*w/tw) * rows[cy])
 		if n == 0 {
 			continue
 		}
-		b, g, r := float64(sum[i][0])/n, float64(sum[i][1])/n, float64(sum[i][2])/n
+		sb, sg, sr := float64(sum[i*3]), float64(sum[i*3+1]), float64(sum[i*3+2])
+		b, g, r := sb/n, sg/n, sr/n
 		thumb[i*3] = float32(0.299*r + 0.587*g + 0.114*b)
 		thumb[i*3+1] = float32(128 - 0.168736*r - 0.331264*g + 0.5*b)
 		thumb[i*3+2] = float32(128 + 0.5*r - 0.418688*g - 0.081312*b)
-		tb += float64(sum[i][0])
-		tg += float64(sum[i][1])
-		tr += float64(sum[i][2])
+		tb += sb
+		tg += sg
+		tr += sr
 		tn += n
 	}
 	if tn > 0 {

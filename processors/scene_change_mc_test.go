@@ -423,7 +423,7 @@ func TestBGRLumaThumbYUVMatchesSeparatePasses(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
 	// Widths and heights below, at and above the thumbnail grid, and ones
 	// it does not divide.
-	for _, size := range [][2]int{{1, 1}, {7, 5}, {32, 18}, {33, 19}, {100, 37}, {322, 182}, {640, 360}} {
+	for _, size := range [][2]int{{1, 1}, {7, 5}, {32, 18}, {33, 19}, {100, 37}, {322, 182}, {640, 360}, {1919, 1079}, {1920, 1080}} {
 		w, h := size[0], size[1]
 		bgr := make([]byte, w*h*3)
 		rng.Read(bgr)
