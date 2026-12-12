@@ -84,32 +84,19 @@ func (p *SplitManifestWriter) Init(params map[string]any) error {
 
 	p.inputURI, _ = params["input_uri"].(string)
 
-	if v, ok := params["fps"]; ok {
-		switch n := v.(type) {
-		case float64:
-			p.fps = n
-		case int:
-			p.fps = float64(n)
-		default:
-			return fmt.Errorf("split_manifest_writer: fps must be a number, got %T", v)
-		}
+	if p.fps, err = floatParam(params, "fps"); err != nil {
+		return fmt.Errorf("split_manifest_writer: %w", err)
 	}
 
 	if sp == "byte_range" {
 		if p.fps <= 0 {
 			return fmt.Errorf("split_manifest_writer: fps is required for byte_range splitter")
 		}
-		raw, ok := params["count"]
-		if !ok {
+		if _, ok := params["count"]; !ok {
 			return fmt.Errorf("split_manifest_writer: \"count\" param is required for byte_range splitter")
 		}
-		switch n := raw.(type) {
-		case float64:
-			p.count = int(n)
-		case int:
-			p.count = n
-		default:
-			return fmt.Errorf("split_manifest_writer: count must be an integer, got %T", raw)
+		if p.count, err = intParam(params, "count"); err != nil {
+			return fmt.Errorf("split_manifest_writer: %w", err)
 		}
 		if p.count < 1 {
 			return fmt.Errorf("split_manifest_writer: count must be ≥ 1, got %d", p.count)

@@ -351,16 +351,47 @@ func numberValue(v any, name string) (float64, error) {
 	return 0, fmt.Errorf("%s %v is not a number", name, v)
 }
 
-// intValue reads v as a whole number that is not negative.
-func intValue(v any, name string) (int, error) {
+// int64Value reads v as a whole number that is not negative, up to what
+// an int64 holds. A Go integer is read exactly, not through a float64.
+func int64Value(v any, name string) (int64, error) {
+	switch n := reflect.ValueOf(v); {
+	case n.CanInt():
+		if n.Int() < 0 {
+			return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", name, v)
+		}
+		return n.Int(), nil
+	case n.CanUint():
+		if n.Uint() > math.MaxInt64 {
+			return 0, fmt.Errorf("%s %v is too large", name, v)
+		}
+		return int64(n.Uint()), nil
+	}
 	f, err := numberValue(v, name)
 	if err != nil {
 		return 0, err
 	}
-	if f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
+	if f < 0 || f != math.Trunc(f) {
 		return 0, fmt.Errorf("%s %v is not a whole number of 0 or more", name, v)
 	}
-	return int(f), nil
+	// float64(math.MaxInt64) is 2^63, one more than an int64 holds, and
+	// every whole float64 below it converts exactly.
+	if f >= float64(math.MaxInt64) {
+		return 0, fmt.Errorf("%s %v is too large", name, v)
+	}
+	return int64(f), nil
+}
+
+// intValue reads v as a whole number that is not negative and fits an
+// int32, which is as much as any count or size here has a use for.
+func intValue(v any, name string) (int, error) {
+	n, err := int64Value(v, name)
+	if err != nil {
+		return 0, err
+	}
+	if n > math.MaxInt32 {
+		return 0, fmt.Errorf("%s %v is too large", name, v)
+	}
+	return int(n), nil
 }
 
 // floatValue reads v as a number of 0 or more that need not be whole.
@@ -383,6 +414,23 @@ func intParam(params map[string]any, key string) (int, error) {
 		return 0, nil
 	}
 	return intValue(v, key)
+}
+
+// logEveryParam reads the log_every of the frame-logging processors: a
+// whole number of frames, where 0 or a missing key is 1, every frame.
+func logEveryParam(params map[string]any) (uint64, error) {
+	v, ok := params["log_every"]
+	if !ok {
+		return 1, nil
+	}
+	n, err := int64Value(v, "log_every")
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 1, nil
+	}
+	return uint64(n), nil
 }
 
 // floatParam reads an optional param that is a finite number of 0 or

@@ -269,6 +269,8 @@ Counts frames and emits metadata with the running total.
 |------------|------|---------|------------------------------------|
 | `log_every`| int  | 1       | Emit metadata every N frames       |
 
+From Go, `log_every` may be any integer or float type. `0` or unset is `1`; a value that is negative, fractional or not a number fails Init.
+
 ```json
 {
   "id": "counter",
@@ -291,6 +293,8 @@ A read-only analysis processor that passes frames through unchanged while emitti
 | Param       | Type | Default | Description                                 |
 |-------------|------|---------|---------------------------------------------|
 | `log_every` | int  | 1       | Emit metadata every N frames                |
+
+From Go, `log_every` may be any integer or float type. `0` or unset is `1`; a value that is negative, fractional or not a number fails Init.
 
 ```json
 {
@@ -320,6 +324,8 @@ The frame is always passed through unchanged. Internally, the processor clones e
 |-----------------|---------|---------|-----------------------------------------------------|
 | `threshold`     | float64 | 10      | 0–100, min scdet score to trigger (same scale as FFmpeg `scdet=threshold=10`)  |
 | `pts_threshold` | int64   | 0       | Min PTS gap to flag (0 = disabled)                  |
+
+From Go, both may be any integer or float type. A `threshold` outside 0–100 or not a number fails Init, and so does a `pts_threshold` that is negative, fractional or not a number.
 
 ```json
 {

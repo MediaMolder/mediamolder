@@ -497,3 +497,45 @@ func TestListValue(t *testing.T) {
 		}
 	}
 }
+
+// int64Value reads a Go integer exactly, where a pass through float64
+// would round one above 2^53, and refuses what an int64 cannot hold.
+func TestInt64Value(t *testing.T) {
+	const big = int64(1)<<60 + 1
+	for v, want := range map[any]int64{
+		0: 0, 7: 7, 7.0: 7, uint8(7): 7, float32(7): 7, big: big, uint64(big): big,
+		int64(math.MaxInt64): math.MaxInt64, uint64(math.MaxInt64): math.MaxInt64,
+		float64(1 << 62): 1 << 62,
+	} {
+		if got, err := int64Value(v, "n"); err != nil || got != want {
+			t.Errorf("%T %v: %d, %v, want %d", v, v, got, err, want)
+		}
+	}
+	for v, want := range map[any]string{
+		-1:                        "n -1 is not a whole number of 0 or more",
+		int64(math.MinInt64):      "is not a whole number of 0 or more",
+		-0.5:                      "is not a whole number of 0 or more",
+		1.5:                       "is not a whole number of 0 or more",
+		uint64(math.MaxInt64) + 1: "is too large",
+		float64(math.MaxInt64):    "is too large",
+		1e300:                     "is too large",
+		math.NaN():                "is not a finite number",
+		math.Inf(-1):              "is not a finite number",
+		"7":                       "n 7 is not a number",
+		true:                      "is not a number",
+	} {
+		if got, err := int64Value(v, "n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%T %v: %d, %v, want an error holding %q", v, v, got, err, want)
+		}
+	}
+	if _, err := int64Value(nil, "n"); err == nil {
+		t.Error("nil: no error")
+	}
+	// intValue stops at an int32 and says why.
+	if _, err := intValue(int64(math.MaxInt32)+1, "n"); err == nil || !strings.Contains(err.Error(), "is too large") {
+		t.Errorf("intValue above int32: %v", err)
+	}
+	if got, err := intValue(math.MaxInt32, "n"); err != nil || got != math.MaxInt32 {
+		t.Errorf("intValue at int32 max: %d, %v", got, err)
+	}
+}

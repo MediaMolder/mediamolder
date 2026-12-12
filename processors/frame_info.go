@@ -23,21 +23,11 @@ type FrameInfo struct {
 }
 
 func (p *FrameInfo) Init(params map[string]any) error {
-	p.logEvery = 1
-	if v, ok := params["log_every"]; ok {
-		switch n := v.(type) {
-		case float64:
-			if n >= 1 {
-				p.logEvery = uint64(n)
-			}
-		case int:
-			if n >= 1 {
-				p.logEvery = uint64(n)
-			}
-		default:
-			return fmt.Errorf("frame_info: log_every must be a number, got %T", v)
-		}
+	n, err := logEveryParam(params)
+	if err != nil {
+		return fmt.Errorf("frame_info: %w", err)
 	}
+	p.logEvery = n
 	return nil
 }
 

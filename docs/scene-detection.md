@@ -65,6 +65,8 @@ The original MediaMolder scene-change processor uses the same algorithm as FFmpe
 | `threshold` | float64 | 10 | 0–100; min scdet score to trigger |
 | `pts_threshold` | int64 | 0 | Min PTS gap to flag (0 = disabled) |
 
+From Go, both may be any integer or float type. A `threshold` outside 0–100 or not a number fails Init, and so does a `pts_threshold` that is negative, fractional or not a number.
+
 ```json
 {
   "id": "detect",
