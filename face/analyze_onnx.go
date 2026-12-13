@@ -6,6 +6,7 @@
 package face
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -49,10 +50,12 @@ const (
 	faceIoUThresh  = 0.45
 )
 
-// pipeline holds the two ONNX sessions and their pre-allocated tensors. ONNX sessions with
-// bound tensors are not safe for concurrent Run(), so all inference is serialized on mu.
+// pipeline holds the ONNX sessions and their pre-allocated tensors. ONNX sessions with
+// bound tensors are not safe for concurrent Run(), so all inference on one instance is
+// serialized on mu. Multiple [Pipeline] instances run concurrently with no shared lock.
 type pipeline struct {
-	mu sync.Mutex
+	mu     sync.Mutex
+	closed bool
 
 	dir string // models directory the pipeline loaded from
 
@@ -95,6 +98,77 @@ var (
 	initMu sync.Mutex
 	pipe   *pipeline
 )
+
+// Pipeline is an independent set of loaded ONNX face sessions with its own
+// bound tensors. Hosts that want concurrent face inference across worker
+// goroutines create a pool of Pipelines via [NewPipeline] and release each
+// with [Pipeline.Close]. A single Pipeline serialises concurrent calls on its
+// own mutex.
+type Pipeline struct {
+	p *pipeline
+}
+
+// NewPipeline loads an independent face inference [Pipeline] using cfg. The
+// caller owns the returned Pipeline and should call [Pipeline.Close] when done.
+func NewPipeline(cfg PipelineConfig) (*Pipeline, error) {
+	p, err := newPipelineWithConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Pipeline{p: p}, nil
+}
+
+// AnalyzeImage runs the full detect → align → embed pipeline on img.
+func (pl *Pipeline) AnalyzeImage(img image.Image) ([]Face, error) {
+	return pl.AnalyzeImageOpts(img, Options{Embed: true})
+}
+
+// DetectImage runs face detection + landmark extraction only, skipping SFace embedding.
+func (pl *Pipeline) DetectImage(img image.Image) ([]Face, error) {
+	return pl.AnalyzeImageOpts(img, Options{Embed: false})
+}
+
+// AnalyzeImageOpts runs detection (and optional embedding) on img with explicit [Options].
+func (pl *Pipeline) AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) {
+	if pl == nil || pl.p == nil {
+		return nil, errors.New("face: nil pipeline")
+	}
+	return pl.p.analyzeImage(img, o)
+}
+
+// ModelsDir returns the directory this pipeline loaded its models from.
+func (pl *Pipeline) ModelsDir() string {
+	if pl == nil || pl.p == nil {
+		return ""
+	}
+	return pl.p.dir
+}
+
+// ActiveExecutionProvider reports the ONNX execution provider this pipeline runs on.
+func (pl *Pipeline) ActiveExecutionProvider() string {
+	if pl == nil || pl.p == nil {
+		return ""
+	}
+	return pl.p.provider
+}
+
+// IntraOpThreads reports the per-session CPU intra-op thread cap of this pipeline (0 = default).
+func (pl *Pipeline) IntraOpThreads() int {
+	if pl == nil || pl.p == nil {
+		return 0
+	}
+	return pl.p.threads
+}
+
+// Close releases all ONNX sessions and bound tensors owned by this pipeline.
+// It is safe to call more than once; calls to Analyze* after Close return an error.
+func (pl *Pipeline) Close() error {
+	if pl == nil || pl.p == nil {
+		return nil
+	}
+	pl.p.close()
+	return nil
+}
 
 // Capable reports whether the models load and the pipeline initialises (ONNX runtime present,
 // models found, SHA-256 verified). Safe to call repeatedly; see [Available] for the reason
@@ -173,6 +247,13 @@ func (p *pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if p.closed {
+		return nil, errors.New("face: pipeline is closed")
+	}
+	if o.Embed && p.embed == nil {
+		return nil, errors.New("face: embedder not loaded (pipeline opened with DetectOnly)")
+	}
 
 	dets, err := p.runDetect(img, conf, iou)
 	if err != nil {
@@ -339,14 +420,18 @@ func appendProvider(o *ort.SessionOptions, name string) error {
 }
 
 func newPipeline() (*pipeline, error) {
-	threads, err := resolveIntraOpThreads()
+	return newPipelineWithConfig(PipelineConfig{})
+}
+
+func newPipelineWithConfig(cfg PipelineConfig) (*pipeline, error) {
+	threads, err := resolvePipelineThreads(cfg.IntraOpThreads)
 	if err != nil {
 		return nil, fmt.Errorf("face: %w", err)
 	}
 	if err := initONNX(); err != nil {
 		return nil, fmt.Errorf("face: onnxruntime init: %w", err)
 	}
-	dir := resolveModelsDir()
+	dir := resolvePipelineDir(cfg.ModelsDir)
 	p := &pipeline{
 		dir:        dir,
 		threads:    threads,
@@ -354,9 +439,9 @@ func newPipeline() (*pipeline, error) {
 		exprMeshSpec: DefaultExpressionMeshSpec, exprBSSpec: DefaultExpressionBlendshapesSpec,
 	}
 
-	// Choose the execution provider once and share the options across both sessions; DirectML by
+	// Choose the execution provider once and share the options across the sessions; DirectML by
 	// default (GPU), CPU otherwise. onnxruntime copies the options into each session, so they are
-	// safe to destroy after both are created.
+	// safe to destroy after creation.
 	opts, provider, err := faceSessionOptions(threads)
 	if err != nil {
 		return nil, err
@@ -395,6 +480,10 @@ func newPipeline() (*pipeline, error) {
 		[]ort.Value{p.detectIn}, []ort.Value{p.detectOut}, opts); err != nil {
 		p.destroy()
 		return nil, fmt.Errorf("face: detector session: %w", err)
+	}
+
+	if cfg.DetectOnly {
+		return p, nil
 	}
 
 	// Embedder: input [1,3,112,112], output [1,embedDim].
@@ -454,16 +543,28 @@ func (p *pipeline) runEmbed(aligned *image.RGBA) ([]float32, error) {
 	return emb, nil
 }
 
+func (p *pipeline) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.closed = true
+	p.destroy()
+}
+
 func (p *pipeline) destroy() {
-	for _, s := range []*ort.AdvancedSession{p.detect, p.embed, p.vis, p.exprMesh, p.exprBS} {
-		if s != nil {
-			s.Destroy()
+	for _, s := range []**ort.AdvancedSession{&p.detect, &p.embed, &p.vis, &p.exprMesh, &p.exprBS} {
+		if *s != nil {
+			(*s).Destroy()
+			*s = nil
 		}
 	}
-	for _, t := range []*ort.Tensor[float32]{p.detectIn, p.detectOut, p.embedIn, p.embedOut, p.visIn, p.visOut,
-		p.exprMeshIn, p.exprMeshOut, p.exprMeshPres, p.exprBSIn, p.exprBSOut} {
-		if t != nil {
-			t.Destroy()
+	for _, t := range []**ort.Tensor[float32]{&p.detectIn, &p.detectOut, &p.embedIn, &p.embedOut, &p.visIn, &p.visOut,
+		&p.exprMeshIn, &p.exprMeshOut, &p.exprMeshPres, &p.exprBSIn, &p.exprBSOut} {
+		if *t != nil {
+			(*t).Destroy()
+			*t = nil
 		}
 	}
 }

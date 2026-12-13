@@ -6,9 +6,11 @@
 package face
 
 import (
+	"image"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -140,5 +142,100 @@ func TestPipelineThreadCapAllSessions(t *testing.T) {
 		t.Logf("expression models not bundled: %v", err)
 	} else if err := p.ensureExpr(); err != nil {
 		t.Errorf("expression sessions with a cap: %v", err)
+	}
+}
+
+// TestNewPipelineValidation pins PipelineConfig validation before the runtime
+// or models are touched (negative or >1024 IntraOpThreads, nil/closed receivers).
+func TestNewPipelineValidation(t *testing.T) {
+	for _, bad := range []int{-1, maxIntraOpThreads + 1} {
+		pl, err := NewPipeline(PipelineConfig{IntraOpThreads: bad})
+		if err == nil {
+			_ = pl.Close()
+			t.Fatalf("NewPipeline(IntraOpThreads=%d) = nil error, want error", bad)
+		}
+	}
+	var nilPl *Pipeline
+	if err := nilPl.Close(); err != nil {
+		t.Fatalf("nil.Close() = %v, want nil", err)
+	}
+	if _, err := nilPl.DetectImage(nil); err == nil {
+		t.Fatal("nil.DetectImage() = nil error, want error")
+	}
+}
+
+// TestNewPipelineDetectOnlyConcurrentAndClose verifies that multiple independent
+// DetectOnly Pipelines run concurrently without data races, reject Embed: true,
+// and reject inference cleanly after idempotent Close().
+func TestNewPipelineDetectOnlyConcurrentAndClose(t *testing.T) {
+	dir := os.Getenv(EnvModelsDir)
+	if dir == "" {
+		t.Skip("set MEDIAMOLDER_FACE_MODELS to run the multi-instance face integration test")
+	}
+	if err := initONNX(); err != nil {
+		t.Skipf("onnxruntime not available: %v", err)
+	}
+	t.Setenv(EnvFaceEP, "cpu")
+	const workers = 4
+	pls := make([]*Pipeline, workers)
+	for i := range workers {
+		pl, err := NewPipeline(PipelineConfig{
+			ModelsDir:      dir,
+			IntraOpThreads: 1,
+			DetectOnly:     true,
+		})
+		if err != nil {
+			for j := range i {
+				_ = pls[j].Close()
+			}
+			t.Fatalf("NewPipeline[%d]: %v", i, err)
+		}
+		pls[i] = pl
+		if pl.ModelsDir() != dir || pl.IntraOpThreads() != 1 || pl.ActiveExecutionProvider() != "cpu" {
+			t.Fatalf("pipeline[%d] meta = (%q, %d, %q)", i, pl.ModelsDir(), pl.IntraOpThreads(), pl.ActiveExecutionProvider())
+		}
+	}
+	defer func() {
+		for _, pl := range pls {
+			_ = pl.Close()
+		}
+	}()
+
+	img := image.NewRGBA(image.Rect(0, 0, 640, 360))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i * 29)
+	}
+	if _, err := pls[0].AnalyzeImage(img); err == nil {
+		t.Fatal("DetectOnly pipeline accepted Embed: true, want error")
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*4)
+	for i, pl := range pls {
+		wg.Add(1)
+		go func(idx int, p *Pipeline) {
+			defer wg.Done()
+			for range 4 {
+				if _, err := p.DetectImage(img); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(i, pl)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent DetectImage failed: %v", err)
+	}
+
+	if err := pls[0].Close(); err != nil {
+		t.Fatalf("Close(): %v", err)
+	}
+	if err := pls[0].Close(); err != nil {
+		t.Fatalf("second Close(): %v", err)
+	}
+	if _, err := pls[0].DetectImage(img); err == nil {
+		t.Fatal("DetectImage after Close() succeeded, want error")
 	}
 }

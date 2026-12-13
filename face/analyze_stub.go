@@ -35,3 +35,30 @@ func AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) { return nil, 
 
 // ActiveExecutionProvider reports the ONNX execution provider in use; this build has none.
 func ActiveExecutionProvider() string { return "" }
+
+// Pipeline is the stub counterpart of the with_onnx multi-instance face pipeline.
+type Pipeline struct{}
+
+// NewPipeline is unavailable without the `with_onnx` build tag.
+func NewPipeline(PipelineConfig) (*Pipeline, error) { return nil, ErrUnsupported }
+
+// AnalyzeImage is unavailable without the `with_onnx` build tag.
+func (*Pipeline) AnalyzeImage(image.Image) ([]Face, error) { return nil, ErrUnsupported }
+
+// DetectImage is unavailable without the `with_onnx` build tag.
+func (*Pipeline) DetectImage(image.Image) ([]Face, error) { return nil, ErrUnsupported }
+
+// AnalyzeImageOpts is unavailable without the `with_onnx` build tag.
+func (*Pipeline) AnalyzeImageOpts(image.Image, Options) ([]Face, error) { return nil, ErrUnsupported }
+
+// ModelsDir returns "": this build never loads a pipeline.
+func (*Pipeline) ModelsDir() string { return "" }
+
+// ActiveExecutionProvider reports "": this build has no ONNX execution provider.
+func (*Pipeline) ActiveExecutionProvider() string { return "" }
+
+// IntraOpThreads returns 0: this build loads no sessions.
+func (*Pipeline) IntraOpThreads() int { return 0 }
+
+// Close is a no-op in the default build.
+func (*Pipeline) Close() error { return nil }

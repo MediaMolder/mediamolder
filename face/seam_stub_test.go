@@ -32,6 +32,16 @@ func TestStubContract(t *testing.T) {
 			t.Errorf("%s: faces = %v, want nil", name, faces)
 		}
 	}
+	if _, err := NewPipeline(PipelineConfig{DetectOnly: true}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("NewPipeline: err = %v, want ErrUnsupported", err)
+	}
+	var pl *Pipeline
+	if _, err := pl.DetectImage(img); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("Pipeline.DetectImage: err = %v, want ErrUnsupported", err)
+	}
+	if err := pl.Close(); err != nil {
+		t.Errorf("Pipeline.Close: err = %v, want nil", err)
+	}
 }
 
 // TestVisibilityStubContract pins the default-build visibility seam: the same

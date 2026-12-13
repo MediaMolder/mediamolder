@@ -31,6 +31,21 @@ const EnvIntraOpThreads = "MEDIAMOLDER_FACE_INTRA_OP_THREADS"
 // maxIntraOpThreads is the most threads a face session may be asked to start.
 const maxIntraOpThreads = 1024
 
+// PipelineConfig configures an independent [Pipeline] created by [NewPipeline].
+// The zero value mirrors the package-level singleton (SetModelsDir / EnvModelsDir,
+// SetIntraOpThreads / EnvIntraOpThreads, and both detector and embedder loaded).
+type PipelineConfig struct {
+	// ModelsDir overrides SetModelsDir and EnvModelsDir when non-empty.
+	ModelsDir string
+	// IntraOpThreads caps ONNX Runtime CPU intra-op threads per session (1..1024).
+	// 0 falls back to SetIntraOpThreads / EnvIntraOpThreads (and then the runtime default).
+	// Negative values or values above 1024 return an error.
+	IntraOpThreads int
+	// DetectOnly skips loading the SFace embedder session. Calling AnalyzeImage
+	// or AnalyzeImageOpts with Embed: true on a DetectOnly pipeline returns an error.
+	DetectOnly bool
+}
+
 var (
 	cfgMu          sync.RWMutex
 	modelsDir      string // overrides EnvModelsDir when set via SetModelsDir
@@ -80,6 +95,16 @@ func IntraOpThreads() int {
 // that is not a whole number from 0 to maxIntraOpThreads is an error, not a silent default: a
 // host that asked for a cap and did not get one would oversubscribe its cores unnoticed.
 func resolveIntraOpThreads() (int, error) {
+	return resolvePipelineThreads(0)
+}
+
+func resolvePipelineThreads(override int) (int, error) {
+	if override < 0 || override > maxIntraOpThreads {
+		return 0, fmt.Errorf("intra-op threads %d must be between 0 and %d", override, maxIntraOpThreads)
+	}
+	if override > 0 {
+		return override, nil
+	}
 	if n := IntraOpThreads(); n > 0 {
 		if n > maxIntraOpThreads {
 			return 0, fmt.Errorf("intra-op threads %d is above %d", n, maxIntraOpThreads)
@@ -95,6 +120,13 @@ func resolveIntraOpThreads() (int, error) {
 		return 0, fmt.Errorf("%s=%q is not a whole number from 0 to %d", EnvIntraOpThreads, v, maxIntraOpThreads)
 	}
 	return n, nil
+}
+
+func resolvePipelineDir(override string) string {
+	if override != "" {
+		return override
+	}
+	return resolveModelsDir()
 }
 
 // ModelsDir returns the SetModelsDir override, or "" when none is set. A caller that sets the
