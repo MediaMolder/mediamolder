@@ -76,7 +76,7 @@ func AssessFaceVisibility(img image.Image, bbox [4]int) (float32, error) {
 
 // ensureVis lazily builds the visibility session on the shared pipeline. Guarded by initMu
 // (session creation), like the pipeline itself; inference serialises on p.mu.
-func (p *pipeline) ensureVis() error {
+func (p *Pipeline) ensureVis() error {
 	initMu.Lock()
 	defer initMu.Unlock()
 	if p.vis != nil {

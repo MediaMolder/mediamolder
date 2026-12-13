@@ -6,6 +6,7 @@
 package face
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -49,9 +50,19 @@ const (
 	faceIoUThresh  = 0.45
 )
 
-// pipeline holds the two ONNX sessions and their pre-allocated tensors. ONNX sessions with
-// bound tensors are not safe for concurrent Run(), so all inference is serialized on mu.
-type pipeline struct {
+// Pipeline is one loaded set of face models: its own ONNX sessions and the tensors bound to
+// them. [NewPipeline] loads one. A host that runs face detection from several goroutines
+// loads one pipeline per goroutine, or a pool of them, and the calls then run side by side:
+// nothing is shared between two pipelines, so one never waits for another. The package-level
+// functions keep using a pipeline of their own, loaded on first use.
+//
+// A pipeline is safe for concurrent use, but runs one call at a time: a session with bound
+// tensors cannot run two inferences at once, so its calls are serialised on its own lock.
+// Close it when done; the sessions hold memory outside the Go heap.
+//
+// The visibility and expression assessments are not offered on a Pipeline. They stay with
+// the package-level [AssessFaceVisibility] and [AssessFaceExpression].
+type Pipeline struct {
 	mu sync.Mutex
 
 	dir string // models directory the pipeline loaded from
@@ -93,7 +104,7 @@ type pipeline struct {
 
 var (
 	initMu sync.Mutex
-	pipe   *pipeline
+	pipe   *Pipeline
 )
 
 // Capable reports whether the models load and the pipeline initialises (ONNX runtime present,
@@ -159,9 +170,86 @@ func AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) {
 	return p.analyzeImage(img, o)
 }
 
+// NewPipeline loads a pipeline of its own from cfg: the runtime is initialised if it is not
+// yet, the detector is read from the models directory, checked against its pinned SHA-256
+// and given a session, and so is the embedder unless cfg.DetectOnly. The execution provider
+// is chosen as for the package-level functions, by EnvFaceEP. A cfg that cannot be used is
+// refused before the runtime or a model file is touched. Nothing is left loaded on an
+// error.
+//
+// Each pipeline holds its sessions' memory until [Pipeline.Close]. Loading is serialised
+// across the process; using the loaded pipelines is not.
+func NewPipeline(cfg PipelineConfig) (*Pipeline, error) {
+	initMu.Lock()
+	defer initMu.Unlock()
+	return newPipeline(cfg, false)
+}
+
+// AnalyzeImage runs detect, align and embed on a decoded picture, as the package-level
+// [AnalyzeImage] does, on this pipeline's sessions.
+func (p *Pipeline) AnalyzeImage(img image.Image) ([]Face, error) {
+	return p.AnalyzeImageOpts(img, Options{Embed: true})
+}
+
+// DetectImage runs detection and alignment only, as the package-level [DetectImage] does,
+// on this pipeline's sessions.
+func (p *Pipeline) DetectImage(img image.Image) ([]Face, error) {
+	return p.AnalyzeImageOpts(img, Options{Embed: false})
+}
+
+// AnalyzeImageOpts is [Pipeline.AnalyzeImage] with explicit [Options]. It returns
+// [ErrPipelineClosed] on a nil or closed pipeline, and [ErrNoEmbedder] when o.Embed is set
+// on a pipeline loaded detect-only; neither runs a model.
+func (p *Pipeline) AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) {
+	if p == nil {
+		return nil, ErrPipelineClosed
+	}
+	return p.analyzeImage(img, o)
+}
+
+// ModelsDir returns the directory this pipeline read its models from. Unlike the
+// package-level [ModelsDir], which reports the override, this is the directory in use.
+func (p *Pipeline) ModelsDir() string {
+	if p == nil {
+		return ""
+	}
+	return p.dir
+}
+
+// ActiveExecutionProvider returns the execution provider this pipeline's sessions run on:
+// "cuda", "directml" or "coreml" for a GPU, else "cpu".
+func (p *Pipeline) ActiveExecutionProvider() string {
+	if p == nil {
+		return ""
+	}
+	return p.provider
+}
+
+// IntraOpThreads returns the thread cap of this pipeline's sessions, 0 being the runtime's
+// default. Unlike the package-level [IntraOpThreads], which reports the override, this is
+// the cap in use, whether it came from the config, the override or the variable.
+func (p *Pipeline) IntraOpThreads() int {
+	if p == nil {
+		return 0
+	}
+	return p.threads
+}
+
+// Close frees the pipeline's sessions and tensors. It waits for a call that is running,
+// and every later call returns [ErrPipelineClosed]. Closing a nil pipeline, or one already
+// closed, does nothing and returns nil.
+func (p *Pipeline) Close() error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.destroy()
+}
+
 // analyzeImage is the shared body behind Analyze / AnalyzeImage*. Inference is serialised on
 // p.mu (ONNX sessions with bound tensors are not safe for concurrent Run()).
-func (p *pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
+func (p *Pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
 	conf := o.ConfThresh
 	if conf <= 0 {
 		conf = faceConfThresh
@@ -173,6 +261,12 @@ func (p *pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.detect == nil {
+		return nil, ErrPipelineClosed
+	}
+	if o.Embed && p.embed == nil {
+		return nil, ErrNoEmbedder
+	}
 
 	dets, err := p.runDetect(img, conf, iou)
 	if err != nil {
@@ -200,13 +294,13 @@ func (p *pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
 // attempt is NOT cached, so a corrected models directory (e.g. set via [SetModelsDir] after a
 // first failure in a long-running host such as the GUI) is retried on the next call instead of
 // failing permanently for the process lifetime.
-func ensurePipeline() (*pipeline, error) {
+func ensurePipeline() (*Pipeline, error) {
 	initMu.Lock()
 	defer initMu.Unlock()
 	if pipe != nil {
 		return pipe, nil
 	}
-	p, err := newPipeline()
+	p, err := newPipeline(PipelineConfig{}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +310,7 @@ func ensurePipeline() (*pipeline, error) {
 
 // initONNX initialises the process-global ONNX Runtime via the shared onnxrt package, passing
 // the SetONNXLib override; onnxrt handles env/auto-discovery, the single-init guard (shared with
-// yolo_v8), and retry-on-failure. Caller holds initMu (via ensurePipeline → newPipeline).
+// yolo_v8), and retry-on-failure. Caller holds initMu (via ensurePipeline or NewPipeline).
 func initONNX() error {
 	return onnxrt.Init(onnxLibOverridePath())
 }
@@ -338,16 +432,22 @@ func appendProvider(o *ort.SessionOptions, name string) error {
 	}
 }
 
-func newPipeline() (*pipeline, error) {
-	threads, err := resolveIntraOpThreads()
+// newPipeline loads a pipeline from cfg. announce prints the provider and the thread cap to
+// stderr, which the package-level pipeline does and one loaded by NewPipeline does not.
+// Caller holds initMu.
+func newPipeline(cfg PipelineConfig, announce bool) (*Pipeline, error) {
+	threads, err := cfg.threads()
 	if err != nil {
-		return nil, fmt.Errorf("face: %w", err)
+		return nil, err
 	}
 	if err := initONNX(); err != nil {
 		return nil, fmt.Errorf("face: onnxruntime init: %w", err)
 	}
-	dir := resolveModelsDir()
-	p := &pipeline{
+	dir := cfg.ModelsDir
+	if dir == "" {
+		dir = resolveModelsDir()
+	}
+	p := &Pipeline{
 		dir:        dir,
 		threads:    threads,
 		detectSpec: DefaultDetectSpec, embedSpec: DefaultEmbedSpec, visSpec: DefaultVisibilitySpec,
@@ -365,9 +465,11 @@ func newPipeline() (*pipeline, error) {
 		defer opts.Destroy()
 	}
 	p.provider = provider
-	fmt.Fprintf(os.Stderr, "face: onnx execution provider: %s\n", provider)
-	if threads > 0 {
-		fmt.Fprintf(os.Stderr, "face: onnx intra-op threads: %d\n", threads)
+	if announce {
+		fmt.Fprintf(os.Stderr, "face: onnx execution provider: %s\n", provider)
+		if threads > 0 {
+			fmt.Fprintf(os.Stderr, "face: onnx intra-op threads: %d\n", threads)
+		}
 	}
 
 	// Detector: input [1,3,S,S], output [1,detectAttrs,numPreds].
@@ -387,35 +489,38 @@ func newPipeline() (*pipeline, error) {
 		detOutShape = ort.NewShape(1, int64(detectAttrs), int64(p.detectNumPreds)) // raw transposed
 	}
 	if p.detectOut, err = ort.NewEmptyTensor[float32](detOutShape); err != nil {
-		p.destroy()
+		_ = p.destroy()
 		return nil, err
 	}
 	if p.detect, err = ort.NewAdvancedSessionWithONNXData(dData,
 		[]string{p.detectSpec.InputName}, []string{p.detectSpec.OutputName},
 		[]ort.Value{p.detectIn}, []ort.Value{p.detectOut}, opts); err != nil {
-		p.destroy()
+		_ = p.destroy()
 		return nil, fmt.Errorf("face: detector session: %w", err)
+	}
+	if cfg.DetectOnly {
+		return p, nil
 	}
 
 	// Embedder: input [1,3,112,112], output [1,embedDim].
 	eData, err := loadVerified(dir, p.embedSpec)
 	if err != nil {
-		p.destroy()
+		_ = p.destroy()
 		return nil, err
 	}
 	es := p.embedSpec.InputSize
 	if p.embedIn, err = ort.NewTensor(ort.NewShape(1, 3, int64(es), int64(es)), make([]float32, 3*es*es)); err != nil {
-		p.destroy()
+		_ = p.destroy()
 		return nil, err
 	}
 	if p.embedOut, err = ort.NewEmptyTensor[float32](ort.NewShape(1, embedDim)); err != nil {
-		p.destroy()
+		_ = p.destroy()
 		return nil, err
 	}
 	if p.embed, err = ort.NewAdvancedSessionWithONNXData(eData,
 		[]string{p.embedSpec.InputName}, []string{p.embedSpec.OutputName},
 		[]ort.Value{p.embedIn}, []ort.Value{p.embedOut}, opts); err != nil {
-		p.destroy()
+		_ = p.destroy()
 		return nil, fmt.Errorf("face: embedder session: %w", err)
 	}
 	return p, nil
@@ -424,7 +529,7 @@ func newPipeline() (*pipeline, error) {
 // runDetect letterboxes the frame, runs YOLOv8-face, and returns NMS-filtered detections in
 // original-frame pixel coordinates, gated by confThresh (and iouThresh for raw exports).
 // Caller holds p.mu.
-func (p *pipeline) runDetect(img image.Image, confThresh, iouThresh float64) ([]faceDetection, error) {
+func (p *Pipeline) runDetect(img image.Image, confThresh, iouThresh float64) ([]faceDetection, error) {
 	lb := letterbox(img, p.detectSpec.InputSize, p.detectSpec.InputSize)
 	copy(p.detectIn.GetData(), inputTensor(lb, p.detectSpec))
 	if err := p.detect.Run(); err != nil {
@@ -443,7 +548,7 @@ func (p *pipeline) runDetect(img image.Image, confThresh, iouThresh float64) ([]
 
 // runEmbed runs SFace on an aligned 112×112 crop, returning a copy of the embedding (the
 // output tensor is reused across calls). Caller holds p.mu.
-func (p *pipeline) runEmbed(aligned *image.RGBA) ([]float32, error) {
+func (p *Pipeline) runEmbed(aligned *image.RGBA) ([]float32, error) {
 	copy(p.embedIn.GetData(), inputTensor(aligned, p.embedSpec))
 	if err := p.embed.Run(); err != nil {
 		return nil, fmt.Errorf("face: embed: %w", err)
@@ -454,18 +559,24 @@ func (p *pipeline) runEmbed(aligned *image.RGBA) ([]float32, error) {
 	return emb, nil
 }
 
-func (p *pipeline) destroy() {
-	for _, s := range []*ort.AdvancedSession{p.detect, p.embed, p.vis, p.exprMesh, p.exprBS} {
-		if s != nil {
-			s.Destroy()
+// destroy frees every session and tensor the pipeline holds and forgets them, so a second
+// call finds nothing to free. Caller holds p.mu, or is the only holder of p.
+func (p *Pipeline) destroy() error {
+	var errs []error
+	for _, s := range []**ort.AdvancedSession{&p.detect, &p.embed, &p.vis, &p.exprMesh, &p.exprBS} {
+		if *s != nil {
+			errs = append(errs, (*s).Destroy())
+			*s = nil
 		}
 	}
-	for _, t := range []*ort.Tensor[float32]{p.detectIn, p.detectOut, p.embedIn, p.embedOut, p.visIn, p.visOut,
-		p.exprMeshIn, p.exprMeshOut, p.exprMeshPres, p.exprBSIn, p.exprBSOut} {
-		if t != nil {
-			t.Destroy()
+	for _, t := range []**ort.Tensor[float32]{&p.detectIn, &p.detectOut, &p.embedIn, &p.embedOut, &p.visIn, &p.visOut,
+		&p.exprMeshIn, &p.exprMeshOut, &p.exprMeshPres, &p.exprBSIn, &p.exprBSOut} {
+		if *t != nil {
+			errs = append(errs, (*t).Destroy())
+			*t = nil
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // decodeRGBA decodes the first image/video frame of path to *image.RGBA using MediaMolder's

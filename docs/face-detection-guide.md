@@ -198,18 +198,71 @@ face.SetIntraOpThreads(2) // before the first face call; 0 clears it
   default. Anything else stops the face models loading, with an error that names the
   variable, so a cap is never dropped unnoticed.
 - It applies to every face session: detector, embedder, visibility and expression.
-- The face models load once per process and read the cap then. Set it at startup; a later
-  change has no effect on a loaded pipeline.
+- The package-level functions load the face models once per process and read the cap
+  then. Set it at startup; a later change has no effect on a loaded pipeline.
 - When a cap is set, the line `face: onnx intra-op threads: N` is printed to stderr as the
   models load.
-- Boxes, landmarks and visibility are the same at any setting. Embedding values can differ
-  in their last bits, by about 1e-7 on the unit vector, because the runtime splits some
-  sums differently at different thread counts. The default pool follows the machine's core
-  count, so the same holds between machines with no cap set; a fixed cap removes that one
-  source of difference.
+- The cap changes results in their last bits only, because the runtime splits some sums
+  differently at different thread counts. Scores and embedding values can differ by a few
+  parts in ten million. Boxes and landmarks are whole pixels and were the same at every
+  cap in our tests; a coordinate that falls within about a thousandth of a pixel of a
+  rounding boundary can move by one pixel. At one cap, results are the same to the bit
+  from run to run.
+- The default pool follows the machine's core count, so the same holds between machines
+  with no cap set; a fixed cap removes that one source of difference.
 
-Face inference runs one picture at a time in a process, so the cap is also the most cores
-the face models use.
+The package-level functions run one picture at a time in a process, so the cap is also the
+most cores they use. To run several pictures at once, load
+[pipelines of your own](#several-pipelines-in-one-process).
+
+## Several pipelines in one process
+
+`face.AnalyzeImage`, `face.DetectImage` and the rest of the package-level functions share
+one set of models, loaded on first use, and run one call at a time. A Go program that
+detects faces from several goroutines can load pipelines of its own instead. Each has its
+own sessions, so calls on different pipelines run side by side:
+
+```go
+p, err := face.NewPipeline(face.PipelineConfig{
+    DetectOnly:     true, // no embedder: boxes and landmarks only
+    IntraOpThreads: 1,    // one core per pipeline
+})
+if err != nil {
+    return err
+}
+defer p.Close()
+
+faces, err := p.DetectImage(img)
+```
+
+A worker pool is a channel of pipelines: take one, call it, put it back. Four pipelines
+of one thread each use four cores between them, however many goroutines ask.
+
+| `PipelineConfig` field | Meaning |
+|---|---|
+| `ModelsDir` | Directory the models are read from. Empty means `face.SetModelsDir`, else `MEDIAMOLDER_FACE_MODELS`. |
+| `IntraOpThreads` | Thread cap of each session of this pipeline, 1 to 1024. `0` means `face.SetIntraOpThreads`, else `MEDIAMOLDER_FACE_INTRA_OP_THREADS`, else the runtime's default. Anything else is an error. |
+| `DetectOnly` | Leave the embedder unloaded (a 37 MB model). `DetectImage` works; a call that asks for embeddings returns `face.ErrNoEmbedder`. |
+
+- **Methods.** `AnalyzeImage`, `DetectImage` and `AnalyzeImageOpts` do what the
+  package-level functions of the same names do. `ModelsDir`, `ActiveExecutionProvider`
+  and `IntraOpThreads` report what this pipeline loaded with.
+- **Concurrency.** A pipeline is safe to call from several goroutines, and runs their
+  calls one at a time. Throughput comes from the number of pipelines.
+- **Close.** `Close` frees the sessions, which live outside the Go heap. It waits for a
+  call that is running, can be called twice, and every later call returns
+  `face.ErrPipelineClosed`.
+- **Results.** A pipeline gives the faces the package-level functions give at the same
+  thread cap, to the bit. Between different caps, see [CPU threads](#cpu-threads).
+- **Execution provider.** Chosen by `MEDIAMOLDER_FACE_EP`, as for the package-level
+  functions. On a GPU provider every pipeline has a session on the same device.
+- **Not on a pipeline.** Face visibility and expression stay with
+  `face.AssessFaceVisibility` and `face.AssessFaceExpression`.
+- **Memory.** Each pipeline holds its own copy of the models in the runtime. Whether a
+  pool of one-thread pipelines beats one pipeline with several threads depends on how
+  well a single inference scales on the machine: measure both before sizing a pool.
+- **Default build.** Without the `with_onnx` tag, `NewPipeline` returns
+  `face.ErrUnsupported`, as every other entry point does.
 
 ## Notes
 

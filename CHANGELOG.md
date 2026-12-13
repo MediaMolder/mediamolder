@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`face.Pipeline`: several sets of face models in one process.**
+  `face.NewPipeline` loads a pipeline of its own, with its own ONNX
+  sessions, so that calls on different pipelines run side by side where the
+  package-level functions run one call at a time. `PipelineConfig` gives
+  the models directory, the thread cap of its sessions and `DetectOnly`,
+  which leaves the embedder unloaded. The pipeline has `AnalyzeImage`,
+  `DetectImage`, `AnalyzeImageOpts` and `Close`; a closed or nil pipeline
+  returns `face.ErrPipelineClosed`, and embeddings asked of a detect-only
+  one return `face.ErrNoEmbedder`. A pipeline gives the faces the
+  package-level functions give at the same thread cap, to the bit. The
+  package-level functions are unchanged. Without the `with_onnx` tag
+  `NewPipeline` returns `face.ErrUnsupported`. See
+  [docs/face-detection-guide.md](docs/face-detection-guide.md#several-pipelines-in-one-process).
+
 - **`av.BGR24LumaGrid`.** One pass over a packed BGR24 picture gives its
   luma plane and the sums of B, G and R over each cell of a grid, sixteen
   pixels at a time: NEON on arm64, SSSE3 on x86-64 when the CPU has it,

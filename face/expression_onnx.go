@@ -85,7 +85,7 @@ func AssessFaceExpression(img image.Image, bbox [4]int, landmarks [numLandmarks]
 // serialises on p.mu. CPU-pinned like the visibility session (the shared session options
 // were destroyed after pipeline construction), which also keeps it deterministic; a 256²
 // landmark pass + a 146-point MLP are a few ms there.
-func (p *pipeline) ensureExpr() error {
+func (p *Pipeline) ensureExpr() error {
 	initMu.Lock()
 	defer initMu.Unlock()
 	if p.exprBS != nil {
