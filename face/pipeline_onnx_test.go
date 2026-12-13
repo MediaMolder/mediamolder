@@ -341,3 +341,48 @@ func TestPipelineModelsDir(t *testing.T) {
 		t.Errorf("error %q does not name %s", err, DefaultEmbedSpec.Filename)
 	}
 }
+
+// anyImage hides a picture's type, so that it is read through image.Image.
+type anyImage struct{ image.Image }
+
+// An *image.RGBA is letterboxed straight into the detector's input. The input it leaves
+// there, and the faces and embeddings that come of it, are those of the same picture read
+// through image.Image, and the call no longer allocates for every pixel.
+func TestPipelineRGBADirect(t *testing.T) {
+	needFaceModels(t)
+	p, err := NewPipeline(PipelineConfig{IntraOpThreads: 1})
+	if err != nil {
+		t.Skipf("face pipeline not capable (models/onnxruntime missing): %v", err)
+	}
+	defer func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, size := range [][2]int{{1280, 720}, {720, 1280}, {1919, 1079}} {
+		rgba := facesPicture(size[0], size[1])
+		want, err := p.AnalyzeImage(anyImage{rgba})
+		if err != nil || len(want) != 3 {
+			t.Fatalf("%dx%d through image.Image: %d faces, %v", size[0], size[1], len(want), err)
+		}
+		wantIn := append([]float32(nil), p.detectIn.GetData()...)
+		got, err := p.AnalyzeImage(rgba)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotIn := p.detectIn.GetData()
+		for i := range wantIn {
+			if math.Float32bits(gotIn[i]) != math.Float32bits(wantIn[i]) {
+				t.Fatalf("%dx%d: input value %d is %g, want %g", size[0], size[1], i, gotIn[i], wantIn[i])
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%dx%d:\n got %+v\nwant %+v", size[0], size[1], got, want)
+		}
+	}
+
+	rgba := facesPicture(1280, 720)
+	if allocs := testing.AllocsPerRun(5, func() { _, _ = p.DetectImage(rgba) }); allocs > 100 {
+		t.Errorf("DetectImage on an *image.RGBA makes %.0f allocations", allocs)
+	}
+}

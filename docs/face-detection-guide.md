@@ -272,6 +272,9 @@ of one thread each use four cores between them, however many goroutines ask.
 - **Performance.** Embedding roughly doubles per-face work; leave `--embeddings` off
   when you only need boxes/landmarks (the CLI's `DetectImage` fast path). Use `--every`
   / `every` to sub-sample long videos.
+  From Go, pass the picture as an `*image.RGBA` (what `Frame.ToRGBA` returns): it is
+  read straight into the detector's input, where any other `image.Image` is first
+  copied one pixel at a time, at about 5 ms and 230,000 allocations a call.
 
 - **People and balls too.** The [`detect`](detect-guide.md) package returns people, sports
   balls, and faces from one decoded picture through a single Go call.

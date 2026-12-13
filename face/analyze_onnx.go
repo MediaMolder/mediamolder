@@ -72,6 +72,8 @@ type Pipeline struct {
 	detect         *ort.AdvancedSession
 	detectIn       *ort.Tensor[float32]
 	detectOut      *ort.Tensor[float32]
+	detectLUT      *[3][256]float32 // tensorLUT(detectSpec), for letterboxRGBAInto
+	detectCols     []int32          // its scratch, one entry per input column
 
 	embedSpec ModelSpec
 	embed     *ort.AdvancedSession
@@ -478,6 +480,7 @@ func newPipeline(cfg PipelineConfig, announce bool) (*Pipeline, error) {
 		return nil, err
 	}
 	s := p.detectSpec.InputSize
+	p.detectLUT, p.detectCols = tensorLUT(p.detectSpec), make([]int32, s)
 	if p.detectIn, err = ort.NewTensor(ort.NewShape(1, 3, int64(s), int64(s)), make([]float32, 3*s*s)); err != nil {
 		return nil, err
 	}
@@ -528,10 +531,16 @@ func newPipeline(cfg PipelineConfig, announce bool) (*Pipeline, error) {
 
 // runDetect letterboxes the frame, runs YOLOv8-face, and returns NMS-filtered detections in
 // original-frame pixel coordinates, gated by confThresh (and iouThresh for raw exports).
+// An *image.RGBA, which is what a decoded frame is, is letterboxed straight into the
+// session's input; any other picture goes through a letterboxed copy, to the same values.
 // Caller holds p.mu.
 func (p *Pipeline) runDetect(img image.Image, confThresh, iouThresh float64) ([]faceDetection, error) {
-	lb := letterbox(img, p.detectSpec.InputSize, p.detectSpec.InputSize)
-	copy(p.detectIn.GetData(), inputTensor(lb, p.detectSpec))
+	if rgba, ok := img.(*image.RGBA); ok && rgbaCovered(rgba) {
+		letterboxRGBAInto(p.detectIn.GetData(), rgba, p.detectSpec.InputSize, p.detectLUT, p.detectSpec.SwapRB, p.detectCols)
+	} else {
+		lb := letterbox(img, p.detectSpec.InputSize, p.detectSpec.InputSize)
+		copy(p.detectIn.GetData(), inputTensor(lb, p.detectSpec))
+	}
 	if err := p.detect.Run(); err != nil {
 		return nil, fmt.Errorf("face: detect: %w", err)
 	}

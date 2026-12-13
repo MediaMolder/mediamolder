@@ -271,6 +271,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **`face`: a decoded frame is letterboxed straight into the detector.**
+  A picture held as an `*image.RGBA`, which is what `Frame.ToRGBA` and the
+  `face_detect` node hand over, is now read where it lies and written into
+  the detector's input in one pass. Before, it was drawn through
+  `image.Image` one pixel at a time onto a 640×640 copy, which was then
+  converted to a new tensor and copied again: 5.5 ms, 7.5 MB and 230,000
+  allocations a call, now 0.6 ms and none (1280×720 or 1920×1080, Apple
+  M1 Pro). A whole detection goes from 132 ms to 127 ms on one thread and
+  from 47 ms to 42 ms on four. The input is the same to the bit, so faces
+  and embeddings are unchanged. Other picture types take the old path.
+
 - **`scene_change_mc`: faster luma, thumbnail and half-size picture.**
   The two stages ahead of the frame costs took 4.2 ms of a 1080p frame and
   now take 1.5 ms, or 0.8 ms in a `with_x264asm` build (Apple M1 Pro, one
