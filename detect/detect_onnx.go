@@ -52,7 +52,7 @@ func Open(cfg Config) (*Detector, error) {
 	if cfg.FaceModels != "" {
 		if err := openFaces(cfg); err != nil {
 			if d.closeFn != nil {
-				d.closeFn()
+				_ = d.closeFn() // the face models' failure is the one reported
 			}
 			return nil, fmt.Errorf("face models: %w", err)
 		}

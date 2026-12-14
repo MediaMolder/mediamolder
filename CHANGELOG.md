@@ -422,6 +422,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`YOLODetector.Close` reports a failed release.** `Close` always
+  returned nil, whatever onnxruntime said when the session and its
+  tensors were freed. It now returns those errors, joined. A failed
+  `Init` still reports its own error only.
+
 - **Number params refused for their Go type.** `scene_change`
   `threshold` given as a Go `int`, `log_every` on `frame_counter` and
   `frame_info` given as an `int64`, `pts_threshold` on `scene_change`
