@@ -27,7 +27,7 @@ type convertCmdRequest struct {
 // Wave 5–7 schema-promoted flags encountered during import.
 type convertCmdResponse struct {
 	Config      *job.Config `json:"config"`
-	Unsupported []string         `json:"unsupported,omitempty"`
+	Unsupported []string    `json:"unsupported,omitempty"`
 }
 
 // handleConvertCmd parses an FFmpeg-style command line into a mediamolder

@@ -43,10 +43,10 @@ type JobStatusRecord struct {
 // TaskRecord holds a task together with its current status and optional result.
 type TaskRecord struct {
 	Task       job.Task        `json:"task"`
-	Status     TaskStatus           `json:"status"`
+	Status     TaskStatus      `json:"status"`
 	Result     *job.TaskResult `json:"result,omitempty"`
-	LeaseUntil time.Time            `json:"lease_until,omitempty"`
-	UpdatedAt  time.Time            `json:"updated_at"`
+	LeaseUntil time.Time       `json:"lease_until,omitempty"`
+	UpdatedAt  time.Time       `json:"updated_at"`
 }
 
 // DeadLetterRecord holds a task that exhausted its retry budget.

@@ -26,10 +26,10 @@ var capabilitiesYAML []byte
 type Status string
 
 const (
-	StatusCovered     Status = "covered"
-	StatusPartial     Status = "partial"
-	StatusMissing     Status = "missing"
-	StatusOutOfScope  Status = "out-of-scope"
+	StatusCovered    Status = "covered"
+	StatusPartial    Status = "partial"
+	StatusMissing    Status = "missing"
+	StatusOutOfScope Status = "out-of-scope"
 )
 
 // Flag is one entry in the registry: an FFmpeg CLI flag (or

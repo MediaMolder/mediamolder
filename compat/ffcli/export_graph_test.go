@@ -153,7 +153,7 @@ func TestExportGraph_RoundTrip(t *testing.T) {
 			// its Params and the FPSMode shorthand on its
 			// Internal.Encoder. The graph-sourced view must
 			// surface all three identically to the shorthand path.
-			name: "implicit_encoder_with_filter_and_shorthand",			cfg: &job.Config{
+			name: "implicit_encoder_with_filter_and_shorthand", cfg: &job.Config{
 				SchemaVersion: "1.2",
 				Inputs:        []job.Input{{ID: "in0", URL: "in.mp4"}},
 				Graph: job.GraphDef{

@@ -199,10 +199,10 @@ func (d *DynamoDBStore) UpsertTask(ctx context.Context, t job.Task, status TaskS
 	}
 	// Write reverse index for GetTask by task ID.
 	rev := dynItem{
-		"PK":   dynS("TASKIDX#" + t.ID),
-		"SK":   dynS("REV"),
-		"pk":   dynS("JOB#" + t.JobID),
-		"sk":   dynS(sk),
+		"PK": dynS("TASKIDX#" + t.ID),
+		"SK": dynS("REV"),
+		"pk": dynS("JOB#" + t.JobID),
+		"sk": dynS(sk),
 	}
 	return d.putItem(ctx, rev, "")
 }
@@ -453,9 +453,9 @@ func (d *DynamoDBStore) getItem(ctx context.Context, key dynKey) (dynItem, error
 // updateItem calls DynamoDB UpdateItem.
 func (d *DynamoDBStore) updateItem(ctx context.Context, key dynKey, updateExpr string, vals map[string]dynAttr) error {
 	req := map[string]any{
-		"TableName":                d.table,
-		"Key":                      key,
-		"UpdateExpression":         updateExpr,
+		"TableName":                 d.table,
+		"Key":                       key,
+		"UpdateExpression":          updateExpr,
 		"ExpressionAttributeValues": vals,
 	}
 	_, err := d.call(ctx, "DynamoDB_20120810.UpdateItem", req)

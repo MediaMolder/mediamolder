@@ -99,7 +99,7 @@ func queryVAAPIDisplayName(driPath string) string {
 	}
 
 	// /dev/dri/renderD128 → sysfs: /sys/class/drm/renderD128/device/vendor
-	node := filepath.Base(driPath)                         // "renderD128"
+	node := filepath.Base(driPath)                          // "renderD128"
 	base := filepath.Join("/sys/class/drm", node, "device") // "/sys/class/drm/renderD128/device"
 
 	vendor := readHexU16(filepath.Join(base, "vendor"))
