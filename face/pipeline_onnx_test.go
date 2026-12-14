@@ -117,6 +117,16 @@ func sameFacesNear(a, b []Face) bool {
 	return true
 }
 
+// packageLevelRunsLike reports whether the package-level pipeline runs on p's provider
+// with p's thread cap. It is loaded once per process, so a test before this one may have
+// loaded it on a provider this test did not choose, and then the two do not give the same
+// numbers.
+func packageLevelRunsLike(p *Pipeline) bool {
+	initMu.Lock()
+	defer initMu.Unlock()
+	return pipe != nil && pipe.provider == p.provider && pipe.threads == p.threads
+}
+
 // Detect-only pipelines used from many goroutines at once, some sharing a pipeline, all
 // give the same faces to the bit, the faces the package-level functions give, and the
 // package-level pipeline is none the worse for it.
@@ -144,12 +154,15 @@ func TestPipelinePool(t *testing.T) {
 		pool[i] = p
 	}
 	// The package-level pipeline has the runtime's thread count and these have one thread,
-	// so the scores may differ in their last bits; the boxes and landmarks may not.
+	// so the scores may differ in their last bits; the boxes and landmarks may not. On
+	// another provider it is not held to these at all.
 	want, err := pool[0].DetectImage(img)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sameFacesNear(want, global) {
+	if ep := ActiveExecutionProvider(); ep != pool[0].ActiveExecutionProvider() {
+		t.Logf("the package-level pipeline runs on %q: not compared", ep)
+	} else if !sameFacesNear(want, global) {
 		t.Fatalf("a pipeline of its own:\n got %+v\nand the package-level one\n     %+v", want, global)
 	}
 	var wg sync.WaitGroup
@@ -180,7 +193,9 @@ func TestPipelinePool(t *testing.T) {
 			t.Errorf("embeddings on a detect-only pipeline: %v, %v, want nil, ErrNoEmbedder", faces, err)
 		}
 	}
-	if again, err := DetectImage(img); err != nil || !reflect.DeepEqual(again, global) {
+	// To the bit on the CPU provider; another provider is not known to repeat itself so.
+	again, err := DetectImage(img)
+	if same := reflect.DeepEqual(again, global) || (ActiveExecutionProvider() != "cpu" && sameFacesNear(again, global)); err != nil || !same {
 		t.Errorf("the package-level pipeline afterwards: %+v, %v", again, err)
 	}
 }
@@ -226,7 +241,7 @@ func TestPipelineThreadCapChangesLastBitsOnly(t *testing.T) {
 }
 
 // A pipeline with the embedder gives the faces and embeddings the package-level functions
-// give, at the same thread cap.
+// give, on the same provider at the same thread cap.
 func TestPipelineWithEmbedder(t *testing.T) {
 	needFaceModels(t)
 	img := facesPicture(1280, 720)
@@ -234,10 +249,17 @@ func TestPipelineWithEmbedder(t *testing.T) {
 	if err != nil {
 		t.Skipf("face pipeline not capable (models/onnxruntime missing): %v", err)
 	}
-	if len(want) != 3 || len(want[0].Embedding) != embedDim {
-		t.Fatalf("the package-level pipeline: %d faces, embedding of %d", len(want), len(want[0].Embedding))
-	}
 	p := loadPipeline(t, PipelineConfig{})
+	if !packageLevelRunsLike(p) {
+		// A second pipeline, loaded as p was, stands in for the package-level one.
+		t.Logf("the package-level pipeline runs on %q: compared with a second pipeline", ActiveExecutionProvider())
+		if want, err = loadPipeline(t, PipelineConfig{}).AnalyzeImage(img); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(want) != 3 || len(want[0].Embedding) != embedDim {
+		t.Fatalf("the reference pipeline: %d faces, embedding of %d", len(want), len(want[0].Embedding))
+	}
 	got, err := p.AnalyzeImage(img)
 	if err != nil {
 		t.Fatal(err)
