@@ -52,7 +52,7 @@ func TestFaceSessionOptionsForceCPU(t *testing.T) {
 		}
 		if opts != nil {
 			t.Errorf("%q: opts = non-nil, want nil (CPU uses default options)", v)
-			opts.Destroy()
+			_ = opts.Destroy()
 		}
 		if provider != "cpu" {
 			t.Errorf("%q: provider = %q, want cpu", v, provider)
@@ -92,7 +92,9 @@ func TestFaceSessionOptionsThreadCap(t *testing.T) {
 	if opts == nil {
 		t.Fatal("opts = nil with a cap of 2: the CPU sessions would not be capped")
 	}
-	opts.Destroy()
+	if err := opts.Destroy(); err != nil {
+		t.Error(err)
+	}
 	if provider != "cpu" {
 		t.Errorf("provider = %q, want cpu", provider)
 	}
