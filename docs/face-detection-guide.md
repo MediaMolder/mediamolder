@@ -200,8 +200,9 @@ face.SetIntraOpThreads(2) // before the first face call; 0 clears it
 - It applies to every face session: detector, embedder, visibility and expression.
 - The package-level functions load the face models once per process and read the cap
   then. Set it at startup; a later change has no effect on a loaded pipeline.
-- When a cap is set, the line `face: onnx intra-op threads: N` is printed to stderr as the
-  models load.
+- When a cap is set, the package-level pipeline prints the line
+  `face: onnx intra-op threads: N` to stderr as its models load. A pipeline loaded with
+  `face.NewPipeline` prints nothing; read its cap with `IntraOpThreads()`.
 - The cap changes results in their last bits only, because the runtime splits some sums
   differently at different thread counts. Scores and embedding values can differ by a few
   parts in ten million. Boxes and landmarks are whole pixels and were the same at every

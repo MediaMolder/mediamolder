@@ -175,9 +175,9 @@ func AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) {
 // NewPipeline loads a pipeline of its own from cfg: the runtime is initialised if it is not
 // yet, the detector is read from the models directory, checked against its pinned SHA-256
 // and given a session, and so is the embedder unless cfg.DetectOnly. The execution provider
-// is chosen as for the package-level functions, by EnvFaceEP. A cfg that cannot be used is
-// refused before the runtime or a model file is touched. Nothing is left loaded on an
-// error.
+// is chosen as for the package-level functions, by EnvFaceEP. A thread cap that cannot be
+// used is refused before the runtime or a model file is touched; a models directory that
+// cannot be is found when its first model is read. Nothing is left loaded on an error.
 //
 // Each pipeline holds its sessions' memory until [Pipeline.Close]. Loading is serialised
 // across the process; using the loaded pipelines is not.
