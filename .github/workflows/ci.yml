@@ -36,8 +36,7 @@ jobs:
       - name: Install FFmpeg build deps (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y \
+          scripts/ci/apt-install.sh \
             build-essential nasm pkg-config \
             libx264-dev libx265-dev libvpx-dev libopus-dev \
             libass-dev libfreetype6-dev libfontconfig1-dev \
@@ -204,8 +203,7 @@ jobs:
 
       - name: Install build deps
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y \
+          scripts/ci/apt-install.sh \
             build-essential nasm pkg-config clang-19 libclang-rt-19-dev \
             libx264-dev libx265-dev libvpx-dev libopus-dev \
             libass-dev libfreetype6-dev libfontconfig1-dev \
@@ -317,8 +315,7 @@ jobs:
 
       - name: Install build deps
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y \
+          scripts/ci/apt-install.sh \
             build-essential nasm pkg-config \
             libx264-dev libx265-dev libvpx-dev libopus-dev \
             libass-dev libfreetype6-dev libfontconfig1-dev \
@@ -404,8 +401,7 @@ jobs:
 
       - name: Install build deps
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y \
+          scripts/ci/apt-install.sh \
             build-essential nasm pkg-config \
             libx264-dev libx265-dev libvpx-dev libopus-dev \
             libass-dev libfreetype6-dev libfontconfig1-dev \
@@ -508,8 +504,7 @@ jobs:
 
       - name: Install build deps
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y build-essential pkg-config libturbojpeg0-dev
+          scripts/ci/apt-install.sh build-essential pkg-config libturbojpeg0-dev
 
       - name: Build and test (with_turbojpeg)
         run: |
@@ -540,8 +535,7 @@ jobs:
 
       - name: Install build deps
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y build-essential nasm clang-19 libclang-rt-19-dev
+          scripts/ci/apt-install.sh build-essential nasm clang-19 libclang-rt-19-dev
 
       - name: Build x264 (pinned commit, static)
         run: |
@@ -587,8 +581,7 @@ jobs:
 
       - name: Install build deps
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y build-essential zlib1g-dev
+          scripts/ci/apt-install.sh build-essential zlib1g-dev
 
       - name: Cache bundled LibRaw
         uses: actions/cache@v4
