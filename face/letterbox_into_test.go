@@ -113,6 +113,7 @@ func BenchmarkDetectorInput(b *testing.B) {
 		b.Run(fmt.Sprintf("old/%dx%d", sz[0], sz[1]), func(b *testing.B) {
 			b.ReportAllocs()
 			dst := make([]float32, 3*n*n)
+			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				copy(dst, letterboxOld(src, spec))
 			}
@@ -120,6 +121,7 @@ func BenchmarkDetectorInput(b *testing.B) {
 		b.Run(fmt.Sprintf("direct/%dx%d", sz[0], sz[1]), func(b *testing.B) {
 			b.ReportAllocs()
 			dst, lut, cols := make([]float32, 3*n*n), tensorLUT(spec), make([]int32, n)
+			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				letterboxRGBAInto(dst, src, n, lut, spec.SwapRB, cols)
 			}

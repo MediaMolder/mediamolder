@@ -215,6 +215,7 @@ func TestPipelineThreadCapChangesLastBitsOnly(t *testing.T) {
 			if err != nil {
 				t.Skipf("face pipeline not capable (models/onnxruntime missing): %v", err)
 			}
+			t.Cleanup(func() { _ = p.Close() }) // for a test that stops before the Close below
 			faces, err := p.DetectImage(img)
 			if err != nil || len(faces) != 3 {
 				t.Fatalf("%dx%d, %d threads: %d faces, %v", size[0], size[1], threads, len(faces), err)
