@@ -40,7 +40,7 @@ func rgbaCovered(src *image.RGBA) bool {
 // and swapRB is spec.SwapRB. It reads src's bytes where they lie and writes each tensor
 // value once: no picture, no tensor and no colour value is made on the way. cols is scratch
 // of at least n entries. src must pass rgbaCovered.
-func letterboxRGBAInto(dst []float32, src *image.RGBA, n int, lut *[3][256]float32, swapRB bool, cols []int32) {
+func letterboxRGBAInto(dst []float32, src *image.RGBA, n int, lut *[3][256]float32, swapRB bool, cols []int) {
 	plane := n * n
 	p0, p1, p2 := dst[:plane], dst[plane:2*plane], dst[2*plane:3*plane]
 	// pad writes the value of a zero pixel, which is what letterbox leaves around the
@@ -76,10 +76,7 @@ func letterboxRGBAInto(dst []float32, src *image.RGBA, n int, lut *[3][256]float
 
 	// The source column of each tensor column, as an offset into a row of pixels.
 	cols = cols[:x1-x0]
-	for i := range cols {
-		sx := min(int(float64(x0+i)/scale+0.5), origW-1)
-		cols[i] = int32(4 * sx)
-	}
+	sourceCols(cols, x0, scale, origW)
 	first, third := 0, 2 // the byte of a pixel that plane 0 and plane 2 take
 	if swapRB {
 		first, third = 2, 0
@@ -99,5 +96,13 @@ func letterboxRGBAInto(dst []float32, src *image.RGBA, n int, lut *[3][256]float
 			o1[i] = lut[1][px[1]]
 			o2[i] = lut[2][px[third]]
 		}
+	}
+}
+
+// sourceCols fills cols with the source column each tensor column from x0 on takes, as an
+// offset into a row of origW pixels scaled by scale.
+func sourceCols(cols []int, x0 int, scale float64, origW int) {
+	for i := range cols {
+		cols[i] = 4 * min(int(float64(x0+i)/scale+0.5), origW-1)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -35,7 +36,7 @@ func letterboxNew(src *image.RGBA, spec ModelSpec) []float32 {
 	for i := range dst {
 		dst[i] = float32(math.NaN()) // every value must be written
 	}
-	letterboxRGBAInto(dst, src, n, tensorLUT(spec), spec.SwapRB, make([]int32, n))
+	letterboxRGBAInto(dst, src, n, tensorLUT(spec), spec.SwapRB, make([]int, n))
 	return dst
 }
 
@@ -83,6 +84,22 @@ func TestLetterboxRGBAIntoMatchesOld(t *testing.T) {
 }
 
 // A picture whose buffer is shorter than its rectangle says is not read directly.
+// A row can be too long for a byte offset into it to fit 32 bits. The offsets are held to
+// whole-number arithmetic: column i of n takes pixel round(i*origW/n).
+func TestSourceColsLongRow(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("a row this long does not fit in memory here")
+	}
+	const n, origW = 640, 1 << 30
+	cols := make([]int, n)
+	sourceCols(cols, 0, float64(n)/origW, origW)
+	for i, c := range cols {
+		if want := 4 * ((2*int64(i)*origW + n) / (2 * n)); int64(c) != want {
+			t.Fatalf("column %d: offset %d, want %d", i, c, want)
+		}
+	}
+}
+
 func TestRGBACovered(t *testing.T) {
 	good := noisePicture(0, 0, 8, 6, 1)
 	if !rgbaCovered(good) {
@@ -120,7 +137,7 @@ func BenchmarkDetectorInput(b *testing.B) {
 		})
 		b.Run(fmt.Sprintf("direct/%dx%d", sz[0], sz[1]), func(b *testing.B) {
 			b.ReportAllocs()
-			dst, lut, cols := make([]float32, 3*n*n), tensorLUT(spec), make([]int32, n)
+			dst, lut, cols := make([]float32, 3*n*n), tensorLUT(spec), make([]int, n)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				letterboxRGBAInto(dst, src, n, lut, spec.SwapRB, cols)

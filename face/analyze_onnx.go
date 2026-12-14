@@ -73,7 +73,7 @@ type Pipeline struct {
 	detectIn       *ort.Tensor[float32]
 	detectOut      *ort.Tensor[float32]
 	detectLUT      *[3][256]float32 // tensorLUT(detectSpec), for letterboxRGBAInto
-	detectCols     []int32          // its scratch, one entry per input column
+	detectCols     []int            // its scratch, one entry per input column
 
 	embedSpec ModelSpec
 	embed     *ort.AdvancedSession
@@ -480,7 +480,7 @@ func newPipeline(cfg PipelineConfig, announce bool) (*Pipeline, error) {
 		return nil, err
 	}
 	s := p.detectSpec.InputSize
-	p.detectLUT, p.detectCols = tensorLUT(p.detectSpec), make([]int32, s)
+	p.detectLUT, p.detectCols = tensorLUT(p.detectSpec), make([]int, s)
 	if p.detectIn, err = ort.NewTensor(ort.NewShape(1, 3, int64(s), int64(s)), make([]float32, 3*s*s)); err != nil {
 		return nil, err
 	}
