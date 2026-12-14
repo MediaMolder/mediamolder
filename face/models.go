@@ -97,6 +97,41 @@ func resolveIntraOpThreads() (int, error) {
 	return n, nil
 }
 
+// PipelineConfig says how [NewPipeline] loads one pipeline. The zero value loads what the
+// package-level functions load.
+type PipelineConfig struct {
+	// ModelsDir is the directory the models are read from. Empty means the SetModelsDir
+	// override, else EnvModelsDir.
+	ModelsDir string
+
+	// IntraOpThreads caps the CPU threads of each session of this pipeline: a whole number
+	// from 1 to 1024. 0 means the SetIntraOpThreads override, else EnvIntraOpThreads, else
+	// the runtime's default. Any other value stops the pipeline loading.
+	IntraOpThreads int
+
+	// DetectOnly leaves the embedder unloaded, with the memory it would take. The pipeline
+	// then detects and aligns only: a call that asks for embeddings returns ErrNoEmbedder.
+	DetectOnly bool
+}
+
+// threads returns the thread cap of a pipeline loaded from c: the config's own when it has
+// one, else the one the package-level settings give, 0 being the runtime's default. A value
+// that cannot be a cap is an error, found before the runtime or a model file is touched.
+func (c PipelineConfig) threads() (int, error) {
+	if c.IntraOpThreads < 0 || c.IntraOpThreads > maxIntraOpThreads {
+		return 0, fmt.Errorf("face: PipelineConfig.IntraOpThreads %d is not a whole number from 0 to %d",
+			c.IntraOpThreads, maxIntraOpThreads)
+	}
+	if c.IntraOpThreads > 0 {
+		return c.IntraOpThreads, nil
+	}
+	n, err := resolveIntraOpThreads()
+	if err != nil {
+		return 0, fmt.Errorf("face: %w", err)
+	}
+	return n, nil
+}
+
 // ModelsDir returns the SetModelsDir override, or "" when none is set. A caller that sets the
 // override for one attempt can read it first and put it back.
 func ModelsDir() string {

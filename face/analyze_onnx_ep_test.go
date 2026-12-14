@@ -104,9 +104,9 @@ func TestNewPipelineBadThreadCap(t *testing.T) {
 	defer SetIntraOpThreads(0)
 	SetIntraOpThreads(0)
 	t.Setenv(EnvIntraOpThreads, "two")
-	p, err := newPipeline()
+	p, err := newPipeline(PipelineConfig{}, false)
 	if err == nil {
-		p.destroy()
+		_ = p.destroy()
 		t.Fatal("newPipeline loaded with MEDIAMOLDER_FACE_INTRA_OP_THREADS=two")
 	}
 	if want := "face: " + EnvIntraOpThreads; !strings.HasPrefix(err.Error(), want) {
@@ -123,11 +123,15 @@ func TestPipelineThreadCapAllSessions(t *testing.T) {
 	defer SetIntraOpThreads(0)
 	SetIntraOpThreads(2)
 	t.Setenv(EnvFaceEP, "cpu")
-	p, err := newPipeline()
+	p, err := newPipeline(PipelineConfig{}, false)
 	if err != nil {
 		t.Skipf("face pipeline not capable (models/onnxruntime missing): %v", err)
 	}
-	defer p.destroy()
+	defer func() {
+		if err := p.destroy(); err != nil {
+			t.Errorf("destroy: %v", err)
+		}
+	}()
 	if p.threads != 2 {
 		t.Fatalf("pipeline cap = %d, want 2", p.threads)
 	}

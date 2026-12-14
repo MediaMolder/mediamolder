@@ -35,3 +35,33 @@ func AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) { return nil, 
 
 // ActiveExecutionProvider reports the ONNX execution provider in use; this build has none.
 func ActiveExecutionProvider() string { return "" }
+
+// Pipeline is one loaded set of face models. This build cannot load one: [NewPipeline]
+// always fails, and the methods are here so that callers compile.
+type Pipeline struct{}
+
+// NewPipeline is unavailable without the `with_onnx` build tag.
+func NewPipeline(PipelineConfig) (*Pipeline, error) { return nil, ErrUnsupported }
+
+// AnalyzeImage is unavailable without the `with_onnx` build tag.
+func (p *Pipeline) AnalyzeImage(img image.Image) ([]Face, error) { return nil, ErrUnsupported }
+
+// DetectImage is unavailable without the `with_onnx` build tag.
+func (p *Pipeline) DetectImage(img image.Image) ([]Face, error) { return nil, ErrUnsupported }
+
+// AnalyzeImageOpts is unavailable without the `with_onnx` build tag.
+func (p *Pipeline) AnalyzeImageOpts(img image.Image, o Options) ([]Face, error) {
+	return nil, ErrUnsupported
+}
+
+// ModelsDir returns "": this build never loads a pipeline.
+func (p *Pipeline) ModelsDir() string { return "" }
+
+// ActiveExecutionProvider returns "": this build has no execution provider.
+func (p *Pipeline) ActiveExecutionProvider() string { return "" }
+
+// IntraOpThreads returns 0: this build starts no sessions.
+func (p *Pipeline) IntraOpThreads() int { return 0 }
+
+// Close does nothing and returns nil.
+func (p *Pipeline) Close() error { return nil }

@@ -181,3 +181,45 @@ func TestResolveIntraOpThreads(t *testing.T) {
 		}
 	}
 }
+
+// A config's thread cap is its own when it has one, else what the package-level settings
+// give; a value that cannot be a cap is an error that names the field.
+func TestPipelineConfigThreads(t *testing.T) {
+	defer SetIntraOpThreads(0)
+	SetIntraOpThreads(0)
+	t.Setenv(EnvIntraOpThreads, "")
+	for _, c := range []struct{ cfg, want int }{{0, 0}, {1, 1}, {4, 4}, {1024, 1024}} {
+		if got, err := (PipelineConfig{IntraOpThreads: c.cfg}).threads(); err != nil || got != c.want {
+			t.Errorf("IntraOpThreads %d: %d, %v, want %d", c.cfg, got, err, c.want)
+		}
+	}
+	for _, n := range []int{-1, -1024, 1025, 1 << 40} {
+		got, err := (PipelineConfig{IntraOpThreads: n}).threads()
+		if err == nil || !strings.Contains(err.Error(), "PipelineConfig.IntraOpThreads") {
+			t.Errorf("IntraOpThreads %d: %d, %v, want an error naming the field", n, got, err)
+		}
+	}
+
+	// 0 falls back to the variable, then to the setter over it.
+	t.Setenv(EnvIntraOpThreads, "6")
+	if got, err := (PipelineConfig{}).threads(); err != nil || got != 6 {
+		t.Errorf("variable: %d, %v, want 6", got, err)
+	}
+	SetIntraOpThreads(3)
+	if got, err := (PipelineConfig{}).threads(); err != nil || got != 3 {
+		t.Errorf("setter: %d, %v, want 3", got, err)
+	}
+	if got, err := (PipelineConfig{IntraOpThreads: 2}).threads(); err != nil || got != 2 {
+		t.Errorf("config over setter: %d, %v, want 2", got, err)
+	}
+
+	// A bad variable stops a config that falls back to it, and not one with its own cap.
+	SetIntraOpThreads(0)
+	t.Setenv(EnvIntraOpThreads, "two")
+	if got, err := (PipelineConfig{}).threads(); err == nil || !strings.Contains(err.Error(), EnvIntraOpThreads) {
+		t.Errorf("bad variable: %d, %v, want an error naming %s", got, err, EnvIntraOpThreads)
+	}
+	if got, err := (PipelineConfig{IntraOpThreads: 2}).threads(); err != nil || got != 2 {
+		t.Errorf("config over a bad variable: %d, %v, want 2", got, err)
+	}
+}

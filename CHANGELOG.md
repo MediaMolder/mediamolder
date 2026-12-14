@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`face.Pipeline`: several sets of face models in one process.**
+  `face.NewPipeline` loads a pipeline of its own, with its own ONNX
+  sessions, so that calls on different pipelines run side by side where the
+  package-level functions run one call at a time. `PipelineConfig` gives
+  the models directory, the thread cap of its sessions and `DetectOnly`,
+  which leaves the embedder unloaded. The pipeline has `AnalyzeImage`,
+  `DetectImage`, `AnalyzeImageOpts` and `Close`; a closed or nil pipeline
+  returns `face.ErrPipelineClosed`, and embeddings asked of a detect-only
+  one return `face.ErrNoEmbedder`. A pipeline gives the faces the
+  package-level functions give at the same thread cap, to the bit. The
+  package-level functions are unchanged. Without the `with_onnx` tag
+  `NewPipeline` returns `face.ErrUnsupported`. See
+  [docs/face-detection-guide.md](docs/face-detection-guide.md#several-pipelines-in-one-process).
+
 - **`av.BGR24LumaGrid`.** One pass over a packed BGR24 picture gives its
   luma plane and the sums of B, G and R over each cell of a grid, sixteen
   pixels at a time: NEON on arm64, SSSE3 on x86-64 when the CPU has it,
@@ -256,6 +270,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   See [docs/bitstream-trace.md](docs/bitstream-trace.md).
 
 ### Changed
+
+- **`face`: a decoded frame is letterboxed straight into the detector.**
+  A picture held as an `*image.RGBA`, which is what `Frame.ToRGBA` and the
+  `face_detect` node hand over, is now read where it lies and written into
+  the detector's input in one pass. Before, it was drawn through
+  `image.Image` one pixel at a time onto a 640×640 copy, which was then
+  converted to a new tensor and copied again: 5.5 ms, 7.5 MB and 230,000
+  allocations a call, now 0.6 ms and none (1280×720 or 1920×1080, Apple
+  M1 Pro). A whole detection goes from 132 ms to 127 ms on one thread and
+  from 47 ms to 42 ms on four. The input is the same to the bit, so faces
+  and embeddings are unchanged. Other picture types take the old path.
 
 - **`scene_change_mc`: faster luma, thumbnail and half-size picture.**
   The two stages ahead of the frame costs took 4.2 ms of a 1080p frame and

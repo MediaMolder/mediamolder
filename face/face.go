@@ -28,6 +28,14 @@ import (
 // default `!with_onnx` build, or a `with_onnx` build whose models are absent/unverified.
 var ErrUnsupported = errors.New("face: analysis not available in this build")
 
+// ErrPipelineClosed is returned by a [Pipeline] method that runs a model when the pipeline
+// is nil, was never loaded by [NewPipeline], or has been closed.
+var ErrPipelineClosed = errors.New("face: pipeline is closed")
+
+// ErrNoEmbedder is returned when embeddings are asked of a [Pipeline] loaded with
+// [PipelineConfig].DetectOnly.
+var ErrNoEmbedder = errors.New("face: pipeline was loaded detect-only and has no embedder")
+
 // Face is one detected face: its location, the 5 keypoints used for alignment, the detector
 // confidence, and an L2-normalised SFace embedding for clustering/recognition. The field
 // shapes are a stable contract for downstream consumers (BBox is x, y, w, h in source

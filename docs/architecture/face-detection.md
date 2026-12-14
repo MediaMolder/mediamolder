@@ -58,6 +58,12 @@ is already available via `frame.ToRGBA()` ([`av/frame_image.go:33`](../../av/fra
 The detect/embed serialisation lock inside the `face` package makes all of these safe
 to call concurrently.
 
+These package-level entry points share one set of sessions and so run one call at a time.
+A host that needs calls to run side by side loads its own with
+`face.NewPipeline(face.PipelineConfig{...})`: each `*face.Pipeline` owns its sessions,
+has the same three methods, and is closed with `Close`. See
+[Several pipelines in one process](../face-detection-guide.md#several-pipelines-in-one-process).
+
 ### One serialization record, shared by CLI and processor
 
 `Face` has no time dimension, so detections across video frames need a wrapper. It
