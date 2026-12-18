@@ -42,8 +42,29 @@ func TestFeatureRect(t *testing.T) {
 			want: image.Rect(119, 159, 221, 264),
 		},
 		{
+			// (0, 0) is inside this box, so unset landmarks are not outside it.
+			name: "no landmarks, in a box at the picture's corner: the box, inset",
+			face: Face{BBox: [4]int{0, 0, 200, 240}},
+			want: image.Rect(30, 24, 170, 216),
+		},
+		{
+			name: "every landmark at one point: the box, inset",
+			face: Face{BBox: [4]int{80, 90, 200, 240}, Landmarks: [5][2]int{{150, 200}, {150, 200}, {150, 200}, {150, 200}, {150, 200}}},
+			want: image.Rect(110, 114, 250, 306),
+		},
+		{
 			name: "an empty box",
 			face: Face{Landmarks: frontal},
+			want: image.Rectangle{},
+		},
+		{
+			name: "a box of negative size",
+			face: Face{BBox: [4]int{300, 300, -200, -200}, Landmarks: frontal},
+			want: image.Rectangle{},
+		},
+		{
+			name: "a box of negative width, with no landmarks",
+			face: Face{BBox: [4]int{300, 90, -200, 240}},
 			want: image.Rectangle{},
 		},
 	} {

@@ -24,8 +24,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - **`face.Face.FeatureRect`: the middle of a face.** The rectangle around
   the eyes, nose and mouth corners, widened by a quarter and kept inside
   the face box; the box with its border taken off when a landmark lies
-  outside it. It is the region to give `blur.Region` to ask whether a
-  face is in focus, since the corners of a face box hold background.
+  outside it or the landmarks were never set. It is the region to give
+  `blur.Region` to ask whether a face is in focus, since the corners of
+  a face box hold background.
 
 - **`face.Options.MeasureBlur`: each detected face comes back with how
   blurred it is.** The measure is `blur.Region` over the face's
