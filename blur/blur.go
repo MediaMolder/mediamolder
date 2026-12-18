@@ -89,12 +89,26 @@ func Region(img image.Image, r image.Rectangle) (Measure, error) {
 		if m == nil {
 			return Measure{}, errors.New("blur: nil image")
 		}
-		if w, h := m.Rect.Dx(), m.Rect.Dy(); w > 0 && h > 0 && (m.Stride < 4*w || len(m.Pix) < (h-1)*m.Stride+4*w) {
+		if !rgbaHeld(m) {
 			return Measure{}, errors.New("blur: the image's pixel buffer does not hold its rectangle")
 		}
 		p = pixels{packed: m.Pix, step: 4, stride: m.Stride, origin: m.Rect.Min}
 	}
 	return measure(&p, r.Intersect(img.Bounds()))
+}
+
+// rgbaHeld reports whether m's pixel buffer holds every pixel of its rectangle: h-1 whole
+// strides and one row of 4*w bytes. Nothing is multiplied until it is known to fit, since a
+// stride or a rectangle can be any int.
+func rgbaHeld(m *image.RGBA) bool {
+	if m.Rect.Empty() {
+		return true
+	}
+	w, h, n := m.Rect.Dx(), m.Rect.Dy(), len(m.Pix)
+	if w <= 0 || h <= 0 || w > n/4 || m.Stride < 4*w {
+		return false
+	}
+	return (n-4*w)/m.Stride >= h-1
 }
 
 // RegionRGB is [Region] for a picture held as packed 8-bit RGB: width*height*3 bytes, rows top to

@@ -237,6 +237,10 @@ func TestBrokenRGBA(t *testing.T) {
 		{"a buffer one byte short", &image.RGBA{Pix: whole.Pix[:len(whole.Pix)-1], Stride: whole.Stride, Rect: r}},
 		{"a stride under the width", &image.RGBA{Pix: whole.Pix, Stride: 4*64 - 4, Rect: r}},
 		{"a negative stride", &image.RGBA{Pix: whole.Pix, Stride: -4 * 64, Rect: r}},
+		// 63 rows of this stride wrap round to a negative count of bytes.
+		{"a stride whose rows overflow", &image.RGBA{Pix: whole.Pix, Stride: math.MaxInt/2 + 1, Rect: r}},
+		{"a width whose bytes overflow", &image.RGBA{Pix: whole.Pix, Stride: 4 * 64, Rect: image.Rect(0, 0, math.MaxInt/2, 64)}},
+		{"a rectangle wider than an int", &image.RGBA{Pix: whole.Pix, Stride: 4 * 64, Rect: image.Rect(-math.MaxInt, 0, math.MaxInt, 64)}},
 	} {
 		_, err := Region(c.img, r)
 		if err == nil || errors.Is(err, ErrTooSmall) || errors.Is(err, ErrNoDetail) {
