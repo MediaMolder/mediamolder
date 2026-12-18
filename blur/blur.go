@@ -9,7 +9,9 @@
 // between neighbouring cells is compared with the energy of the differences between cells nine
 // apart. A crisp edge puts all of its step into one neighbour difference, a blurred one spreads it
 // over several, so the ratio of the two energies rises from near 0 to 1 as the region blurs. The
-// energy that noise adds to both is estimated and subtracted first.
+// energy that noise adds to both is estimated and subtracted first. A blurred region has little
+// fine energy of its own, so under heavy noise, and most of all when it is small, its result
+// rests on that estimate and scatters; docs/blur-measurement.md gives the figures.
 //
 // The arithmetic up to the final ratios is integer, and the floating-point steps are written so
 // that they cannot be fused, so a result is the same to the bit on every architecture.

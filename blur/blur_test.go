@@ -118,6 +118,50 @@ func TestNoiseDoesNotMatter(t *testing.T) {
 }
 
 // The noise the measure reports is the noise that was put in.
+// Over many draws of noise, a sharp region does not move, and a blurred one moves little while
+// the noise is light or the region large. A small blurred region under heavy noise is not
+// asserted on: there the noise taken out is several times what is left, and a few percent of
+// error in it moves the result a long way. docs/blur-measurement.md gives the figures.
+func TestNoiseScatter(t *testing.T) {
+	draws := int64(20)
+	if testing.Short() {
+		draws = 5
+	}
+	for _, sc := range scenes {
+		for _, n := range []int{64, 70, 80, 100, 126, 127, 200, 354} {
+			sharp := sc.scene().shrink(n)
+			blurred := sharp.gauss(float64(n)/42, float64(n)/42)
+			for _, c := range []struct {
+				name    string
+				picture *plane
+				noise   float64
+				most    float64
+				minSide int
+			}{
+				{"sharp", sharp, 8, 0.02, 0},
+				{"blurred", blurred, 2, 0.04, 0},
+				{"blurred", blurred, 4, 0.04, 126},
+			} {
+				if n < c.minSide {
+					continue
+				}
+				r := image.Rect(0, 0, n, n)
+				clean, err := RegionRGB(c.picture.rgb(1, 0, 1), n, n, r)
+				if err != nil {
+					t.Fatalf("%s, %s at %d: %v", sc.name, c.name, n, err)
+				}
+				for seed := int64(1); seed <= draws; seed++ {
+					m, err := RegionRGB(c.picture.rgb(1, c.noise, seed), n, n, r)
+					if err != nil || math.Abs(m.Blurriness-clean.Blurriness) > c.most {
+						t.Errorf("%s, %s at %d, noise %v, draw %d: %.3f (%v), want within %v of %.3f",
+							sc.name, c.name, n, c.noise, seed, m.Blurriness, err, c.most, clean.Blurriness)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestNoiseEstimate(t *testing.T) {
 	for _, n := range []int{64, 70, 126, 354} {
 		clean := mustMeasure(t, shot{scene: features, n: n, sigma: float64(n) / 42})
