@@ -11,7 +11,8 @@
 // over several, so the ratio of the two energies rises from near 0 to 1 as the region blurs. The
 // energy that noise adds to both is estimated and subtracted first. A blurred region has little
 // fine energy of its own, so under heavy noise, and most of all when it is small, its result
-// rests on that estimate and scatters; docs/blur-measurement.md gives the figures.
+// rests on that estimate. Every measure therefore carries the range it can lie in, [Measure.Low]
+// to [Measure.High], and two regions are best compared by their ranges.
 //
 // The arithmetic up to the final ratios is integer, and the floating-point steps are written so
 // that they cannot be fused, so a result is the same to the bit on every architecture.
@@ -46,6 +47,11 @@ const (
 	// 0.76 to 0.79 over sixty noise pictures at each of eight region sizes. TestNoiseEstimate
 	// holds it.
 	quartileBias = 0.78
+	// noiseDoubt is how far off the noise estimate is taken to be, either way, as a part of the
+	// noise energy. The estimate itself is within 0.15 over sixty noise pictures at each of eight
+	// sizes; the rest is for the noise that happens to fall in one region's differences.
+	// TestRangeHoldsTheTruth holds it.
+	noiseDoubt = 0.2
 	// clipLow and clipHigh bound, in 8-bit code values, the mean luma of a block that may be used
 	// for the noise estimate. A block outside them is crushed or blown out, and has lost its noise.
 	clipLow, clipHigh = 2, 253
@@ -66,6 +72,13 @@ type Measure struct {
 	// differ. It is the larger of the values along rows and along columns, so motion blur in one
 	// direction counts in full.
 	Blurriness float64
+	// Low and High bound the Blurriness the region would have without its noise. Noise adds to
+	// what is measured, the estimate of it that is taken out can be off by a fifth either way,
+	// and these are what Blurriness comes to at the two ends. On a clean or a sharp region they
+	// lie close to it. On a blurred region with as much noise as detail they lie far apart, and
+	// then only the range is to be trusted: one region is the sharper of two when its High is
+	// under the other's Low.
+	Low, High float64
 	// Noise is the estimated noise of the region's luma, as a standard deviation in 8-bit code
 	// values. Its energy has been taken out of Blurriness.
 	Noise float64
@@ -165,37 +178,47 @@ func measure(p *pixels, r image.Rectangle) (Measure, error) {
 	fineNoiseV := float64(2 * float64((g0y-g1y)*g0x) * variance)
 
 	fineH, coarseH, fineV, coarseV := energies(g, w, h)
-	bh, okH := ratio(fineH, coarseH, (w-1)*h, (w-lag)*h, fineNoiseH, coarseNoise)
-	bv, okV := ratio(fineV, coarseV, w*(h-1), w*(h-lag), fineNoiseV, coarseNoise)
-	m := Measure{Noise: math.Sqrt(variance) / unit}
+	rows, okH := ratio(fineH, coarseH, (w-1)*h, (w-lag)*h, fineNoiseH, coarseNoise)
+	cols, okV := ratio(fineV, coarseV, w*(h-1), w*(h-lag), fineNoiseV, coarseNoise)
 	switch {
 	case okH && okV:
-		m.Blurriness = max(bh, bv)
-	case okH:
-		m.Blurriness = bh
+		// The region is as blurred as its blurrier direction, whichever that turns out to be.
+		rows = [3]float64{max(rows[0], cols[0]), max(rows[1], cols[1]), max(rows[2], cols[2])}
 	case okV:
-		m.Blurriness = bv
-	default:
+		rows = cols
+	case !okH:
 		return Measure{}, ErrNoDetail
 	}
-	return m, nil
+	return Measure{Blurriness: rows[0], Low: rows[1], High: rows[2], Noise: math.Sqrt(variance) / unit}, nil
 }
 
-// ratio is the blurriness along one direction: the coarse energy over 81 times the fine energy,
-// each a mean with its noise taken out. Nine neighbour differences add up to one coarse
-// difference, so the coarse energy is at most 81 times the fine, and equal to it when the nine
-// are alike. It reports false when the direction has no detail.
-func ratio(fine, coarse uint64, fineCount, coarseCount int, fineNoise, coarseNoise float64) (float64, bool) {
+// ratio is the blurriness along one direction, and the least and the most it can be: the coarse
+// energy over 81 times the fine energy, each a mean with its noise taken out. Nine neighbour
+// differences add up to one coarse difference, so the coarse energy is at most 81 times the fine,
+// and equal to it when the nine are alike. It reports false when the direction has no detail.
+//
+// The least and the most are the ratio with the noise taken out made smaller and larger by
+// [noiseDoubt]. Both energies are corrected with the one estimate, so they move together, and the
+// ratio between those ends has no turning point.
+func ratio(fine, coarse uint64, fineCount, coarseCount int, fineNoise, coarseNoise float64) ([3]float64, bool) {
 	c := float64(coarse)/float64(coarseCount) - coarseNoise
 	f := float64(fine)/float64(fineCount) - fineNoise
 	if c < minDetail*minDetail*unit*unit || c < float64(0.5*coarseNoise) {
-		return 0, false
+		return [3]float64{}, false
 	}
+	dc, df := float64(noiseDoubt*coarseNoise), float64(noiseDoubt*fineNoise)
+	b, x, y := share(c, f), share(c+dc, f+df), share(c-dc, f-df)
+	return [3]float64{b, min(b, x, y), max(b, x, y)}, true
+}
+
+// share is the coarse energy c as a part of 81 times the fine energy f, and 1 when taking the
+// noise out has left less fine energy than that.
+func share(c, f float64) float64 {
 	f81 := float64(lag * lag * f)
 	if f81 <= c {
-		return 1, true
+		return 1
 	}
-	return c / f81, true
+	return c / f81
 }
 
 // energies sums the squared differences between neighbouring cells, and between cells [lag]

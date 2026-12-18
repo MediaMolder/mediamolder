@@ -1,6 +1,6 @@
 # Measuring blur from Go
 
-The [`blur`](../blur) package says how blurred a region of a picture is: a face, a person, any rectangle. The answer is a number from 0 (crisp) to 1 (blurred), and it means the same thing for a large region and a small one, a bright one and a dim one. Noise is estimated and taken out; that holds for sharp regions under heavy noise, and for blurred ones only while the noise is light or the region large (see [Noise](#noise)).
+The [`blur`](../blur) package says how blurred a region of a picture is: a face, a person, any rectangle. The answer is a number from 0 (crisp) to 1 (blurred), and it means the same thing for a large region and a small one, a bright one and a dim one. Noise is estimated and taken out, and each result comes with the range it can lie in given how well that could be done: narrow for a sharp or a clean region, wide for a small blurred one under heavy noise (see [Noise](#noise)).
 
 It is pure Go. It needs no model, no cgo and no build tag.
 
@@ -13,6 +13,7 @@ m, err := blur.Region(img, image.Rect(x0, y0, x1, y1))
 switch err {
 case nil:
 	fmt.Println(m.Blurriness, m.Sharpness()) // Sharpness is 1 - Blurriness
+	fmt.Println(m.Low, m.High)               // the range Blurriness can lie in, given the noise
 case blur.ErrTooSmall, blur.ErrNoDetail:
 	// The region has no measure. See "When a region has no measure".
 default:
@@ -52,7 +53,7 @@ The `face` package does this for you when asked. With `Options.MeasureBlur` set,
 faces, _ := pipeline.AnalyzeImageOpts(img, face.Options{MeasureBlur: true})
 for _, f := range faces {
 	if f.BlurMeasured {
-		fmt.Println(f.BBox, f.Blur.Blurriness)
+		fmt.Println(f.BBox, f.Blur.Blurriness, f.Blur.Low, f.Blur.High)
 	}
 }
 ```
@@ -85,22 +86,33 @@ The ranges hold across:
 
 ### Noise
 
-Dimming a picture does not dim its noise, so what matters is the noise against the detail: a region at a quarter of the brightness with noise of 2 code values behaves as one at full brightness with noise of 8.
+Noise adds fine detail of its own, so a noisy region would read sharp if nothing were done. The measure estimates the noise and takes it out, and a sharp region then reads the same under noise as without it: within 0.012 at a noise of 8 code values (standard deviation, out of 255), over twenty draws of noise at every size.
 
-The table gives the furthest a result moved from its noise-free value over twenty draws of noise, at full brightness. Noise is a standard deviation in code values out of 255.
+A blurred region is harder. It has little fine detail left, so most of what is measured there is the noise that is then taken out, and the estimate of the noise is only good to about one part in seven. `Blurriness` alone can then be far off: a blurred 64-pixel region of the low-detail picture, which reads 0.24 clean, read anything from 0.10 to 1.00 at a noise of 8.
 
-| Region | Noise 2 | Noise 4 | Noise 8 |
-|---|---|---|---|
-| Sharp, either picture, any size | 0.002 | 0.003 | 0.012 |
-| Blurred (sigma 1/42), disc picture, 64 pixels | 0.005 | 0.020 | 0.12 |
-| Blurred, disc picture, 70 to 100 pixels | 0.003 | 0.008 | 0.051 |
-| Blurred, disc picture, 126 pixels and up | 0.001 | 0.003 | 0.013 |
-| Blurred, low-detail picture, 64 to 70 pixels | 0.029 | 0.21 | 0.76 |
-| Blurred, low-detail picture, 80 to 100 pixels | 0.010 | 0.035 | 0.21 |
-| Blurred, low-detail picture, 126 to 200 pixels | 0.006 | 0.025 | 0.13 |
-| Blurred, low-detail picture, 354 pixels | 0.002 | 0.004 | 0.012 |
+So every result carries a range, `Low` to `High`: what `Blurriness` comes to if the noise taken out was a fifth too much or a fifth too little. In ten thousand trials, across both pictures, six blurs, eight sizes, three brightnesses and noise from 1 to 8, the noise-free value was inside the range, to 0.005, every time.
 
-A sharp region is steady under any of this. A blurred one has little fine detail left, so most of what is measured there is the noise that is then taken out, and the 5% or so by which the noise estimate is off decides the result. It scatters both ways: a blurred 64-pixel region of the low-detail picture, which reads about 0.24 clean, read anything from 0.10 to 1.00 at noise 8. Nothing in the result says when this has happened. `Measure.Noise` is the guide: at about 4, do not rely on a blurred reading from a region under about 80 pixels, and at about 8, from one under about 350.
+**Compare ranges, not single numbers.** One region is the sharper of two when its `High` is under the other's `Low`. When the ranges overlap, the measure cannot tell them apart.
+
+What the ranges come to on the test pictures, as the lowest `Low` and the highest `High` over twenty draws:
+
+| Region | Clean | Noise 2 | Noise 4 | Noise 8 |
+|---|---|---|---|---|
+| Sharp, low-detail picture, 64 pixels | 0.048 | 0.047 to 0.050 | 0.045 to 0.055 | 0.039 to 0.093 |
+| Sharp, low-detail picture, 126 pixels | 0.053 | 0.053 to 0.054 | 0.053 to 0.055 | 0.051 to 0.060 |
+| Blurred (sigma 1/42), low-detail picture, 64 pixels | 0.240 | 0.180 to 0.379 | 0.110 to 1.000 | 0.049 to 1.000 |
+| Blurred, low-detail picture, 80 pixels | 0.246 | 0.223 to 0.281 | 0.178 to 0.439 | 0.100 to 1.000 |
+| Blurred, low-detail picture, 126 pixels | 0.245 | 0.231 to 0.263 | 0.203 to 0.334 | 0.137 to 1.000 |
+| Blurred, low-detail picture, 200 pixels | 0.241 | 0.236 to 0.250 | 0.218 to 0.288 | 0.174 to 0.553 |
+| Blurred, low-detail picture, 354 pixels | 0.240 | 0.238 to 0.243 | 0.232 to 0.251 | 0.214 to 0.284 |
+| Blurred, disc picture, 64 pixels | 0.303 | 0.290 to 0.321 | 0.258 to 0.382 | 0.178 to 1.000 |
+| Blurred, disc picture, 126 pixels | 0.306 | 0.303 to 0.309 | 0.297 to 0.316 | 0.272 to 0.354 |
+
+Up to a noise of 4, a sharp region's range lies wholly under a blurred one's at every size tested, and at a noise of 8 it does for regions of 126 pixels and more. Smaller than that at a noise of 8, a blurred region's range reaches down into the sharp ones, and the two cannot be told apart: that is the measure saying so, where the single number would have guessed.
+
+Dimming a picture does not dim its noise, so what matters is the noise against the detail: a region at a quarter of the brightness with noise of 2 behaves as one at full brightness with noise of 8.
+
+A region with fine detail in every part of it has some of that detail taken for noise (see [Limits](#limits)), and its range is a little wide even when the picture is clean: the sharp disc picture reads 0.049 to 0.057 at 64 pixels with no noise in it.
 
 The test pictures are synthetic: one of overlapping discs with edges at every scale, and one of a smooth gradient with a few features on it, as the middle of a face is. A drawn face, measured over the region the face detector's landmarks give, reads 0.11 to 0.12 sharp. **No threshold for "in focus" is given here**, because none has been set against real footage. Compare regions with each other, or set a threshold on your own material.
 
@@ -126,6 +138,7 @@ The measure is the re-blur comparison of Crété-Roffet et al. (*The blur effect
 3. **Two energies, per direction.** The mean squared difference between neighbouring cells, and between cells nine apart. A crisp edge puts its whole step into one neighbour difference; a blurred edge spreads it over several. Nine neighbour differences add up to one nine-apart difference, so the nine-apart energy is at most 81 times the neighbour energy, and reaches that only when the nine are alike.
 4. **Noise.** Noise adds the same energy to both, which makes any region look sharp. Its variance is estimated from the quietest quarter of the grid's 8×8 blocks with Immerkær's Laplacian (1996), leaving out blocks that are crushed to black or blown out. What that variance adds to each energy follows exactly from the averaging in step 2, and is subtracted.
 5. **The ratio.** Blurriness along a direction is the nine-apart energy over 81 times the neighbour energy. The result is the larger of the two directions. A direction with no detail of its own is left out; with none in either, the error is `ErrNoDetail`.
+6. **The range.** The ratio is worked out twice more, with a fifth less and a fifth more noise taken out of both energies. `Low` and `High` are the least and the most of the three.
 
 The published measure sums absolute differences and compares them pixel by pixel. That form cannot have noise taken out of it, and on a smooth region a little noise makes blurred read as sharp. In a prototype of it, noise of 2 code values was enough to make a blurred region of the feature picture score as its clean, sharp self.
 
@@ -147,7 +160,7 @@ The cost grows with the region's area. An `*image.RGBA` costs the same as packed
 ## Limits
 
 - **Not calibrated on real footage.** The figures above come from synthetic pictures with independent noise in every pixel. Compression artefacts and the noise of real cameras have not been measured.
-- **Heavy noise scatters a blurred reading.** A small blurred region under heavy noise can read as nearly sharp or as fully blurred, and the result does not say so; see [Noise](#noise).
+- **Heavy noise widens a blurred region's range.** A small blurred region under heavy noise has a range from near sharp to fully blurred, and its `Blurriness` alone is not to be trusted; see [Noise](#noise). The range is set from synthetic noise that is independent in every pixel. The noise of a compressed picture is not, and the range has not been checked against it.
 - **Mild blur on a large region is small.** A Gaussian blur with a sigma of 2 pixels moves a 64-pixel region from 0.05 to 0.39, and a 354-pixel region from 0.05 to 0.06 or 0.07.
 - **Motion blur counts as blur.** The result is the blurrier of the two directions, so a sharp subject smeared by movement measures as blurred.
 - **Fine detail everywhere is taken for noise.** Where every part of a region is busy, as with gravel or a knit, the noise estimate picks the detail up. `Noise` then reports it, and the region reads a little blurrier than it is. On the disc picture, which has edges in every block, sharp regions still read 0.05 to 0.08.

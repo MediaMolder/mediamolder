@@ -12,8 +12,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   packed 8-bit RGB, and each returns a `Blurriness` from 0 (crisp) to 1
   that holds steady across the region's size and its brightness, so a
   close-up and a face in the background can be compared. Noise is
-  estimated and taken out: a sharp region is steady under heavy noise,
-  a blurred one only while the noise is light or the region large. The measure
+  estimated and taken out, and each measure carries the range it can
+  lie in given how well that could be done, `Low` to `High`: narrow for
+  a sharp or a clean region, wide for a small blurred one under heavy
+  noise, where the single number is not to be trusted. One region is
+  the sharper of two when its `High` is under the other's `Low`. The measure
   is the re-blur comparison of Crété-Roffet et al. in energy form, on a
   grid 64 cells on the region's shorter side, with the estimated noise
   taken out; `Measure.Noise` reports it. A region under 64 pixels on a

@@ -162,6 +162,114 @@ func TestNoiseScatter(t *testing.T) {
 	}
 }
 
+// The range a measure reports holds what the region measures without its noise, whatever the
+// blur, the size, the brightness and the noise, and holds the measure itself. This is what
+// noiseDoubt is set by: at 0.15 a few of these fall outside, at 0.2 none of ten thousand does.
+func TestRangeHoldsTheTruth(t *testing.T) {
+	// The short run keeps every draw, since a doubt set too low shows in few of them, and the
+	// two sizes where it shows most.
+	draws, sizes := int64(10), []int{64, 70, 80, 100, 126, 127, 200, 354}
+	if testing.Short() {
+		sizes = []int{80, 200}
+	}
+	for _, sc := range scenes {
+		for _, n := range sizes {
+			sharp := sc.scene().shrink(n)
+			for _, part := range []float64{0, 128, 64, 42, 32, 16} {
+				picture := sharp
+				if part != 0 {
+					picture = sharp.gauss(float64(n)/part, float64(n)/part)
+				}
+				r := image.Rect(0, 0, n, n)
+				clean, err := RegionRGB(picture.rgb(1, 0, 1), n, n, r)
+				if err != nil {
+					t.Fatalf("%s at %d, blur 1/%v: %v", sc.name, n, part, err)
+				}
+				for _, gain := range []float64{1, 0.5, 0.25} {
+					for _, noise := range []float64{1, 2, 4, 8} {
+						for seed := int64(1); seed <= draws; seed++ {
+							m, err := RegionRGB(picture.rgb(gain, noise, seed), n, n, r)
+							if err != nil {
+								continue // too dim under this much noise to have detail
+							}
+							if m.Low > m.Blurriness || m.Blurriness > m.High || m.Low < 0 || m.High > 1 {
+								t.Errorf("%s at %d, blur 1/%v, gain %v, noise %v, draw %d: %.3f is outside its own range %.3f to %.3f",
+									sc.name, n, part, gain, noise, seed, m.Blurriness, m.Low, m.High)
+							}
+							if clean.Blurriness < m.Low-0.005 || clean.Blurriness > m.High+0.005 {
+								t.Errorf("%s at %d, blur 1/%v, gain %v, noise %v, draw %d: range %.3f to %.3f does not hold %.3f",
+									sc.name, n, part, gain, noise, seed, m.Low, m.High, clean.Blurriness)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// The range is narrow where the measure is sure and tells sharp from blurred where it can: a
+// sharp region's range stays narrow under any noise tried, and its top is under the bottom of a
+// blurred region's range up to a noise of 4 at every size, and at 8 from 126 pixels up.
+func TestRangeTellsSharpFromBlurred(t *testing.T) {
+	draws := int64(5)
+	if testing.Short() {
+		draws = 1
+	}
+	for _, n := range []int{64, 80, 126, 200, 354} {
+		type pair struct{ sharp, blurred *plane }
+		var pairs []pair
+		for _, sc := range scenes {
+			sharp := sc.scene().shrink(n)
+			pairs = append(pairs, pair{sharp, sharp.gauss(float64(n)/42, float64(n)/42)})
+		}
+		for _, noise := range []float64{0, 2, 4, 8} {
+			top, bottom := 0.0, 1.0
+			for i, sc := range scenes {
+				sharp, blurred := pairs[i].sharp, pairs[i].blurred
+				r := image.Rect(0, 0, n, n)
+				for seed := int64(1); seed <= draws; seed++ {
+					a, errA := RegionRGB(sharp.rgb(1, noise, seed), n, n, r)
+					b, errB := RegionRGB(blurred.rgb(1, noise, seed), n, n, r)
+					if errA != nil || errB != nil {
+						t.Fatalf("%s at %d, noise %v: %v, %v", sc.name, n, noise, errA, errB)
+					}
+					if a.High-a.Low > 0.06 || a.High > 0.10 {
+						t.Errorf("%s at %d, noise %v: a sharp region's range is %.3f to %.3f", sc.name, n, noise, a.Low, a.High)
+					}
+					top, bottom = max(top, a.High), min(bottom, b.Low)
+				}
+			}
+			if (noise <= 4 || n >= 126) && top >= bottom {
+				t.Errorf("at %d, noise %v: sharp ranges reach %.3f and blurred ones start at %.3f", n, noise, top, bottom)
+			}
+		}
+	}
+}
+
+// Where no noise is found there is nothing to doubt, and the range is the measure.
+func TestRangeWithoutNoise(t *testing.T) {
+	const n = 128
+	rgb := make([]byte, n*n*3)
+	for y := range n {
+		for x := range n {
+			v := byte(40)
+			if (x/32+y/32)%2 == 0 {
+				v = 200
+			}
+			i := 3 * (y*n + x)
+			rgb[i], rgb[i+1], rgb[i+2] = v, v, v
+		}
+	}
+	m, err := RegionRGB(rgb, n, n, image.Rect(0, 0, n, n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Noise != 0 || m.Low != m.Blurriness || m.High != m.Blurriness {
+		t.Errorf("a clean chequerboard: %+v, want no noise and a range of nothing", m)
+	}
+}
+
 func TestNoiseEstimate(t *testing.T) {
 	for _, n := range []int{64, 70, 126, 354} {
 		clean := mustMeasure(t, shot{scene: features, n: n, sigma: float64(n) / 42})
@@ -475,7 +583,7 @@ func integerPictures() (rgb [][]byte, size []image.Point, regions []image.Rectan
 // result over forty pictures; it was taken on arm64, where the compiler fuses a multiply and an
 // add wherever the code lets it, and CI runs it on amd64, where it does not.
 func TestSameToTheBitEverywhere(t *testing.T) {
-	const want = uint64(0xa3bef2b0a0e80056)
+	const want = uint64(0x019af1be5ef2ed5b)
 	rgb, size, regions := integerPictures()
 	digest := fnv.New64a()
 	measured := 0
@@ -484,7 +592,8 @@ func TestSameToTheBitEverywhere(t *testing.T) {
 		if err == nil {
 			measured++
 		}
-		fmt.Fprintf(digest, "%x %x %v\n", math.Float64bits(m.Blurriness), math.Float64bits(m.Noise), err)
+		fmt.Fprintf(digest, "%x %x %x %x %v\n", math.Float64bits(m.Blurriness), math.Float64bits(m.Low),
+			math.Float64bits(m.High), math.Float64bits(m.Noise), err)
 	}
 	if measured < len(rgb)/2 {
 		t.Fatalf("only %d of %d pictures were measured; the digest covers too little", measured, len(rgb))

@@ -280,7 +280,9 @@ of one thread each use four cores between them, however many goroutines ask.
 - **Is a face in focus?** From Go, set `Options.MeasureBlur` and each face comes back with
   `Blur`, how blurred its middle is in the picture you passed, on a scale that lets a
   close-up and a face in the background be compared. Read it only when `BlurMeasured` is
-  set: a face under about 92 pixels wide is too small to measure. The measure is the
+  set: a face under about 92 pixels wide is too small to measure. Compare two faces by
+  `Blur.Low` and `Blur.High`, the range noise leaves the measure in: one is the sharper
+  when its `High` is under the other's `Low`. The measure is the
   [`blur`](blur-measurement.md) package's, taken over `Face.FeatureRect`, the region
   around the eyes, nose and mouth. `Face.Sharpness` is an older, separate number, set only
   when embedding, and is not comparable between faces of different sizes.

@@ -55,7 +55,9 @@ type Face struct {
 	// given, measured by [blur.Region] when [Options].MeasureBlur is on. Unlike Sharpness it
 	// can be compared between faces of different sizes and brightness, and needs no
 	// embedding. Blur is only a measure when BlurMeasured is set: a face whose middle is
-	// under [blur.MinSide] pixels on a side, or has no detail in it, has none.
+	// under [blur.MinSide] pixels on a side, or has no detail in it, has none. Compare two
+	// faces by Blur.Low and Blur.High, the range noise leaves the measure in: one is the
+	// sharper when its High is under the other's Low.
 	Blur         blur.Measure
 	BlurMeasured bool
 }
