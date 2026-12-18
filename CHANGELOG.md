@@ -21,6 +21,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   on an Apple M1 Pro; the same result to the bit on arm64 and amd64. It
   has been measured on synthetic pictures only, and no in-focus threshold
   is given. See [docs/blur-measurement.md](docs/blur-measurement.md).
+- **`face.Face.FeatureRect`: the middle of a face.** The rectangle around
+  the eyes, nose and mouth corners, widened by a quarter and kept inside
+  the face box; the box with its border taken off when a landmark lies
+  outside it. It is the region to give `blur.Region` to ask whether a
+  face is in focus, since the corners of a face box hold background.
 - **`face.Pipeline`: several sets of face models in one process.**
   `face.NewPipeline` loads a pipeline of its own, with its own ONNX
   sessions, so that calls on different pipelines run side by side where the

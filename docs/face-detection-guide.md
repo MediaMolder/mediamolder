@@ -277,6 +277,10 @@ of one thread each use four cores between them, however many goroutines ask.
   read straight into the detector's input, where any other `image.Image` is first
   copied one pixel at a time, at about 5 ms and 230,000 allocations a call.
 
+- **Is a face in focus?** `Face.FeatureRect` returns the middle of a face, around its
+  eyes, nose and mouth, and the [`blur`](blur-measurement.md) package measures how blurred
+  that region is, on a scale that lets a close-up and a face in the background be compared.
+
 - **People and balls too.** The [`detect`](detect-guide.md) package returns people, sports
   balls, and faces from one decoded picture through a single Go call.
 
