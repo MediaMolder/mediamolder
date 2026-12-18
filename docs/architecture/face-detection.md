@@ -41,9 +41,10 @@ So step one is a frame-level seam in `face` that every integration layer builds 
 ```go
 // face.go (pure core, every build): the knobs.
 type Options struct {
-    ConfThresh float64 // detector confidence; <=0 ⇒ default 0.5
-    IoUThresh  float64 // NMS IoU for raw exports; <=0 ⇒ default 0.45
-    Embed      bool    // run SFace embedding (false ⇒ detect+align only, faster)
+    ConfThresh  float64 // detector confidence; <=0 ⇒ default 0.5
+    IoUThresh   float64 // NMS IoU for raw exports; <=0 ⇒ default 0.45
+    Embed       bool    // run SFace embedding (false ⇒ detect+align only, faster)
+    MeasureBlur bool    // fill in each face's Blur and BlurMeasured (see docs/blur-measurement.md)
 }
 
 // analyze_onnx.go (with_onnx) + analyze_stub.go (!with_onnx): the entry points.

@@ -26,6 +26,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   the face box; the box with its border taken off when a landmark lies
   outside it. It is the region to give `blur.Region` to ask whether a
   face is in focus, since the corners of a face box hold background.
+
+- **`face.Options.MeasureBlur`: each detected face comes back with how
+  blurred it is.** The measure is `blur.Region` over the face's
+  `FeatureRect`, taken from the picture as it was passed in, not from the
+  detector's smaller input. It is in the new `Face.Blur`, and
+  `Face.BlurMeasured` says whether there is one: a face whose middle is
+  under 64 pixels on a side, or has no detail, has none. It works with
+  and without embedding, on a pipeline and on the package-level calls,
+  and is done after the models have run, so it does not hold a shared
+  pipeline. About 0.26 ms for three faces in a 1920×1080 picture on an
+  Apple M1 Pro, with no allocation for an `*image.RGBA`; off, the
+  default, nothing changes.
+  `Face.Sharpness` and `Face.Exposure` are as they were.
 - **`face.Pipeline`: several sets of face models in one process.**
   `face.NewPipeline` loads a pipeline of its own, with its own ONNX
   sessions, so that calls on different pipelines run side by side where the

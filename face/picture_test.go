@@ -1,8 +1,6 @@
 // Copyright (C) 2026 Thomas Vaughan
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-//go:build with_onnx
-
 package face
 
 import (
@@ -78,4 +76,29 @@ func facesPicture(w, h int) *image.RGBA {
 	drawFace(img, float64(w)*0.5, 340*u, 80*u)
 	drawFace(img, float64(w)*0.78, 380*u, 100*u)
 	return img
+}
+
+// boxBlur averages each pixel of src with its neighbours up to radius away.
+func boxBlur(src *image.RGBA, radius int) *image.RGBA {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	pass := func(in *image.RGBA, dx, dy int) *image.RGBA {
+		out := image.NewRGBA(in.Rect)
+		for y := range h {
+			for x := range w {
+				var sum [4]int
+				for d := -radius; d <= radius; d++ {
+					i := in.PixOffset(min(max(x+d*dx, 0), w-1), min(max(y+d*dy, 0), h-1))
+					for c := range sum {
+						sum[c] += int(in.Pix[i+c])
+					}
+				}
+				o := out.PixOffset(x, y)
+				for c, v := range sum {
+					out.Pix[o+c] = uint8(v / (2*radius + 1))
+				}
+			}
+		}
+		return out
+	}
+	return pass(pass(src, 1, 0), 0, 1)
 }

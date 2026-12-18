@@ -237,8 +237,8 @@ func (p *Pipeline) IntraOpThreads() int {
 	return p.threads
 }
 
-// Close frees the pipeline's sessions and tensors. It waits for a call that is running,
-// and every later call returns [ErrPipelineClosed]. Closing a nil pipeline, or one already
+// Close frees the pipeline's sessions and tensors. It waits for a call that is running a
+// model, and every later call returns [ErrPipelineClosed]. Closing a nil pipeline, or one already
 // closed, does nothing and returns nil.
 func (p *Pipeline) Close() error {
 	if p == nil {
@@ -261,12 +261,22 @@ func (p *Pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
 		iou = faceIoUThresh
 	}
 
+	faces, err := p.runModels(img, o.Embed, conf, iou)
+	if err == nil && o.MeasureBlur {
+		// No model is needed for this, so it is done with the pipeline free for the next call.
+		measureBlur(img, faces)
+	}
+	return faces, err
+}
+
+// runModels detects the faces in img, and embeds them when embed is set, holding p.mu.
+func (p *Pipeline) runModels(img image.Image, embed bool, conf, iou float64) ([]Face, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.detect == nil {
 		return nil, ErrPipelineClosed
 	}
-	if o.Embed && p.embed == nil {
+	if embed && p.embed == nil {
 		return nil, ErrNoEmbedder
 	}
 
@@ -277,7 +287,7 @@ func (p *Pipeline) analyzeImage(img image.Image, o Options) ([]Face, error) {
 	faces := make([]Face, 0, len(dets))
 	for _, d := range dets {
 		f := toFace(d)
-		if o.Embed {
+		if embed {
 			aligned := alignTo112(img, d.landmarks)
 			emb, err := p.runEmbed(aligned)
 			if err != nil {

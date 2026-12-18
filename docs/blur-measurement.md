@@ -46,6 +46,19 @@ for _, f := range faces {
 }
 ```
 
+The `face` package does this for you when asked. With `Options.MeasureBlur` set, each face is returned with its measure in `Blur`, and `BlurMeasured` says whether there is one:
+
+```go
+faces, _ := pipeline.AnalyzeImageOpts(img, face.Options{MeasureBlur: true})
+for _, f := range faces {
+	if f.BlurMeasured {
+		fmt.Println(f.BBox, f.Blur.Blurriness)
+	}
+}
+```
+
+The measure is taken from `img` as you passed it, not from the smaller picture the detector works on, so pass the full-size frame. It adds about 0.26 ms for three faces in a 1920×1080 picture, and nothing when the option is off. `BlurMeasured` is false for a face too small to measure or with no detail in its middle; call `blur.Region` yourself, as above, to learn which.
+
 On the faces the package is tested with, the feature region is about 70% of the face box's width. A face narrower than about 92 pixels then gives a region under the 64-pixel minimum, and has no measure.
 
 For a box with no landmarks, such as a person, take the border off the box yourself before measuring it. What is left of a person box is mostly clothing, and how much detail clothing has differs from person to person; see [Limits](#limits).
