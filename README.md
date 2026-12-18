@@ -338,6 +338,7 @@ For detailed instructions see [MacOS](docs/build/macos.md), [Windows](docs/build
 - [Reading media from Go](docs/go-media-api.md) — the `av` package: streams and the default audio stream, frame colour, pixel format descriptions, scaling (interlaced video included), and audio samples in any format
 - [JPEG encoding from Go](docs/jpeg-encoding.md) — encode a frame or packed RGB/BGR pixels as a JPEG in memory; libjpeg-turbo with `with_turbojpeg` gives the bytes of OpenCV's `cv2.imencode` (`jpegenc` package, `Frame.EncodeJPEG`)
 - [People, ball, and face detection from Go](docs/detect-guide.md) — one decoded picture in, person, sports-ball, and face boxes out (`detect` package)
+- [Measuring blur from Go](docs/blur-measurement.md) — how blurred a face or any region of a picture is, from 0 to 1, whatever its size and brightness (`blur` package); pure Go, no model
 - [Real-Time Controller](docs/realtime-controller.md) — adaptive control loop, encoder preset stepping, output buffers, `mediamolder watch`, HTTP API
 
 ### Code

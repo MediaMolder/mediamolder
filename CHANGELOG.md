@@ -7,6 +7,44 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`blur` package: how blurred a region of a picture is.**
+  `blur.Region` takes an `image.Image` and a rectangle, `blur.RegionRGB`
+  packed 8-bit RGB, and each returns a `Blurriness` from 0 (crisp) to 1
+  that holds steady across the region's size and its brightness, so a
+  close-up and a face in the background can be compared. Noise is
+  estimated and taken out, and each measure carries the range it can
+  lie in given how well that could be done, `Low` to `High`: narrow for
+  a sharp or a clean region, wide for a small blurred one under heavy
+  noise, where the single number is not to be trusted. One region is
+  the sharper of two when its `High` is under the other's `Low`. The measure
+  is the re-blur comparison of Crété-Roffet et al. in energy form, on a
+  grid 64 cells on the region's shorter side, with the estimated noise
+  taken out; `Measure.Noise` reports it. A region under 64 pixels on a
+  side is `blur.ErrTooSmall` and one with nothing to measure is
+  `blur.ErrNoDetail`. Pure Go, no model and no build tag; no allocation
+  per call, 0.03 ms for a 64-pixel region to 0.22 ms for a 354-pixel one
+  on an Apple M1 Pro; the same result to the bit on arm64 and amd64. It
+  has been measured on synthetic pictures only, and no in-focus threshold
+  is given. See [docs/blur-measurement.md](docs/blur-measurement.md).
+- **`face.Face.FeatureRect`: the middle of a face.** The rectangle around
+  the eyes, nose and mouth corners, widened by a quarter and kept inside
+  the face box; the box with its border taken off when a landmark lies
+  outside it or the landmarks were never set. It is the region to give
+  `blur.Region` to ask whether a face is in focus, since the corners of
+  a face box hold background.
+
+- **`face.Options.MeasureBlur`: each detected face comes back with how
+  blurred it is.** The measure is `blur.Region` over the face's
+  `FeatureRect`, taken from the picture as it was passed in, not from the
+  detector's smaller input. It is in the new `Face.Blur`, and
+  `Face.BlurMeasured` says whether there is one: a face whose middle is
+  under 64 pixels on a side, or has no detail, has none. It works with
+  and without embedding, on a pipeline and on the package-level calls,
+  and is done after the models have run, so it does not hold a shared
+  pipeline. About 0.26 ms for three faces in a 1920×1080 picture on an
+  Apple M1 Pro, with no allocation for an `*image.RGBA`; off, the
+  default, nothing changes.
+  `Face.Sharpness` and `Face.Exposure` are as they were.
 - **`face.Pipeline`: several sets of face models in one process.**
   `face.NewPipeline` loads a pipeline of its own, with its own ONNX
   sessions, so that calls on different pipelines run side by side where the

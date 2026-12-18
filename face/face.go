@@ -22,6 +22,8 @@ import (
 	"image/color"
 	"math"
 	"math/cmplx"
+
+	"github.com/MediaMolder/MediaMolder/blur"
 )
 
 // ErrUnsupported is returned by [Analyze] when this build has no face models — either the
@@ -49,15 +51,25 @@ type Face struct {
 	// (the aligned crop is in hand); 0 on a detect-only pass. See quality.go.
 	Sharpness float32 // focus: log-scaled variance-of-Laplacian of the luma
 	Exposure  float32 // light level: mid-gray-peaked mean luma, clipping-penalized
+	// How blurred the middle of the face ([Face.FeatureRect]) is in the picture as it was
+	// given, measured by [blur.Region] when [Options].MeasureBlur is on. Unlike Sharpness it
+	// can be compared between faces of different sizes and brightness, and needs no
+	// embedding. Blur is only a measure when BlurMeasured is set: a face whose middle is
+	// under [blur.MinSide] pixels on a side, or has no detail in it, has none. Compare two
+	// faces by Blur.Low and Blur.High, the range noise leaves the measure in: one is the
+	// sharper when its High is under the other's Low.
+	Blur         blur.Measure
+	BlurMeasured bool
 }
 
 // Options tunes a single [AnalyzeImageOpts] call. The zero value is valid:
 // thresholds <= 0 fall back to the package defaults (0.5 confidence, 0.45 NMS IoU)
 // and Embed is off (detect+align only — the faster path).
 type Options struct {
-	ConfThresh float64 // detector confidence threshold; <= 0 ⇒ default
-	IoUThresh  float64 // NMS IoU threshold (raw exports only); <= 0 ⇒ default
-	Embed      bool    // run the SFace embedding step; false skips it
+	ConfThresh  float64 // detector confidence threshold; <= 0 ⇒ default
+	IoUThresh   float64 // NMS IoU threshold (raw exports only); <= 0 ⇒ default
+	Embed       bool    // run the SFace embedding step; false skips it
+	MeasureBlur bool    // fill in each face's Blur and BlurMeasured; false leaves them zero
 }
 
 // Record is a time-stamped detected face: a [Face] plus its position in a media
