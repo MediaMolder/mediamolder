@@ -223,6 +223,32 @@ func TestBadArguments(t *testing.T) {
 	}
 }
 
+// An *image.RGBA is read from its buffer without going through its methods, so one whose
+// buffer does not hold its rectangle has to be refused here, not found out by a panic.
+func TestBrokenRGBA(t *testing.T) {
+	r := image.Rect(0, 0, 64, 64)
+	whole := image.NewRGBA(r)
+	for _, c := range []struct {
+		name string
+		img  *image.RGBA
+	}{
+		{"a nil pointer", nil},
+		{"no buffer", &image.RGBA{Stride: 4 * 64, Rect: r}},
+		{"a buffer one byte short", &image.RGBA{Pix: whole.Pix[:len(whole.Pix)-1], Stride: whole.Stride, Rect: r}},
+		{"a stride under the width", &image.RGBA{Pix: whole.Pix, Stride: 4*64 - 4, Rect: r}},
+		{"a negative stride", &image.RGBA{Pix: whole.Pix, Stride: -4 * 64, Rect: r}},
+	} {
+		_, err := Region(c.img, r)
+		if err == nil || errors.Is(err, ErrTooSmall) || errors.Is(err, ErrNoDetail) {
+			t.Errorf("%s: error %v, want one that is neither ErrTooSmall nor ErrNoDetail", c.name, err)
+		}
+	}
+	// A picture with nothing in it is not broken: it is too small.
+	if _, err := Region(&image.RGBA{}, r); !errors.Is(err, ErrTooSmall) {
+		t.Errorf("an empty picture: error %v, want ErrTooSmall", err)
+	}
+}
+
 // hidden keeps Region from seeing what kind of picture it has, so the picture is read through
 // At.
 type hidden struct{ image.Image }

@@ -97,6 +97,8 @@ The test pictures are synthetic: one of overlapping discs with edges at every sc
 
 Neither is a fault in the call. A region outside the picture, or an empty one, is `ErrTooSmall`.
 
+A fault in the call is some other error: a nil picture, an `*image.RGBA` whose pixel buffer is too short for its rectangle, or an `rgb` buffer of the wrong length.
+
 ## How it works
 
 The measure is the re-blur comparison of Crété-Roffet et al. (*The blur effect*, 2007), in energy form.

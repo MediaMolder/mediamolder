@@ -78,13 +78,20 @@ func (m Measure) Sharpness() float64 {
 // [ErrTooSmall] or [ErrNoDetail] when the region has no measure; neither is a fault in the call.
 //
 // The picture is read at 8 bits a channel. An [*image.RGBA] is read straight from its pixel
-// buffer, which is much the fastest; alpha is ignored.
+// buffer, which is much the fastest; alpha is ignored. One whose buffer does not hold every
+// pixel of its rectangle is an error.
 func Region(img image.Image, r image.Rectangle) (Measure, error) {
 	if img == nil {
 		return Measure{}, errors.New("blur: nil image")
 	}
 	p := pixels{img: img}
 	if m, ok := img.(*image.RGBA); ok {
+		if m == nil {
+			return Measure{}, errors.New("blur: nil image")
+		}
+		if w, h := m.Rect.Dx(), m.Rect.Dy(); w > 0 && h > 0 && (m.Stride < 4*w || len(m.Pix) < (h-1)*m.Stride+4*w) {
+			return Measure{}, errors.New("blur: the image's pixel buffer does not hold its rectangle")
+		}
 		p = pixels{packed: m.Pix, step: 4, stride: m.Stride, origin: m.Rect.Min}
 	}
 	return measure(&p, r.Intersect(img.Bounds()))
