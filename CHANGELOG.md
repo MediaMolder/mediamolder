@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`blur` package: how blurred a region of a picture is.**
+  `blur.Region` takes an `image.Image` and a rectangle, `blur.RegionRGB`
+  packed 8-bit RGB, and each returns a `Blurriness` from 0 (crisp) to 1
+  that holds steady across the region's size, its brightness and its
+  noise, so a close-up and a face in the background can be compared. The measure
+  is the re-blur comparison of Crété-Roffet et al. in energy form, on a
+  grid 64 cells on the region's shorter side, with the estimated noise
+  taken out; `Measure.Noise` reports it. A region under 64 pixels on a
+  side is `blur.ErrTooSmall` and one with nothing to measure is
+  `blur.ErrNoDetail`. Pure Go, no model and no build tag; no allocation
+  per call, 0.03 ms for a 64-pixel region to 0.22 ms for a 354-pixel one
+  on an Apple M1 Pro; the same result to the bit on arm64 and amd64. It
+  has been measured on synthetic pictures only, and no in-focus threshold
+  is given. See [docs/blur-measurement.md](docs/blur-measurement.md).
 - **`face.Pipeline`: several sets of face models in one process.**
   `face.NewPipeline` loads a pipeline of its own, with its own ONNX
   sessions, so that calls on different pipelines run side by side where the
