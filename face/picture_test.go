@@ -87,12 +87,12 @@ func boxBlur(src *image.RGBA, radius int) *image.RGBA {
 			for x := range w {
 				var sum [4]int
 				for d := -radius; d <= radius; d++ {
-					i := in.PixOffset(min(max(x+d*dx, 0), w-1), min(max(y+d*dy, 0), h-1))
+					i := in.PixOffset(in.Rect.Min.X+min(max(x+d*dx, 0), w-1), in.Rect.Min.Y+min(max(y+d*dy, 0), h-1))
 					for c := range sum {
 						sum[c] += int(in.Pix[i+c])
 					}
 				}
-				o := out.PixOffset(x, y)
+				o := out.PixOffset(out.Rect.Min.X+x, out.Rect.Min.Y+y)
 				for c, v := range sum {
 					out.Pix[o+c] = uint8(v / (2*radius + 1))
 				}

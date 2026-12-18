@@ -111,6 +111,7 @@ func TestMeasureBlurNoAllocations(t *testing.T) {
 func BenchmarkMeasureBlur(b *testing.B) {
 	img := facesPicture(1920, 1080)
 	faces := drawnFaces(1920, 1080)
+	measureBlur(img, faces) // the first call makes the scratch the rest reuse
 	b.ReportAllocs()
 	for b.Loop() {
 		measureBlur(img, faces)

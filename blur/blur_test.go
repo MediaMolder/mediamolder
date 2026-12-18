@@ -503,6 +503,7 @@ func BenchmarkRegionRGBA(b *testing.B) {
 	for i := 0; i < n*n; i++ {
 		copy(rgba.Pix[4*i:], rgb[3*i:3*i+3])
 	}
+	_, _ = Region(rgba, rgba.Rect) // the first call makes the scratch the rest reuse
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := Region(rgba, rgba.Rect); err != nil {
@@ -515,6 +516,7 @@ func BenchmarkRegionRGB(b *testing.B) {
 	for _, n := range []int{64, 126, 200, 354} {
 		rgb := shot{scene: features, n: n, noise: 2}.rgb()
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			_, _ = RegionRGB(rgb, n, n, image.Rect(0, 0, n, n)) // makes the scratch the rest reuse
 			b.ReportAllocs()
 			for b.Loop() {
 				if _, err := RegionRGB(rgb, n, n, image.Rect(0, 0, n, n)); err != nil {
