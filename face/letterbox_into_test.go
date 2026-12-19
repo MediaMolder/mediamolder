@@ -115,7 +115,26 @@ func TestRGBACovered(t *testing.T) {
 	short.Pix = short.Pix[:len(short.Pix)/2]
 	narrow := *good
 	narrow.Stride = 4
-	for name, img := range map[string]*image.RGBA{"short buffer": &short, "narrow stride": &narrow} {
+	// A stride or a rectangle can be any int, so the sizes below are ones whose products do
+	// not fit in one: the check must refuse them without multiplying its way to a yes.
+	hugeStride := *good
+	hugeStride.Stride = math.MaxInt/2 + 1
+	wrapStride := *good
+	wrapStride.Rect = image.Rect(0, 0, 8, 5)
+	wrapStride.Stride = math.MaxInt/4 + 1
+	hugeWidth := *good
+	hugeWidth.Rect = image.Rect(0, 0, math.MaxInt/4+1, 1)
+	hugeWidth.Stride = math.MaxInt
+	wideAsAnInt := *good
+	wideAsAnInt.Rect = image.Rectangle{Min: image.Pt(math.MinInt, 0), Max: image.Pt(math.MaxInt, 1)}
+	for name, img := range map[string]*image.RGBA{
+		"short buffer":                 &short,
+		"narrow stride":                &narrow,
+		"stride that overflows":        &hugeStride,
+		"stride that wraps to nothing": &wrapStride,
+		"width that overflows":         &hugeWidth,
+		"rectangle wider than an int":  &wideAsAnInt,
+	} {
 		if rgbaCovered(img) {
 			t.Errorf("%s: covered", name)
 		}

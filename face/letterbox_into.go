@@ -26,13 +26,18 @@ func tensorLUT(spec ModelSpec) *[3][256]float32 {
 }
 
 // rgbaCovered reports whether src's pixel buffer holds every pixel of its rectangle, which
-// is what letterboxRGBAInto reads without asking.
+// is what letterboxRGBAInto reads without asking: h-1 whole strides and one row of 4*w
+// bytes. Nothing is multiplied until it is known to fit, since a stride or a rectangle can
+// be any int.
 func rgbaCovered(src *image.RGBA) bool {
-	w, h := src.Rect.Dx(), src.Rect.Dy()
-	if w <= 0 || h <= 0 {
+	if src.Rect.Empty() {
 		return true
 	}
-	return src.Stride >= 4*w && len(src.Pix) >= (h-1)*src.Stride+4*w
+	w, h, n := src.Rect.Dx(), src.Rect.Dy(), len(src.Pix)
+	if w <= 0 || h <= 0 || w > n/4 || src.Stride < 4*w {
+		return false
+	}
+	return (n-4*w)/src.Stride >= h-1
 }
 
 // letterboxRGBAInto fills dst, an n by n input tensor of three planes, with what
