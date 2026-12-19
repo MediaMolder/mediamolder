@@ -339,6 +339,7 @@ For detailed instructions see [MacOS](docs/build/macos.md), [Windows](docs/build
 - [JPEG encoding from Go](docs/jpeg-encoding.md) — encode a frame or packed RGB/BGR pixels as a JPEG in memory; libjpeg-turbo with `with_turbojpeg` gives the bytes of OpenCV's `cv2.imencode` (`jpegenc` package, `Frame.EncodeJPEG`)
 - [People, ball, and face detection from Go](docs/detect-guide.md) — one decoded picture in, person, sports-ball, and face boxes out (`detect` package)
 - [Measuring blur from Go](docs/blur-measurement.md) — how blurred a face or any region of a picture is, from 0 to 1, whatever its size and brightness (`blur` package); pure Go, no model
+- [Finding text lines from Go](docs/text-detection.md) — where each line of on-screen text is, as a rotated box with its slope and a score (`text` package, build tag `with_onnx`); it does not read the text
 - [Real-Time Controller](docs/realtime-controller.md) — adaptive control loop, encoder preset stepping, output buffers, `mediamolder watch`, HTTP API
 
 ### Code
