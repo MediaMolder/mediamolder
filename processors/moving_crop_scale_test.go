@@ -1002,3 +1002,93 @@ func TestMovingCropScale_Letterbox(t *testing.T) {
 		}
 	}
 }
+
+// A 1920×1080 picture shown whole in a 1080×1920 frame: a window as wide as
+// the picture under aspect: output, centred on it. The window's height is
+// 1920×16/9 = 3413.33, which is not a whole number, and the picture is 607.5
+// output rows tall. It lands on 608 rows, 656..1263, with 656 rows of
+// digital black above and below: the same count on both sides, and the top
+// and bottom rows of the picture alike, so there is no seam on one side.
+func TestMovingCropScale_FullWidthInPortraitFrame(t *testing.T) {
+	const srcW, srcH = 1920, 1080
+	const outW, outH = 1080, 1920
+	const top, bottom = 656, 1264 // the picture is rows [top, bottom)
+	const luma, cb, cr = 200, 90, 160
+	// The picture is half a row short of its 608 rows, so its first row is part
+	// black with every kernel but neighbor, and a kernel with negative lobes
+	// overshoots on the row after. These are the first three picture rows of
+	// each plane, for the flat picture below; the last three mirror them.
+	edges := map[string][3][3]int{
+		"bicubic":  {{155, 206, 200}, {96, 89, 90}, {155, 161, 160}},
+		"bilinear": {{153, 200, 200}, {97, 90, 90}, {154, 160, 160}},
+		"lanczos":  {{155, 210, 198}, {95, 89, 90}, {156, 161, 160}},
+		"spline":   {{139, 198, 200}, {100, 90, 90}, {152, 160, 160}},
+		"area":     {{154, 200, 200}, {95, 90, 90}, {156, 160, 160}},
+		"neighbor": {{200, 200, 200}, {90, 90, 90}, {160, 160, 160}},
+	}
+	for _, flags := range []string{"bicubic", "bilinear", "lanczos", "spline", "area", "neighbor"} {
+		t.Run(flags, func(t *testing.T) {
+			p := mcsInit(t, mcsParams(outW, outH, map[string]any{"aspect": "output", "flags": flags, "emit_rect": true},
+				map[string]any{"pts": 0, "cx": float64(srcW) / 2, "cy": float64(srcH) / 2, "w": float64(srcW)},
+			))
+			f := pixFrame(t, "yuv420p", srcW, srcH, 0)
+			for i, v := range []byte{luma, cb, cr} {
+				plane := f.Plane(i)
+				for j := range plane {
+					plane[j] = v
+				}
+			}
+			out, md := runOne(t, p, f)
+			defer out.Close()
+			if out.Width() != outW || out.Height() != outH {
+				t.Fatalf("out %dx%d, want %dx%d", out.Width(), out.Height(), outW, outH)
+			}
+			// The window as applied: the picture's width, and a height that hangs
+			// 1166.67 above and below it.
+			if _, x, y, w, h, _ := appliedRect(t, md); x != 0 || y != -1167 || w != srcW || h != 3413 {
+				t.Errorf("window %d,%d %dx%d, want 0,-1167 1920x3413", x, y, w, h)
+			}
+
+			// check walks one plane, whose picture rows are [from, to) of rows.
+			check := func(plane, w, rows, from, to, black, flat int) {
+				t.Helper()
+				pix, ls := out.Plane(plane), out.Linesize(plane)
+				at := func(x, y int) int { return int(pix[y*ls+x]) }
+				for y := 0; y < rows; y++ {
+					inside := y >= from && y < to
+					for x := 0; x < w; x++ {
+						got := at(x, y)
+						switch {
+						case !inside && got != black:
+							t.Fatalf("plane %d (%d,%d) = %d, want black %d", plane, x, y, got, black)
+						case inside && got != at(x, from+to-1-y):
+							t.Fatalf("plane %d (%d,%d) = %d, and its mirror row %d has %d", plane, x, y, got, from+to-1-y, at(x, from+to-1-y))
+						}
+					}
+				}
+				// The picture's first rows are the kernel's blend with the black
+				// above, across the picture's width; the mirror check above
+				// holds its last rows to the same values. From the fourth row
+				// and column in, a flat picture is flat.
+				const margin = len(edges[flags][plane])
+				for i, want := range edges[flags][plane] {
+					for x := margin; x < w-margin; x++ {
+						if got := at(x, from+i); got != want {
+							t.Fatalf("plane %d (%d,%d) = %d, want %d on picture row %d", plane, x, from+i, got, want, i)
+						}
+					}
+				}
+				for y := from + margin; y < to-margin; y++ {
+					for x := margin; x < w-margin; x++ {
+						if got := at(x, y); got != flat {
+							t.Fatalf("plane %d (%d,%d) = %d, want %d", plane, x, y, got, flat)
+						}
+					}
+				}
+			}
+			check(0, outW, outH, top, bottom, 16, luma)
+			check(1, outW/2, outH/2, top/2, bottom/2, 128, cb)
+			check(2, outW/2, outH/2, top/2, bottom/2, 128, cr)
+		})
+	}
+}
