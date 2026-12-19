@@ -412,4 +412,3 @@ func (e *exporter) emitEncoderParams(stream, codec string, params map[string]any
 		e.add("-"+k+":"+stream, s)
 	}
 }
-

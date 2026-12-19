@@ -92,7 +92,7 @@ func (p *Pipeline) ensureVis() error {
 	}
 	// Output is [1,S,S,classes] (spatial-last), logits; argmax needs no activation.
 	if p.visOut, err = ort.NewEmptyTensor[float32](ort.NewShape(1, int64(s), int64(s), visNumClasses)); err != nil {
-		p.visIn.Destroy()
+		_ = p.visIn.Destroy()
 		p.visIn = nil
 		return err
 	}
@@ -102,19 +102,19 @@ func (p *Pipeline) ensureVis() error {
 	// carry the pipeline's thread cap and nothing else: nil when there is none.
 	opts, err := capThreads(nil, p.threads)
 	if err != nil {
-		p.visIn.Destroy()
-		p.visOut.Destroy()
+		_ = p.visIn.Destroy()
+		_ = p.visOut.Destroy()
 		p.visIn, p.visOut = nil, nil
 		return err
 	}
 	if opts != nil {
-		defer opts.Destroy()
+		defer func() { _ = opts.Destroy() }()
 	}
 	if p.vis, err = ort.NewAdvancedSessionWithONNXData(data,
 		[]string{p.visSpec.InputName}, []string{p.visSpec.OutputName},
 		[]ort.Value{p.visIn}, []ort.Value{p.visOut}, opts); err != nil {
-		p.visIn.Destroy()
-		p.visOut.Destroy()
+		_ = p.visIn.Destroy()
+		_ = p.visOut.Destroy()
 		p.visIn, p.visOut = nil, nil
 		return fmt.Errorf("face: visibility session: %w", err)
 	}

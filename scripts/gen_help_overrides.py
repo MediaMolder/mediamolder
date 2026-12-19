@@ -12,6 +12,7 @@ and emits a Go source file that the GUI handler uses to:
 
 import csv
 import os
+import subprocess
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -124,6 +125,8 @@ def main():
     out = "\n".join(lines)
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         f.write(out)
+    # The lines above are not aligned as gofmt aligns them.
+    subprocess.run(["gofmt", "-w", OUT_PATH], check=True)
 
     print(
         f"wrote {OUT_PATH} "

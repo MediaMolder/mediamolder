@@ -111,7 +111,7 @@ func TestTwelveLabsAPI_CreateIndex(t *testing.T) {
 	withTLClient(t, srv.URL)
 	resp, body := doJSON(t, tlMux(), http.MethodPost, "/api/twelvelabs/indexes", map[string]any{
 		"index_name": "demo",
-		"models": []map[string]any{{"model_name": "marengo3.0"}},
+		"models":     []map[string]any{{"model_name": "marengo3.0"}},
 	})
 	if resp.StatusCode != 200 || !strings.Contains(string(body), "idx-new") {
 		t.Fatalf("create: status=%d body=%s", resp.StatusCode, body)

@@ -84,8 +84,8 @@ var nvencMaxBitrateKbps = map[string]map[string]int{
 // ProRes 8K hardware encode requires M2+ Pro/Max; M1 is limited to 4K ProRes.
 // The table uses the most permissive limit applicable to the chip line.
 var vtMaxResolution = []struct {
-	keyword    string
-	w, h       int
+	keyword string
+	w, h    int
 }{
 	{"M4", 7680, 4320},
 	{"M3", 7680, 4320},

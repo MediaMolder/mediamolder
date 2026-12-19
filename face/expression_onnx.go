@@ -104,11 +104,11 @@ func (p *Pipeline) ensureExpr() error {
 	fail := func(err error) error {
 		for _, t := range []*ort.Tensor[float32]{p.exprMeshIn, p.exprMeshOut, p.exprMeshPres, p.exprBSIn, p.exprBSOut} {
 			if t != nil {
-				t.Destroy()
+				_ = t.Destroy()
 			}
 		}
 		if p.exprMesh != nil {
-			p.exprMesh.Destroy()
+			_ = p.exprMesh.Destroy()
 		}
 		p.exprMeshIn, p.exprMeshOut, p.exprMeshPres, p.exprBSIn, p.exprBSOut = nil, nil, nil, nil, nil
 		p.exprMesh = nil
@@ -131,7 +131,7 @@ func (p *Pipeline) ensureExpr() error {
 		return fail(err)
 	}
 	if opts != nil {
-		defer opts.Destroy()
+		defer func() { _ = opts.Destroy() }()
 	}
 	if p.exprMesh, err = ort.NewAdvancedSessionWithONNXData(meshData,
 		[]string{p.exprMeshSpec.InputName}, []string{p.exprMeshSpec.OutputName, exprMeshPresenceOutput},
