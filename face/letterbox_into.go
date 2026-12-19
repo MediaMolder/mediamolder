@@ -27,8 +27,8 @@ func tensorLUT(spec ModelSpec) *[3][256]float32 {
 
 // rgbaCovered reports whether src's pixel buffer holds every pixel of its rectangle, which
 // is what letterboxRGBAInto reads without asking: h-1 whole strides and one row of 4*w
-// bytes. Nothing is multiplied until it is known to fit, since a stride or a rectangle can
-// be any int.
+// bytes, or nothing at all for a rectangle that holds no points. Nothing is multiplied until
+// it is known to fit, since a stride or a rectangle can be any int.
 func rgbaCovered(src *image.RGBA) bool {
 	if src.Rect.Empty() {
 		return true
@@ -56,8 +56,10 @@ func letterboxRGBAInto(dst []float32, src *image.RGBA, n int, lut *[3][256]float
 			a[i], b[i], c[i] = lut[0][0], lut[1][0], lut[2][0]
 		}
 	}
+	// A rectangle that holds no points is a picture of no pixels. Dx and Dy do not say so
+	// by themselves: at the ends of the int range they wrap to a positive size.
 	origW, origH := src.Rect.Dx(), src.Rect.Dy()
-	if origW <= 0 || origH <= 0 {
+	if src.Rect.Empty() || origW <= 0 || origH <= 0 {
 		pad(0, plane)
 		return
 	}

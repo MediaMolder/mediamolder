@@ -83,6 +83,49 @@ func TestLetterboxRGBAIntoMatchesOld(t *testing.T) {
 	}
 }
 
+// A rectangle that holds no points is a picture of no pixels, whatever Dx and Dy say: at the
+// ends of the int range they wrap, and a rectangle from MaxInt to MinInt has no points and
+// a width of 1. Such a picture is covered whatever its buffer, the direct path reads none
+// of that buffer, and it gives what the old path gives.
+func TestLetterboxRGBAIntoNoPoints(t *testing.T) {
+	spec := ModelSpec{InputSize: 16}
+	rects := map[string]image.Rectangle{
+		"no rectangle":       {},
+		"backwards":          {Min: image.Pt(5, 0), Max: image.Pt(0, 1)},
+		"wraps to 1 by 1":    {Min: image.Pt(math.MaxInt, 0), Max: image.Pt(math.MinInt, 1)},
+		"wraps to 3 by 2":    {Min: image.Pt(math.MaxInt-1, 0), Max: image.Pt(math.MinInt+1, 2)},
+		"wraps in both ways": {Min: image.Pt(math.MaxInt, math.MaxInt), Max: image.Pt(math.MinInt, math.MinInt)},
+	}
+	for name, r := range rects {
+		if !r.Empty() {
+			t.Fatalf("%s: the rectangle holds points", name)
+		}
+		for bufName, pix := range map[string][]uint8{"no buffer": nil, "short buffer": make([]uint8, 2), "long buffer": noisePicture(0, 0, 8, 6, 1).Pix} {
+			src := &image.RGBA{Pix: pix, Stride: 44, Rect: r}
+			if !rgbaCovered(src) {
+				t.Errorf("%s, %s: not covered", name, bufName)
+				continue
+			}
+			want := letterboxOld(src, spec)
+			var got []float32
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Errorf("%s, %s: the direct path panicked: %v", name, bufName, p)
+					}
+				}()
+				got = letterboxNew(src, spec)
+			}()
+			if got == nil {
+				continue
+			}
+			if d := firstDifference(got, want); d >= 0 {
+				t.Errorf("%s, %s: value %d is %g, want %g", name, bufName, d, got[d], want[d])
+			}
+		}
+	}
+}
+
 // A picture whose buffer is shorter than its rectangle says is not read directly.
 // A row can be too long for a byte offset into it to fit 32 bits. The offsets are held to
 // whole-number arithmetic: column i of n takes pixel round(i*origW/n).
