@@ -173,6 +173,54 @@ frames, interlaced frames, and floating-point frames are errors. Paletted,
 bitstream, and bayer frames are errors too. A deinterlacer goes before the
 node.
 
+## Example: a whole picture in a portrait frame
+
+A 1920 × 1080 picture shown whole in a 1080 × 1920 frame, with black above
+and below. The window is as wide as the picture, `aspect: output` gives it
+the frame's shape, and the centre is the picture's:
+
+```json
+{
+  "output": {"width": 1080, "height": 1920},
+  "aspect": "output",
+  "keyframes": [{"pts": 0, "cx": 960, "cy": 540, "w": 1920}]
+}
+```
+
+The window is 1920 × 3413.33 at (0, −1166.67); `emit_rect` reports it as
+`0, -1167, 1920, 3413`. The picture is scaled by 1080/1920, which makes it
+607.5 output rows tall, and it lands on 608 rows:
+
+| Output rows | Content |
+|---|---|
+| 0 to 655 | 656 rows of digital black |
+| 656 to 1263 | 608 rows of picture |
+| 1264 to 1919 | 656 rows of digital black |
+
+The two bars are the same size and the top and bottom of the picture are
+mirror images, so no seam appears on one side only. On 4:2:0 the chroma
+rows are 328 to 631, on the same boundary as the luma.
+
+Because the picture is half a row short of 608, its first and last rows
+are part black with every kernel but `neighbor`. For a flat picture of luma
+200, the first three picture rows are:
+
+| `flags` | Rows 656, 657, 658 |
+|---|---|
+| `bicubic` | 155, 206, 200 |
+| `bilinear` | 153, 200, 200 |
+| `lanczos` | 155, 210, 198 |
+| `spline` | 139, 198, 200 |
+| `area` | 154, 200, 200 |
+| `neighbor` | 200, 200, 200 |
+
+The last three rows mirror them. `TestMovingCropScale_FullWidthInPortraitFrame`
+holds the rows, the bars and these values, on luma and chroma, for every
+kernel.
+
+A window between the 9:16 crop width (607.5) and the full width works the
+same way, with shorter bars.
+
 ## `emit_rect`
 
 ```json
