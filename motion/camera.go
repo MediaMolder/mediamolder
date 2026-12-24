@@ -28,9 +28,9 @@ type Options struct {
 	// GridCols and GridRows divide the visible picture into cells. A
 	// block that agrees with the fit occupies the cell that holds its
 	// centre, and GroupFit reports how many cells and columns are
-	// occupied. Blocks in one band of the picture can pass MinInliers and
-	// MinCoverage and still leave the zoom and the roll poorly
-	// determined. Below 1, there is no grid: the counts are 0.
+	// occupied. Blocks in one part of the picture can pass MinInliers and
+	// MinCoverage, and the fit is then untested everywhere else: it is
+	// extrapolated there. Below 1, there is no grid: the counts are 0.
 	GridCols, GridRows int
 	// MinCells and MinColumns reject a fit whose agreeing blocks occupy
 	// fewer cells, or fewer columns, of the grid. 0 turns that test off.
