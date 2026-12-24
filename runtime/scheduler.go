@@ -132,19 +132,33 @@ func drainClose(ch chan any) {
 func FanOut(ctx context.Context, src <-chan any, dsts []chan<- any) error {
 	switch len(dsts) {
 	case 0:
-		for range src {
-		}
-		return nil
-	case 1:
-		for v := range src {
+		for {
 			select {
-			case dsts[0] <- v:
+			case _, ok := <-src:
+				if !ok {
+					return nil
+				}
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
-		close(dsts[0])
-		return nil
+	case 1:
+		defer close(dsts[0])
+		for {
+			select {
+			case v, ok := <-src:
+				if !ok {
+					return nil
+				}
+				select {
+				case dsts[0] <- v:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 	}
 
 	// Multiple destinations: per-destination buffered intermediate channels.
@@ -177,7 +191,18 @@ func FanOut(ctx context.Context, src <-chan any, dsts []chan<- any) error {
 
 	// Broadcast: src → all intermediates.
 	var broadcastErr error
-	for v := range src {
+	for {
+		var v any
+		var ok bool
+		select {
+		case v, ok = <-src:
+			if !ok {
+				goto done
+			}
+		case <-ctx.Done():
+			broadcastErr = ctx.Err()
+			goto done
+		}
 		for _, ch := range intermediates {
 			select {
 			case ch <- v:
@@ -220,9 +245,18 @@ func Merge(ctx context.Context, srcs []<-chan any, dst chan<- any) error {
 		src := src
 		go func() {
 			defer wg.Done()
-			for v := range src {
+			for {
 				select {
-				case dst <- v:
+				case v, ok := <-src:
+					if !ok {
+						return
+					}
+					select {
+					case dst <- v:
+					case <-ctx.Done():
+						setErr(ctx.Err())
+						return
+					}
 				case <-ctx.Done():
 					setErr(ctx.Err())
 					return
