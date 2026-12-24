@@ -50,7 +50,9 @@ const (
 // MotionVector is one block of a predicted frame.
 type MotionVector struct {
 	// X, Y, W, H is the block in the coded picture. X, Y is the
-	// top-left corner. Centre returns the point FFmpeg stores.
+	// top-left corner. Centre returns the point FFmpeg stores. A block
+	// is 16x16, 16x8, 8x16 or 8x8, and in H.264 also 8x4, 4x8 or 4x4:
+	// the parts of an 8x8 block the stream split further.
 	X, Y, W, H int
 
 	// DX, DY is the displacement from this block's centre to the
