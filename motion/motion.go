@@ -97,8 +97,9 @@ func (v MotionVector) Centre() (x, y int) {
 // Motion is what one decoded frame exports.
 //
 // CodedWidth and CodedHeight are the macroblock grid, or in HEVC the grid
-// of the smallest coding unit, not the visible frame. The four crops are what the decoder removes from that grid to get
-// the visible picture. All are zero when there are no records.
+// of the smallest coding unit, not the visible frame. The four crops are
+// what the decoder removes from that grid to get the visible picture. All
+// are zero when there are no records.
 type Motion struct {
 	Vectors                                  []MotionVector
 	CodedWidth, CodedHeight                  int
