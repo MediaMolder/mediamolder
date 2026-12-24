@@ -129,6 +129,14 @@ share its reference: H.264 chooses the reference per 8×8. This includes a
 direct 8×8 block of a B-frame in a stream that does not infer direct
 vectors per 8×8, which holds four 4×4 vectors.
 
+**Field-predicted blocks.** The `DY` of a record whose `RefField` is not
+`FieldFrame` is not on one scale. The export keeps the rule of FFmpeg's own
+export: in an interlaced macroblock, the vertical component of a 16×8 and
+of an 8×16 block is doubled, and that of a 16×16 and of an 8×8 block is
+left in field lines. The 8×4, 4×8 and 4×4 parts of an 8×8 block follow the
+8×8 rule: field lines, not doubled. Use `RefField` to set these records
+aside, as `Camera` does.
+
 `MotionVectors` returns a zero `Motion` and no error when there is nothing
 to report: an intra-coded picture, a decode with the export off, a codec
 without the export, and a frame decoded on a hardware device.
@@ -209,7 +217,8 @@ Three things `Camera` deliberately does not do:
   edges to trust.
 
 Field-predicted blocks are returned by `MotionVectors` and ignored by
-`Camera`: their vertical units are field lines, not frame lines.
+`Camera`: their `DY` is not in frame lines, and not on one scale (see
+"Field-predicted blocks" above).
 
 ### A long source: `motion.Window`
 
@@ -314,6 +323,10 @@ area, so those four parts weigh what the one 8×8 block would. A stream with
 no split block gets the same fits as it did before split blocks were
 exported.
 
+That makes `MinInliers` a weak test on its own where blocks are split: two
+macroblocks split into 4×4 parts are 32 records, more than the default 24.
+`MinCoverage` is by area and a split does not raise it, so keep it above 0.
+
 With `MaxOffset` 4, a stream with four or more B-frames between anchors
 gets no fit on its P-frames; raise it for such streams.
 
@@ -335,7 +348,8 @@ The records of a frame are the same at any decoder thread count.
 
 - Interlaced streams: field-predicted blocks are reported but not used for
   the camera fit. That includes the parts of a split 8×8 block of a field
-  macroblock, which are reported the way its 8×8 blocks are.
+  macroblock, which are reported the way its 8×8 blocks are, with `DY` in
+  field lines.
 - An H.263 B-picture's direct-mode block is reported with a zero vector.
   The decoder does not keep that block's vector. MPEG-4 direct blocks carry
   their real vector.
