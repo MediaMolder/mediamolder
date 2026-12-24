@@ -625,6 +625,27 @@ func TestMotionVectorsUnusedPartitions(t *testing.T) {
 // payload is attached by the test. A filter reads the motion-vector slot as
 // AVMotionVector, so the payload must not reach it, and must not be lost to
 // the caller either.
+func TestPushFrameWithNoFrameEndsTheStream(t *testing.T) {
+	fg, err := NewVideoFilterGraph(VideoFilterGraphConfig{
+		Width: 64, Height: 64, TBNum: 1, TBDen: 25, SARNum: 1, SARDen: 1, FilterSpec: "null",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fg.Close()
+	if err := fg.PushFrame(&Frame{}); err != nil {
+		t.Fatalf("PushFrame: %v", err)
+	}
+	out, err := AllocFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if err := fg.PullFrame(out); !IsEOF(err) {
+		t.Fatalf("PullFrame: %v, want the end of the stream", err)
+	}
+}
+
 func TestPushFrameKeepsMotionPayload(t *testing.T) {
 	want := motion.Motion{
 		CodedWidth: 64, CodedHeight: 64,

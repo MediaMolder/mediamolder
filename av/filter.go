@@ -149,7 +149,8 @@ package av
 // // AVMotionVector bytes, and frames with no such side data, go in as they
 // // are.
 // static int mm_buffersrc_push(AVFilterContext *src, AVFrame *frame, int flags) {
-//     const AVFrameSideData *sd =
+//     // No frame is the end of the stream.
+//     const AVFrameSideData *sd = !frame ? NULL :
 //         av_frame_get_side_data(frame, AV_FRAME_DATA_MOTION_VECTORS);
 //     AVFrame *clone;
 //     int ret;
