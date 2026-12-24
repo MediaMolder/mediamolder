@@ -7,6 +7,74 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.MotionVectorsSupported`: whether the linked FFmpeg has the
+  patch.** A build against an unpatched FFmpeg links and runs, and the
+  absence showed only as `av.ErrMotionRefUnavailable` on the first
+  predicted frame, so a service could start, report healthy and fail every
+  job that asked for vectors. `av.MotionVectorsSupported()` answers when
+  the program starts, without a source file and without decoding;
+  `av.MotionRefRevision()` returns the revision of the export the library
+  carries, or 0. The patch registers the revision as a named constant on
+  the H.264 decoder and MediaMolder looks it up by name, so an unpatched
+  build still links. `av/patches/ffmpeg-8.1-motion-ref.patch` changed:
+  **rebuild FFmpeg with it**; a library built from an earlier copy
+  reports `false`. CI now also builds FFmpeg 8.1 without the patch and
+  checks that the packages that use the export pass there and that the
+  answer is `false` (`MEDIAMOLDER_REQUIRE_MOTION_REF=0`). See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
+- **Camera fit: evaluate a fit at a block, and as a matrix.** A caller
+  that wanted either had to repeat the fit's conventions: the centre of
+  the visible picture, the crop offsets, the sign of the pan and the
+  direction of the vector. `GroupFit.At(frame, record)` returns the vector
+  the fit predicts for a block, in the record's own sign and units, and
+  the distance in pixels between the record and the fit, which is the
+  number `Camera` compares with `MaxResidual`. `GroupFit.Matrix(frame)`
+  and `GroupFit.VisibleMatrix(frame)` return the fit as a row-major 2 × 3
+  matrix from the reference frame to this one, in coded pixels and in
+  pixels of the visible picture. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
+- **Camera fit: where a fit's agreeing blocks are.** Blocks in one part of
+  the picture can pass `MinInliers` and `MinCoverage`. The fit is then
+  untested in the rest of the picture, and a caller could not tell.
+  `motion.Options` gains a grid over the visible picture (`GridCols`,
+  `GridRows`, 4 × 3 by default), and each `motion.GroupFit` reports
+  `Cells` and `Columns`: the grid cells and columns that hold the centre
+  of an agreeing block. `MinCells` and `MinColumns` reject a fit that
+  occupies fewer, with the new reason `spread`, tested after `coverage`
+  and before `zoom`. Both are 0 in `DefaultOptions()`, so its fits are
+  unchanged. `Options` built without `DefaultOptions()` has no grid and
+  reports 0 for both counts. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
+- **Motion vectors: the cost of the export is measured.**
+  `BenchmarkMotionVectorExport` in `av` decodes one 1920×1080 H.264 stream
+  with the export off, with it on, and with it on and `MotionVectors`
+  called on every frame, and reports time and Go allocations per frame.
+  On an Apple M1 Pro with FFmpeg 8.1.2, one decoder thread: 3.44 ms a
+  frame with the export off, 3.65 ms with it on (+6.0%), 3.87 ms with the
+  records read (+12.6%); on four threads +3.4% and +6.6%. An unpatched
+  FFmpeg 8.1.2 decodes the same stream in 3.45 ms a frame, so a decode
+  that does not ask for vectors pays nothing measurable for the patch.
+  [docs/motion-vectors.md](docs/motion-vectors.md) has the table, the
+  stream and the machine.
+
+- **`motion.Window`: the camera fit in bounded memory.** `motion.Camera`
+  needs every frame's records in one slice, which is at least 0.78 MB a
+  frame at 1920×1080 by the record's size. `motion.NewWindow(opt, frames)`
+  fits the same source one frame at a time: `Push` each frame in output
+  order and it returns a frame's fit once `frames-1` later frames have
+  arrived, `Flush` returns the rest. It holds the records of at most
+  `frames` frames and the timestamps of the last `MaxOffset` it returned.
+  For a frame whose references within `MaxOffset` the window holds, the
+  estimate equals `Camera`'s over the whole source; with a window of
+  `MaxOffset + 1` that is every frame. `Result.Outside` counts the records
+  whose reference the window did not hold, apart from a reference the
+  source never had, and a new frame reason, `reference outside the
+  window`, says a larger window would resolve one. `Camera` is unchanged.
+  See [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **Motion vectors that name their reference frame, and a camera fit.**
   `(*av.Frame).MotionVectors` returns the vectors the decoder already
   computed, one record per block: the block, the displacement, whether
@@ -348,6 +416,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   See [docs/bitstream-trace.md](docs/bitstream-trace.md).
 
 ### Changed
+
+- **Motion vectors: FFmpeg 8.1.2 is supported.**
+  `av/patches/ffmpeg-8.1-motion-ref.patch` is now built and tested on
+  FFmpeg 8.1.2 as well as 8.1: a new CI job builds 8.1.2 with the patch
+  and runs the `av`, `motion` and `job` tests with the export required.
+  One file serves both releases; it is named for the release it was
+  written against. `scripts/ci/motion-ref-patch.sh <version>` prints the
+  patch file for a supported release and fails for any other, and CI takes
+  the file name from it. 8.1.1 is not tested and not supported. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
 
 - **Motion vectors: H.264 blocks smaller than 8×8 are exported.** An 8×8
   block that the stream splits into 8×4, 4×8 or 4×4 parts now gives one

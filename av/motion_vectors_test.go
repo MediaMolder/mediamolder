@@ -5,6 +5,7 @@ package av
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"testing"
 
@@ -986,5 +987,32 @@ func TestMotionVectorsInterlaced(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMotionVectorsSupported: the answer a service gets when it starts is
+// the one a decode would give it later. CI requires it to be true in the
+// jobs that build FFmpeg with the patch, and false in the one that does not.
+func TestMotionVectorsSupported(t *testing.T) {
+	rev, supported := MotionRefRevision(), MotionVectorsSupported()
+	switch os.Getenv(requireMotionRefEnv) {
+	case "1":
+		if !supported {
+			t.Fatalf("%s=1 but MotionVectorsSupported is false (revision %d, want %d): "+
+				"libavcodec was built without the current %s",
+				requireMotionRefEnv, rev, motionRefRevision, motionRefPatch)
+		}
+	case "0":
+		if supported || rev != 0 {
+			t.Fatalf("%s=0 but libavcodec reports revision %d of the motion-reference export",
+				requireMotionRefEnv, rev)
+		}
+	}
+	if supported != (rev >= motionRefRevision) {
+		t.Errorf("MotionVectorsSupported %t with revision %d", supported, rev)
+	}
+	if decodes := probeMotionRef(t); supported != decodes {
+		t.Errorf("MotionVectorsSupported is %t (revision %d), but a decode with the export on returns records: %t",
+			supported, rev, decodes)
 	}
 }

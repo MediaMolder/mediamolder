@@ -14,9 +14,11 @@ import (
 	"github.com/MediaMolder/MediaMolder/motion"
 )
 
-// requireMotionRefEnv makes a libavcodec without the motion-reference patch
-// a test failure instead of a skip. CI sets it, so a missed patch step or a
-// stale FFmpeg cache cannot leave the payload tests green.
+// requireMotionRefEnv, set to 1, makes a libavcodec without the
+// motion-reference patch a test failure instead of a skip. CI sets it, so a
+// missed patch step or a stale FFmpeg cache cannot leave the payload tests
+// green. Set to 0 it says the opposite: the libavcodec must not carry the
+// patch, which is how CI checks that an unpatched build is reported as one.
 const requireMotionRefEnv = "MEDIAMOLDER_REQUIRE_MOTION_REF"
 
 const motionRefPatch = "av/patches/ffmpeg-8.1-motion-ref.patch"
@@ -57,7 +59,7 @@ type clip struct {
 
 // write encodes the clip into a Matroska file and returns its path. It skips
 // the test when the encoder is not in this FFmpeg build.
-func (c clip) write(t *testing.T) string {
+func (c clip) write(t testing.TB) string {
 	t.Helper()
 	if c.gop == 0 {
 		c.gop = 250
@@ -237,6 +239,20 @@ func decodeClip(t *testing.T, path string, opts DecoderOptions, edit func(i int,
 // testing.Short(): the CI test jobs all pass -short.
 func requireMotionRef(t *testing.T) {
 	t.Helper()
+	if probeMotionRef(t) {
+		return
+	}
+	if os.Getenv(requireMotionRefEnv) == "1" {
+		t.Fatalf("%s=1 but libavcodec was built without %s", requireMotionRefEnv, motionRefPatch)
+	}
+	t.Skipf("libavcodec was built without %s", motionRefPatch)
+}
+
+// probeMotionRef decodes one inter frame with the flag on and reports
+// whether it carries the patch's records. It is the slow, certain answer
+// that MotionVectorsSupported is checked against.
+func probeMotionRef(t *testing.T) bool {
+	t.Helper()
 	path := clip{codec: "mpeg4", w: 64, h: 64, frames: 3, paint: pan(2)}.write(t)
 	frames := decodeClip(t, path, DecoderOptions{MotionVectors: true}, nil)
 	if len(frames) < 2 {
@@ -245,16 +261,14 @@ func requireMotionRef(t *testing.T) {
 	inter := frames[1]
 	switch {
 	case errors.Is(inter.err, ErrMotionRefUnavailable):
-		if os.Getenv(requireMotionRefEnv) == "1" {
-			t.Fatalf("%s=1 but libavcodec was built without %s", requireMotionRefEnv, motionRefPatch)
-		}
-		t.Skipf("libavcodec was built without %s", motionRefPatch)
+		return false
 	case inter.err != nil:
 		t.Fatalf("probe: MotionVectors: %v", inter.err)
 	case len(inter.mv.Vectors) == 0:
 		t.Fatal("probe: an inter frame returned no motion vectors: " +
 			"DecoderOptions.MotionVectors did not reach export_side_data")
 	}
+	return true
 }
 
 // cameraFrames copies decoded frames into the slice motion.Camera reads.

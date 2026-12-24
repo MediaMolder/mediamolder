@@ -53,20 +53,27 @@ The build-tag pair `av/cgo_flags.go` (default) and `av/cgo_flags_static.go`
 
 ### Optional FFmpeg patch: motion vectors
 
-`av/patches/ffmpeg-8.1-motion-ref.patch` is a patch to libavcodec in the
-FFmpeg 8.1 release. `(*av.Frame).MotionVectors` needs it; nothing else does.
-Neither link mode applies it for you. Apply it to the FFmpeg source tree
-before you configure and build that tree:
+`av/patches/ffmpeg-8.1-motion-ref.patch` is a patch to libavcodec.
+`(*av.Frame).MotionVectors` needs it; nothing else does. It is built and
+tested on FFmpeg **8.1** and **8.1.2**, and on no other release: do not
+apply it to one, because it changes the H.264 and MPEG decoders for every
+decode. Neither link mode applies it for you. Apply it to the FFmpeg source
+tree before you configure and build that tree:
 
 ```sh
-cd ffmpeg-8.1
-patch -p1 < /path/to/mediamolder/av/patches/ffmpeg-8.1-motion-ref.patch
+cd ffmpeg-8.1.2
+patch -p1 < "$(/path/to/mediamolder/scripts/ci/motion-ref-patch.sh 8.1.2)"
 ```
 
-Without it everything builds and runs, and `MotionVectors` returns
-`av.ErrMotionRefUnavailable`. Tests that need the patch skip, unless
-`MEDIAMOLDER_REQUIRE_MOTION_REF=1` is set, as CI sets it, in which case they
-fail. See [Motion vectors and camera motion](motion-vectors.md).
+`scripts/ci/motion-ref-patch.sh` prints the patch file for a supported
+release and fails for any other.
+
+Without it everything builds and runs, `av.MotionVectorsSupported()` is
+false, and `MotionVectors` returns `av.ErrMotionRefUnavailable`. Tests that
+need the patch skip, unless `MEDIAMOLDER_REQUIRE_MOTION_REF=1` is set, as CI
+sets it, in which case they fail. `MEDIAMOLDER_REQUIRE_MOTION_REF=0` says
+the opposite, that the FFmpeg must not carry the patch; CI sets it for the
+one job that builds FFmpeg without it. See [Motion vectors and camera motion](motion-vectors.md).
 
 ## Make targets (Unix)
 
@@ -331,8 +338,9 @@ and `TestExamplesRun/*` (end-to-end example configs from
   H.265, etc.). When you build from source, you are responsible for
   understanding and obtaining a licence for any patents that apply to the
   codecs you enable.
-- The minimum supported FFmpeg version is **8.1**. CI runs against the
-  latest 8.1.x patch release.
+- The minimum supported FFmpeg version is **8.1**. CI builds FFmpeg 8.1
+  for every job, and 8.1.2 for the packages that use the motion-vector
+  export.
 - The default build uses `pkg-config`, so any FFmpeg installation that
   publishes `.pc` files (Homebrew, apt, dnf, MSYS2) will work without
   additional configuration.

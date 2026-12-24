@@ -4,7 +4,9 @@ A video decoder already knows how every block of a predicted frame moved:
 the encoder searched for it and wrote the answer into the stream. MediaMolder
 can hand those vectors to your code, each labelled with the frame it points
 at, and fit the camera's pan, zoom and roll from them. Nothing is searched
-again, so the cost is a table copy per frame.
+again. On the stream measured [below](#what-the-export-costs), a 1080p
+decode on one thread took 6% longer with the export on, and 13% longer
+with the records read as well.
 
 Two calls:
 
@@ -24,12 +26,25 @@ to use the vector.
 
 MediaMolder ships a patch to libavcodec that records the reference frame
 while each block is decoded:
-[`av/patches/ffmpeg-8.1-motion-ref.patch`](../av/patches/ffmpeg-8.1-motion-ref.patch),
-against the FFmpeg 8.1 release.
+[`av/patches/ffmpeg-8.1-motion-ref.patch`](../av/patches/ffmpeg-8.1-motion-ref.patch).
+
+| FFmpeg release | Patch file | Built and tested in CI |
+|---|---|---|
+| 8.1 | `ffmpeg-8.1-motion-ref.patch` | Yes: every job. |
+| 8.1.2 | `ffmpeg-8.1-motion-ref.patch` | Yes: the `av`, `motion` and `job` tests. |
+| 8.1.1, and anything else | none | No. |
+
+The file is named for the release it was written against and serves the
+later point releases in the table. **Do not apply it to a release that is
+not in the table.** It changes the H.264 and MPEG decoders for every decode,
+with the export on or off, and `patch` reporting no rejected hunk does not
+show that the result decodes correctly.
+`scripts/ci/motion-ref-patch.sh <version>` prints the file for a supported
+release and fails for any other.
 
 ```sh
-tar xf ffmpeg-8.1.tar.xz
-cd ffmpeg-8.1
+tar xf ffmpeg-8.1.2.tar.xz
+cd ffmpeg-8.1.2
 patch -p1 < /path/to/mediamolder/av/patches/ffmpeg-8.1-motion-ref.patch
 ./configure ...   # your usual options
 make && make install
@@ -38,21 +53,40 @@ make && make install
 Then build MediaMolder against that FFmpeg as usual (see
 [Build & Packaging](build-and-packaging.md)).
 
-| The FFmpeg MediaMolder is linked with | `MotionVectors` on a predicted frame |
-|---|---|
-| 8.1 with the patch | the records |
-| any FFmpeg without it (Homebrew, a distro package) | `av.ErrMotionRefUnavailable` |
+| The FFmpeg MediaMolder is linked with | `av.MotionVectorsSupported()` | `MotionVectors` on a predicted frame |
+|---|---|---|
+| 8.1 or 8.1.2 with the current patch | `true` | the records |
+| 8.1 with an earlier copy of the patch | `false` | the records that copy exported |
+| any FFmpeg without it (Homebrew, a distro package) | `false` | `av.ErrMotionRefUnavailable` |
+
+**Check when your program starts.** A build against an unpatched FFmpeg
+links and runs, and without a check the absence shows only on the first
+predicted frame of the first job that asks for vectors.
+`av.MotionVectorsSupported()` asks the linked libavcodec and decodes
+nothing:
+
+```go
+if !av.MotionVectorsSupported() {
+    log.Fatal("this FFmpeg was built without the motion-vector patch")
+}
+```
+
+`av.MotionRefRevision()` returns the revision of the export the library
+carries, or 0. The patch registers it as a named constant on the H.264
+decoder, and MediaMolder looks it up by name, so nothing fails to link
+when it is not there. A libavcodec built without the H.264 decoder reports
+0 even with the patch.
 
 MediaMolder does not apply the patch for you: `make build`, `make
 build-static` and `go test` link whatever FFmpeg they find. CI applies it to
-the FFmpeg it builds. The patch is tied to the FFmpeg version in its name; a
-newer FFmpeg needs a rebased patch.
+the FFmpeg it builds. A release outside the table above needs the patch
+rebased and tested on it, and then ships as its own file if it differs.
 
 When the patch file changes, rebuild FFmpeg with it. A library built from an
 earlier copy still works, but it reports what that copy exported: before
 parts smaller than 8×8 were added, a split 8×8 block came out as one 8×8
 record with the vector of its top-left 4×4, and nothing in the record says
-so.
+so. `av.MotionVectorsSupported()` is false for such a library.
 
 The patched library attaches these records **in place of** FFmpeg's
 `AVMotionVector` array, for every codec. A filter that reads motion vectors
@@ -182,6 +216,7 @@ for _, g := range estimates[i].Groups {
     // g.Rotation            radians; positive is clockwise
     // g.OK, g.Reason        whether the fit passed, and why not
     // g.Inliers, g.Coverage, g.Residual   how good it was
+    // g.Cells, g.Columns    where in the picture its agreeing blocks are
 }
 ```
 
@@ -192,6 +227,58 @@ p' = c + Zoom · R(Rotation) · (p − c) − (PanX, PanY)
 ```
 
 `c` is the centre of the visible picture.
+
+### Using a fit: at a block, and as a matrix
+
+You do not need to work that formula out. Two things are easy to get subtly
+wrong with it (where `c` is once the picture is cropped, which way the pan
+and the vector point), so `GroupFit` does both for you. Each takes the
+`motion.Frame` the fit was made on, for its size and crops.
+
+**At a block.** How far is one block's vector from the camera's?
+
+```go
+for _, v := range frames[i].Vectors {
+    if !v.RefKnown || v.RefOffset != g.RefOffset || v.Kind == motion.BlockIntra {
+        continue
+    }
+    dx, dy, distance, ok := g.At(frames[i], v)
+    // dx, dy    the vector the camera alone would give this block
+    // distance  how far the block's own vector is from that, in pixels
+}
+```
+
+- `dx`, `dy` has the record's sign and units: compare it with `v.DX`,
+  `v.DY` directly. It is in 1/`v.Scale` pixels and points from the block to
+  where it came from.
+- `distance` is the number `Camera` compared with `MaxResidual` when it
+  judged the fit, so a block agrees with the camera when `distance` is at
+  most `MaxResidual`, and a block that moves on its own has a larger one.
+  It is measured in this frame. The difference between the two vectors,
+  `(v.DX-dx, v.DY-dy) / v.Scale`, is measured in the reference frame and is
+  `distance` divided by `g.Zoom`.
+- `ok` is false when the group holds no fit (its `Reason` is `too few
+  blocks`, `degenerate` or `refit failed`) or `v.Scale` is not positive.
+- Use records of the same reference as the fit, as the loop above does.
+
+**As a matrix.** To compose fits, or to warp a picture:
+
+```go
+m := g.VisibleMatrix(frames[i]) // or g.Matrix(frames[i])
+// x' = m[0]*x + m[1]*y + m[2]
+// y' = m[3]*x + m[4]*y + m[5]
+```
+
+Both are row-major 2 × 3 and map a point of the **reference** frame to
+where it is in this frame. They differ in the pixels they use:
+
+| | Pixels | Use it with |
+|---|---|---|
+| `g.VisibleMatrix(f)` | The visible picture: the frame you get and draw on. | Decoded frames, and anything you draw. |
+| `g.Matrix(f)` | The coded picture: the space of `X` and `Y` in the records. | The records themselves. |
+
+They are the same unless the stream crops on the left or the top. A group
+that holds no fit gives the zero matrix.
 
 Three things `Camera` deliberately does not do:
 
@@ -207,6 +294,73 @@ Field-predicted blocks are returned by `MotionVectors` and ignored by
 `Camera`: their `DY` is not in frame lines, and not on one scale (see
 "Field-predicted blocks" above).
 
+### A long source: `motion.Window`
+
+`Camera` takes every frame's records in one slice. A record is 96 bytes on a
+64-bit build, and a 1920×1080 predicted frame has at least 8,160 of them, so
+that slice grows by at least 0.78 MB a frame: about 2.8 GB for a minute at
+59.94 frames a second. (That is arithmetic from the record's size, not a
+measurement.)
+
+`motion.Window` fits the same source one frame at a time and holds the
+records of a number of frames that you set:
+
+```go
+w := motion.NewWindow(motion.DefaultOptions(), 5)
+// for each decoded frame, in presentation order:
+mv, err := frame.MotionVectors()
+if r, ok := w.Push(motion.FrameOf(frame.PTS(), mv)); ok {
+    use(r) // r.Index, r.Frame, r.Estimate, r.Outside
+}
+// at the end of the source:
+for _, r := range w.Flush() {
+    use(r)
+}
+```
+
+- **What it holds.** With a window of 5, the records of at most 5 frames,
+  and of 4 between calls. `Push` returns a frame once 4 later frames have
+  arrived, so a B-frame's reference to a later frame resolves; `Flush`
+  returns the rest. Besides the records, it remembers the timestamps of
+  the last `MaxOffset` frames it returned, so a reference to an earlier
+  frame within `MaxOffset` always resolves.
+- **Each frame is fitted once**, and comes back in the order pushed.
+- **The same estimates.** For a frame whose references within `MaxOffset`
+  the window holds, `r.Estimate` is what `Camera` returns for that frame
+  over the whole source. With a window of `MaxOffset + 1` or more, that is
+  every frame.
+- **Your records.** The window holds the slice you pushed, and writes
+  `RefOffset` and `RefKnown` on it, until the frame comes back. After that
+  it keeps no reference to it, so you can reuse the buffer.
+
+A reference the window did not hold is told apart from one the source never
+had:
+
+| The reference is | `RefKnown` | Counted in `r.Outside` | Frame `Reason`, when nothing could be fitted |
+|---|---|---|---|
+| A frame the window has passed | false | yes | `no reference in range` |
+| A frame that had not arrived, and the window reaches `MaxOffset` ahead | false | yes | `no reference in range` |
+| A frame that had not arrived, and the window is smaller than that | false | yes | `reference outside the window` |
+| Not a frame of the source | false | no | `no reference` |
+
+The window decides this from timestamps alone, which is what keeps its
+memory bounded. It relies on what a decoder's output gives: every frame
+pushed, with timestamps that are distinct and increase. If you drop a frame
+before pushing, a reference to it is counted as a frame the window has
+passed once the window is beyond its timestamp, and as a frame that has not
+arrived until then. `Camera` over the whole slice would call it not known.
+
+Check that a source meets this before you rely on its fits. The labels are
+the frames' `pts`, as `frame.PTS()` returns it; nothing falls back to a
+best-effort timestamp. A frame with no `pts` gets no known reference, and a
+record that points at a `pts` two held frames share has `RefKnown` false.
+That holds for `Camera` too. What is particular to `Window` is the reason:
+with timestamps that repeat or go backwards, `no reference` and
+`no reference in range` can be told apart wrongly.
+
+`Window` leaves `RefKnown` false on a record whose reference it did not
+hold, where `Camera` over the whole source would give its offset.
+
 ### When there is no estimate
 
 `Estimate.OK` is true when at least one group passed. Otherwise `Reason`
@@ -219,12 +373,13 @@ says why:
 | `no frame vectors` | Every predicted block is field-predicted. |
 | `no reference` | No record's reference is in the slice. |
 | `no reference in range` | The references are further away than `MaxOffset`. |
+| `reference outside the window` | `motion.Window` only: a reference had not arrived when the frame was fitted, and may be within `MaxOffset`. Use a larger window. |
 | `rejected` | Fits were attempted and none passed; each group has its own reason. |
 
 A rejected group is still returned, with its numbers, so you can see how
 close it was. Group reasons: `too few blocks`, `degenerate`, `refit failed`
-(no fit could be made), then `inliers`, `coverage`, `zoom`, `rotation` (the
-gate that failed).
+(no fit could be made), then `inliers`, `coverage`, `spread`, `zoom`,
+`rotation` (the gate that failed, tested in that order).
 
 A frame in which most blocks belong to a moving subject, not the
 background, is rejected. `Camera` does not know what the blocks show.
@@ -243,6 +398,29 @@ not been tuned on real footage; pass your own.
 | `MaxRotation` | 2° (in radians) | Allowed roll across the span. |
 | `MaxOffset` | 4 | Furthest reference, in frames, that is fitted. |
 | `InferredWeight` | 0.25 | Weight of a skipped or direct block relative to a coded one. |
+| `GridCols`, `GridRows` | 4, 3 | A grid over the visible picture, used to say where the agreeing blocks are. |
+| `MinCells` | 0 (off) | Grid cells the agreeing blocks must occupy. |
+| `MinColumns` | 0 (off) | Grid columns the agreeing blocks must occupy. |
+
+**Where the agreeing blocks are.** Blocks in one part of the picture, the
+top fifth for example, can pass `MinInliers` and `MinCoverage`. A band
+across the full width does fix the pan, the zoom and the roll. What it does
+not give is any test of the fit outside the band: the fit is extrapolated
+to the rest of the picture, where nothing checked it. Each `GroupFit`
+therefore reports `Cells` and `Columns`: how many cells, and how many columns, of the grid hold the centre
+of at least one agreeing block. They are filled whether or not you test
+them.
+
+- With the default 4 × 3 grid, blocks across the whole picture give 12
+  cells and 4 columns, and a band across the top gives 4 and 4.
+- Set `MinCells` or `MinColumns` to reject a fit that occupies fewer; its
+  `Reason` is `spread`. A band across the width fills every column, so only
+  `MinCells` rejects it; `MinColumns` rejects a band down one side. Both are
+  0 by default, so the defaults give the fits they gave before the grid
+  existed.
+- A block centred in the cropped margin counts in the nearest cell.
+- With `GridCols` or `GridRows` below 1 there is no grid, the counts are 0,
+  and a minimum above 0 rejects every fit.
 
 Each record counts once toward `MinInliers`, so an 8×8 block split into four
 4×4 parts counts four times. The refit and `Coverage` weigh a record by its
@@ -259,6 +437,60 @@ gets no fit on its P-frames; raise it for such streams.
 
 The fit is a two-point RANSAC search followed by a weighted least-squares
 refit. It is deterministic: the same records give the same result.
+
+## What the export costs
+
+Measured with `BenchmarkMotionVectorExport` in `av`, which decodes one
+stream three ways and reports each per decoded frame:
+
+```sh
+go test -run '^$' -bench MotionVectorExport -benchtime 20x -count 10 ./av
+```
+
+| Decode | 1 thread | 4 threads |
+|---|---|---|
+| FFmpeg without the patch, export off | 3.447 ms | 1.814 ms |
+| With the patch, export off | 3.440 ms | 1.816 ms |
+| With the patch, export on | 3.645 ms (+6.0%) | 1.877 ms (+3.4%) |
+| With the patch, export on, `MotionVectors` on every frame | 3.873 ms (+12.6%) | 1.935 ms (+6.6%) |
+
+Each figure is the median of 10 runs of 20 decodes; the percentages are
+against the patched decode with the export off. No run was more than 2.5%
+above its row's median, or more than 0.8% below it.
+
+- **A decode that does not ask for vectors pays nothing measurable.** The
+  patched and unpatched decodes with the export off differ by 0.2% on one
+  thread and 0.1% on four, in opposite directions, which is inside the
+  spread between runs.
+- **Turning the export on** costs 0.21 ms a frame on one thread: the
+  capture while each macroblock is decoded, and writing the records when
+  the frame is output.
+- **Reading the records** costs another 0.23 ms a frame. `MotionVectors`
+  makes 3 Go allocations and 1.69 MB a frame here: the 12,395 records at
+  96 bytes each, and a copy of the payload they are parsed from.
+- **FFmpeg's own export**, for comparison, costs the unpatched decode
+  0.04 ms a frame on one thread (3.485 ms against 3.447 ms).
+
+What was measured:
+
+- **Stream:** 48 frames of 1920×1080 H.264 written by libx264 (`veryfast`,
+  `qp=20`, two B-frames between anchors, one IDR). The picture is a
+  generated texture that pans 3 pixels a frame, with a 12-pixel square
+  every 96 pixels moving the other way. It gives 12,395 records a frame on
+  average, counting the IDR's none. A real stream has fewer records where
+  macroblocks are skipped or intra, and the costs above follow the record
+  count.
+- **Machine:** Apple M1 Pro, 10 cores, macOS 26.7.3.
+- **Software:** FFmpeg 8.1.2 built from the release archive with Apple
+  clang 21 and `--enable-shared --enable-gpl --enable-libx264`, with and
+  without the patch; Go 1.25.0.
+- **Threads:** `DecoderOptions.ThreadCount` 1 and 4.
+- **Not counted:** the decoder's own allocations, which are in C. With the
+  export on it makes one small allocation and one side-data buffer per
+  output frame; the per-picture table comes from a pool.
+
+Other machines, streams and FFmpeg builds will give other figures. The
+x86-64 cost has not been measured.
 
 ## Codecs
 
@@ -281,4 +513,5 @@ The records of a frame are the same at any decoder thread count.
   The decoder does not keep that block's vector. MPEG-4 direct blocks carry
   their real vector.
 - The camera gates are untuned defaults.
-- Not measured yet: the decode-time cost of the export.
+- The cost of the export is measured on one machine and one generated
+  stream; see [What the export costs](#what-the-export-costs).

@@ -10,9 +10,11 @@ permissions:
 
 env:
   FFMPEG_VERSION: "8.1"
-  # The FFmpeg built below carries av/patches/ffmpeg-<version>-motion-ref.patch.
-  # With this set, a test that needs the patch fails on a libavcodec without
-  # it instead of skipping, so a missed patch step or a stale cache is caught.
+  # The FFmpeg built below carries the motion-reference patch that
+  # scripts/ci/motion-ref-patch.sh names for its version.
+  # With this set to 1, a test that needs the patch fails on a libavcodec
+  # without it instead of skipping, so a missed patch step or a stale cache
+  # is caught. The ffmpeg-variants job sets it to 0 for its unpatched build.
   MEDIAMOLDER_REQUIRE_MOTION_REF: "1"
 
 jobs:
@@ -61,7 +63,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-${{ runner.os }}-${{ hashFiles('av/patches/*.patch') }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-${{ runner.os }}-${{ hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') }}
 
       - name: Build FFmpeg from source (Linux)
         if: runner.os == 'Linux' && steps.cache-ffmpeg.outputs.cache-hit != 'true'
@@ -76,7 +78,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
-          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
+          patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -112,7 +114,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /usr/local/ffmpeg
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libvpx-macos-${{ hashFiles('av/patches/*.patch') }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libvpx-macos-${{ hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') }}
 
       - name: Build FFmpeg from source (macOS)
         if: runner.os == 'macOS' && steps.cache-ffmpeg-macos.outputs.cache-hit != 'true'
@@ -129,7 +131,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
-          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
+          patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
           ./configure \
             --prefix=/usr/local/ffmpeg \
             --enable-shared \
@@ -228,7 +230,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-asan-${{ hashFiles('av/patches/*.patch') }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-asan-${{ hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg-asan.outputs.cache-hit != 'true'
@@ -243,7 +245,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
-          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
+          patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -340,7 +342,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-lint-${{ hashFiles('av/patches/*.patch') }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-lint-${{ hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg-lint.outputs.cache-hit != 'true'
@@ -355,7 +357,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
-          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
+          patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -427,7 +429,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-gui-${{ hashFiles('av/patches/*.patch') }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-gui-${{ hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg-gui.outputs.cache-hit != 'true'
@@ -442,7 +444,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
-          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
+          patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -606,3 +608,115 @@ jobs:
           CGO_LDFLAGS_ALLOW='.*' go build -tags with_libraw ./raw/...
           CGO_LDFLAGS_ALLOW='.*' go test -tags with_libraw -count=1 ./raw/...
 
+
+  # Two FFmpeg builds the jobs above do not make, each running the packages
+  # that use the motion-vector export.
+  #
+  # A point release with the patch: the patch is one file for FFmpeg 8.1 and
+  # the later 8.1 point releases scripts/ci/motion-ref-patch.sh lists, so a
+  # release the docs name as supported is one it was built and tested on.
+  #
+  # FFmpeg without the patch: MediaMolder must build and pass on it, and
+  # av.MotionVectorsSupported must say the patch is missing. Here
+  # MEDIAMOLDER_REQUIRE_MOTION_REF is 0, which fails the test if it is not.
+  ffmpeg-variants:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: FFmpeg 8.1.2 with the motion-vector patch
+            ffmpeg: "8.1.2"
+            patch: true
+            require: "1"
+          - name: FFmpeg 8.1 without the motion-vector patch
+            ffmpeg: "8.1"
+            patch: false
+            require: "0"
+    env:
+      FFMPEG_VERSION: ${{ matrix.ffmpeg }}
+      MEDIAMOLDER_REQUIRE_MOTION_REF: ${{ matrix.require }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Install FFmpeg build deps
+        run: |
+          scripts/ci/apt-install.sh \
+            build-essential nasm pkg-config \
+            libx264-dev libx265-dev libvpx-dev libopus-dev \
+            libass-dev libfreetype6-dev libfontconfig1-dev \
+            libharfbuzz-dev libfribidi-dev libmp3lame-dev
+
+      - name: Cache FFmpeg
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/libav*
+            /usr/local/lib/libsw*
+            /usr/local/lib/libpostproc*
+            /usr/local/lib/pkgconfig/lib*.pc
+            /usr/local/include/libav*
+            /usr/local/include/libsw*
+            /usr/local/include/libpostproc*
+          key: ffmpeg-${{ matrix.ffmpeg }}-${{ matrix.patch && 'patched' || 'stock' }}-libass-lame-ffonly-${{ runner.os }}-${{ matrix.patch && hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') || 'none' }}
+
+      - name: Build FFmpeg from source
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          fetch() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 "$1" -o "$2"; }
+          if fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" ffmpeg.tar.xz; then
+            tar xJf ffmpeg.tar.xz
+          else
+            echo "ffmpeg.org unreachable; falling back to GitHub mirror" >&2
+            fetch "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n${FFMPEG_VERSION}.tar.gz" ffmpeg.tar.gz
+            tar xzf ffmpeg.tar.gz
+            mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
+          fi
+          cd ffmpeg-${FFMPEG_VERSION}
+          if [ "${{ matrix.patch }}" = "true" ]; then
+            patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
+          fi
+          ./configure \
+            --prefix=/usr/local \
+            --enable-shared \
+            --disable-static \
+            --enable-gpl \
+            --enable-libx264 \
+            --enable-libx265 \
+            --enable-libvpx \
+            --enable-libopus \
+            --enable-libmp3lame \
+            --enable-libass \
+            --enable-libfreetype \
+            --enable-libfontconfig \
+            --enable-libfribidi \
+            --enable-libharfbuzz \
+            --disable-doc \
+            --disable-programs
+          make -j$(nproc)
+          sudo make install
+
+      - name: Update linker cache
+        run: sudo ldconfig
+
+      - name: List LFS objects (cache key)
+        run: git lfs ls-files --long | cut -d ' ' -f1 | sort > .lfs-assets-id
+      - name: Cache LFS objects
+        uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+      - name: Fetch LFS testdata (small fixtures)
+        run: git lfs pull
+
+      - name: Test (the packages that use the export)
+        run: go test -count=1 -timeout 600s -short ./av/... ./motion/... ./job/...
