@@ -18,7 +18,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   unit inside a predicted picture is one `BlockIntra` record. The records
   are the same at any thread count, with frame threads or row threads. A
   lost slice, and a coding tree block whose decode fails, export nothing;
-  damage the decoder does not notice is exported as decoded.
+  with row threads, so does the whole of a slice in which a row fails.
+  Damage the decoder does not notice is exported as decoded.
   `av/patches/ffmpeg-8.1-motion-ref.patch` changed: **rebuild FFmpeg with
   it**. `av.MotionRefRevision()` is now 3, and
   `av.MotionVectorsSupported()` is false for a library built from an

@@ -523,9 +523,9 @@ func TestMotionVectorsHEVCRepeatedSlice(t *testing.T) {
 	}
 }
 
-// TestMotionVectorsHEVCFailedBlock: a coding tree block whose decode fails
-// exports none of its units, the ones decoded before the failure included,
-// and so does the rest of its slice.
+// TestMotionVectorsHEVCFailedBlock: decoded in order, a coding tree block
+// whose decode fails exports none of its units, the ones decoded before the
+// failure included, and so does the rest of its slice.
 //
 // The decoder reports a failure only when the damaged bytes decode to
 // something the syntax forbids, and most damage does not: the slice then
@@ -536,54 +536,23 @@ func TestMotionVectorsHEVCRepeatedSlice(t *testing.T) {
 // encoder's bytes: with none, the test skips.
 func TestMotionVectorsHEVCFailedBlock(t *testing.T) {
 	requireHEVCMotionRef(t)
-	// A quantiser step coded for every 8x8 gives damaged bytes many values
-	// the decoder checks the range of, in blocks large enough to hold
-	// several units before one of them fails.
-	const params = "bframes=0:ref=1:scenecut=0:crf=8:aq-mode=3:aq-strength=3:ctu=64:qg-size=8"
-	t.Run("one thread", func(t *testing.T) {
-		failedBlock(t, params+":wpp=0", DecoderOptions{ThreadCount: 1, MotionVectors: true})
-	})
-	t.Run("row threads", func(t *testing.T) {
-		failedBlock(t, params+":wpp=1", DecoderOptions{ThreadCount: 4, ThreadType: "slice", MotionVectors: true})
-	})
-}
-
-func failedBlock(t *testing.T, params string, opts DecoderOptions) {
 	const ctb = 64
 	c := clip{
 		codec: "libx265", w: 320, h: 192, frames: 3,
-		opts:  x265(params, nil),
+		opts:  x265(hevcFragileParams+":wpp=0", nil),
 		paint: twoReferences,
 	}
 	path := c.write(t)
 	partial := 0
-	const steps = 128
-	for from := 1; from < steps; from++ {
-		damage := func(i int, data []byte) []byte {
-			if i != c.frames-1 {
-				return nil
-			}
-			nals, slice, _ := hevcNALs(t, data)
-			var out []byte
-			for k, nal := range nals {
-				if slice[k] {
-					h := uint32(12345)
-					for b := 4 + (len(nal)-4)*from/steps; b < len(nal); b++ {
-						h = h*1664525 + 1013904223
-						nal[b] ^= byte(h>>24) | 1
-					}
-				}
-				out = append(out, nal...)
-			}
-			return out
-		}
-		ds := decodeClip(t, path, opts, damage)
+	for from := 1; from < damageSteps; from++ {
+		damage := damageSlices(t, c.frames-1, from, func(k int, first bool) bool { return true })
+		ds := decodeClip(t, path, DecoderOptions{ThreadCount: 1, MotionVectors: true}, damage)
 		if len(ds) != c.frames {
 			continue // the decoder dropped the picture
 		}
 		d := ds[c.frames-1]
 		if d.err != nil {
-			t.Fatalf("damage from %d/%d: %v", from, steps, d.err)
+			t.Fatalf("damage from %d/%d: %v", from, damageSteps, d.err)
 		}
 		if len(d.mv.Vectors) == 0 {
 			continue
@@ -604,7 +573,7 @@ func failedBlock(t *testing.T, params string, opts DecoderOptions) {
 					}
 				}
 				if n != 0 && n != ctb*ctb {
-					t.Fatalf("damage from %d/%d: the block at (%d,%d) has %d of %d pixels covered", from, steps, bx, by, n, ctb*ctb)
+					t.Fatalf("damage from %d/%d: the block at (%d,%d) has %d of %d pixels covered", from, damageSteps, bx, by, n, ctb*ctb)
 				}
 			}
 		}
@@ -613,6 +582,139 @@ func failedBlock(t *testing.T, params string, opts DecoderOptions) {
 		t.Skip("no damage made the decoder report a failed block with this encoder's stream")
 	}
 	t.Logf("%d damaged pictures were partly decoded", partial)
+}
+
+// A quantiser step coded for every 8x8 gives damaged bytes many values the
+// decoder checks the range of, in 64-pixel coding tree blocks large enough
+// to hold several units before one of them fails.
+const (
+	hevcFragileParams = "bframes=0:ref=1:scenecut=0:crf=8:aq-mode=3:aq-strength=3:ctu=64:qg-size=8"
+	damageSteps       = 128
+)
+
+// damageSlices returns a packet edit that scrambles, in packet number
+// frame, the slices which picks, from from/damageSteps of the way through
+// each to its end.
+func damageSlices(t *testing.T, frame, from int, which func(k int, first bool) bool) func(int, []byte) []byte {
+	return func(i int, data []byte) []byte {
+		if i != frame {
+			return nil
+		}
+		nals, slice, first := hevcNALs(t, append([]byte(nil), data...))
+		var out []byte
+		for k, nal := range nals {
+			if slice[k] && which(k, first[k]) {
+				h := uint32(12345)
+				for b := 4 + (len(nal)-4)*from/damageSteps; b < len(nal); b++ {
+					h = h*1664525 + 1013904223
+					nal[b] ^= byte(h>>24) | 1
+				}
+			}
+			out = append(out, nal...)
+		}
+		return out
+	}
+}
+
+// TestMotionVectorsHEVCFailedRow: with row threads, a slice in which a row
+// fails exports nothing, and the same records come out of every decode.
+//
+// When a row fails the decoder stops the slice's other rows at their next
+// block, so how much of each was decoded by then depends on timing. The
+// picture is two slices of two rows of blocks, and only the second is
+// damaged: the first is always whole, and the second is either absent or
+// short of blocks in its last row alone, where the decoder takes an early
+// end of the slice for its real one.
+func TestMotionVectorsHEVCFailedRow(t *testing.T) {
+	requireHEVCMotionRef(t)
+	const ctb, runs = 64, 4
+	c := clip{
+		codec: "libx265", w: 320, h: 256, frames: 3,
+		opts:  x265(hevcFragileParams+":wpp=1:slices=2", nil),
+		paint: twoReferences,
+	}
+	path := c.write(t)
+	opts := DecoderOptions{ThreadCount: 4, ThreadType: "slice", MotionVectors: true}
+	second := func(k int, first bool) bool { return !first }
+
+	// Where the second slice starts: decode with it removed.
+	ds := decodeClip(t, path, opts, func(i int, data []byte) []byte {
+		if i != c.frames-1 {
+			return nil
+		}
+		nals, slice, first := hevcNALs(t, data)
+		var out []byte
+		for k, nal := range nals {
+			if !slice[k] || first[k] {
+				out = append(out, nal...)
+			}
+		}
+		return out
+	})
+	if len(ds) != c.frames {
+		t.Fatalf("decoded %d frames without the second slice, want %d", len(ds), c.frames)
+	}
+	_, pixels := tiling(t, "first slice", ds[c.frames-1].mv)
+	edge := pixels / c.w
+	if pixels%c.w != 0 || edge%ctb != 0 || edge == 0 || c.h-edge < 2*ctb {
+		t.Fatalf("the first slice covers %d pixels; want whole rows of blocks and two or more rows after them", pixels)
+	}
+
+	absent, short := 0, 0
+	for from := 1; from < damageSteps; from++ {
+		damage := damageSlices(t, c.frames-1, from, second)
+		var d decoded
+		for r := 0; r < runs; r++ {
+			ds := decodeClip(t, path, opts, damage)
+			if len(ds) != c.frames {
+				t.Fatalf("damage from %d/%d: decoded %d frames, want %d", from, damageSteps, len(ds), c.frames)
+			}
+			got := ds[c.frames-1]
+			if got.err != nil {
+				t.Fatalf("damage from %d/%d: %v", from, damageSteps, got.err)
+			}
+			if r > 0 && !reflect.DeepEqual(got.mv, d.mv) {
+				t.Fatalf("damage from %d/%d: decode %d returned %d records and the first %d",
+					from, damageSteps, r+1, len(got.mv.Vectors), len(d.mv.Vectors))
+			}
+			d = got
+		}
+		covered, pixels := tiling(t, "damaged frame", d.mv)
+		row := func(y int) (n int) {
+			for i := y * c.w; i < (y+ctb)*c.w; i++ {
+				if covered[i] {
+					n++
+				}
+			}
+			return
+		}
+		for y := 0; y < edge; y += ctb {
+			if row(y) != ctb*c.w {
+				t.Fatalf("damage from %d/%d: the row of blocks at %d, in the undamaged slice, has %d pixels covered", from, damageSteps, y, row(y))
+			}
+		}
+		switch rest := pixels - edge*c.w; {
+		case rest == (c.h-edge)*c.w:
+			// The decoder did not notice.
+		case rest == 0:
+			absent++
+		default:
+			short++
+			for y := edge; y < c.h-ctb; y += ctb {
+				if row(y) != ctb*c.w {
+					t.Fatalf("damage from %d/%d: the row of blocks at %d has %d of %d pixels covered, and the slice was not dropped",
+						from, damageSteps, y, row(y), ctb*c.w)
+				}
+			}
+			if row(c.h-ctb)%(ctb*ctb) != 0 {
+				t.Fatalf("damage from %d/%d: the last row has %d pixels covered, which is not whole blocks", from, damageSteps, row(c.h-ctb))
+			}
+		}
+	}
+	if absent == 0 {
+		t.Skip("no damage made a row fail with this encoder's stream")
+	}
+	t.Logf("the damaged slice was dropped in %d pictures and ended early in its last row in %d", absent, short)
 }
 
 // TestMotionVectorsHEVCCodedSizeAndCrop: the coded picture is a multiple of
@@ -654,7 +756,18 @@ func TestMotionVectorsHEVCFields(t *testing.T) {
 		opts:  x265("bframes=0:ref=2:scenecut=0:interlace=tff", nil),
 		paint: pan(2),
 	}
-	ds := decodeClip(t, c.write(t), DecoderOptions{ThreadCount: 1, MotionVectors: true}, nil)
+	path := c.write(t)
+	// With frame threads a reference is a copy another thread made of the
+	// picture, and the copy has to carry its field.
+	for name, opts := range map[string]DecoderOptions{
+		"1 thread":        {ThreadCount: 1, MotionVectors: true},
+		"4 frame threads": {ThreadCount: 4, ThreadType: "frame", MotionVectors: true},
+	} {
+		t.Run(name, func(t *testing.T) { hevcFields(t, c, decodeClip(t, path, opts, nil)) })
+	}
+}
+
+func hevcFields(t *testing.T, c clip, ds []decoded) {
 	if len(ds) != c.frames {
 		t.Fatalf("decoded %d fields, want %d", len(ds), c.frames)
 	}

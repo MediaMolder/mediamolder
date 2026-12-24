@@ -198,8 +198,11 @@ without the export, and a frame decoded on a hardware device.
   error concealment filled in, export nothing. Concealment invents vectors;
   they are not the encoder's. The HEVC decoder does not conceal: the coding
   tree blocks of a lost slice, a coding tree block whose decode failed, and
-  the rest of that slice export nothing. See [Limits](#limits) for the
-  damage it does not notice.
+  the rest of that slice export nothing. With row threads (`thread_type`
+  `slice` on a stream coded for them), a slice in which any row fails
+  exports nothing at all: the decoder stops the slice's other rows where
+  they are, so which of its blocks were decoded depends on timing. See
+  [Limits](#limits) for the damage it does not notice.
 - **An HEVC unit whose reference picture the decoder does not have.** The
   decoder predicts nothing for it, and it exports nothing.
 - **The unused half of a split B-block.** When the two halves of a block
@@ -580,7 +583,12 @@ x86-64 cost has not been measured.
 | AV1, VP9 and the rest | No. `MotionVectors` returns a zero `Motion`. |
 | Any codec, decoded on a hardware device | No. Use a software decode. |
 
-The records of a frame are the same at any decoder thread count.
+The records of a frame are the same at any decoder thread count, and the
+same on every decode. One case differs between thread types: a damaged HEVC
+slice decoded with row threads. FFmpeg decodes such a slice differently
+with row threads, each row from its own start, and the export drops the
+whole slice when a row fails, where a decode in order keeps the blocks
+before the failure.
 
 ## Limits
 
