@@ -266,6 +266,20 @@ func TestCameraFrameReasons(t *testing.T) {
 		}
 	})
 
+	t.Run("field vectors and an intra block", func(t *testing.T) {
+		fs := seq(2)
+		pan.grid(&fs[1], 20, 15, 4, fs[0].PTS)
+		for i := range fs[1].Vectors {
+			fs[1].Vectors[i].RefField = FieldTop
+		}
+		fs[1].Vectors = append(fs[1].Vectors, MotionVector{
+			X: 0, Y: 0, W: 16, H: 16, Scale: 1, RefPTS: NoPTSValue, Kind: BlockIntra,
+		})
+		if e := Camera(fs, DefaultOptions())[1]; e.OK || e.Reason != ReasonNoFrameVectors {
+			t.Errorf("frame = %+v, want %q", e, ReasonNoFrameVectors)
+		}
+	})
+
 	t.Run("own timestamp", func(t *testing.T) {
 		fs := seq(1)
 		pan.grid(&fs[0], 20, 15, 4, fs[0].PTS)
@@ -362,6 +376,44 @@ func TestCameraIntraAndDuplicateBlocks(t *testing.T) {
 		t.Errorf("Inliers = %d, want 300", g.Inliers)
 	}
 	near(t, "Coverage", g.Coverage, 1, 1e-9)
+}
+
+func TestCameraIgnoresBlocksWithNoArea(t *testing.T) {
+	fs := seq(2)
+	w := warp{panX: 4, zoom: 1}
+	w.grid(&fs[1], 20, 15, 4, fs[0].PTS)
+	for _, size := range [][2]int{{-16, 16}, {16, -16}, {0, 16}, {16, 0}} {
+		v := w.vec(&fs[1], 0, 0, 16, 4, fs[0].PTS)
+		v.W, v.H = size[0], size[1]
+		fs[1].Vectors = append(fs[1].Vectors, v)
+	}
+	g := oneGroup(t, Camera(fs, DefaultOptions())[1])
+	if !g.OK || g.Inliers != 300 {
+		t.Errorf("group = %+v, want OK with 300 inliers", g)
+	}
+	near(t, "Coverage", g.Coverage, 1, 1e-9)
+}
+
+func TestCameraNegativeInferredWeightIsZero(t *testing.T) {
+	fit := func(weight float64) GroupFit {
+		fs := seq(2)
+		warp{panX: 4, zoom: 1}.grid(&fs[1], 20, 15, 4, fs[0].PTS)
+		for i := range fs[1].Vectors {
+			if i%4 != 0 {
+				fs[1].Vectors[i].Kind = BlockSkipped
+			}
+		}
+		opt := DefaultOptions()
+		opt.InferredWeight = weight
+		return oneGroup(t, Camera(fs, opt)[1])
+	}
+	zero, neg := fit(0), fit(-1)
+	if !zero.OK {
+		t.Fatalf("weight 0: group = %+v, want OK", zero)
+	}
+	if neg != zero {
+		t.Errorf("weight -1: group = %+v, want the weight 0 group %+v", neg, zero)
+	}
 }
 
 func TestCameraInferredWeightIsNotCoverage(t *testing.T) {

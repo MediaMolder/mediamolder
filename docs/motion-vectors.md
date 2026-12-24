@@ -197,7 +197,7 @@ says why:
 |---|---|
 | `no vectors` | The frame has no records (an intra frame, for example). |
 | `no picture` | `Width` or `Height` is not positive. |
-| `no frame vectors` | Every record is field-predicted. |
+| `no frame vectors` | Every predicted block is field-predicted. |
 | `no reference` | No record's reference is in the slice. |
 | `no reference in range` | The references are further away than `MaxOffset`. |
 | `rejected` | Fits were attempted and none passed; each group has its own reason. |

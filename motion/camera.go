@@ -22,7 +22,7 @@ type Options struct {
 	MaxOffset   int     // largest abs(RefOffset) that may enter a group
 	// InferredWeight is the weight of a skipped or direct block relative
 	// to a coded block of the same area. It picks the sample and weights
-	// the refit. It is not used in coverage.
+	// the refit. It is not used in coverage. Below 0 it is 0.
 	InferredWeight float64
 }
 
@@ -163,7 +163,9 @@ func estimate(f *Frame, opt Options) Estimate {
 	seen := map[blockKey]bool{}
 	cx, cy := visibleCentre(f)
 	for _, v := range f.Vectors {
-		if v.RefField != FieldFrame {
+		// An intra block has no reference to know, so it must not make a
+		// frame of field vectors read as one whose references are missing.
+		if v.Kind == BlockIntra || v.RefField != FieldFrame {
 			continue
 		}
 		anyFrame = true
@@ -171,7 +173,7 @@ func estimate(f *Frame, opt Options) Estimate {
 			continue
 		}
 		anyKnown = true
-		if v.Kind == BlockIntra || abs(v.RefOffset) < 1 || abs(v.RefOffset) > opt.MaxOffset || v.Scale <= 0 {
+		if abs(v.RefOffset) < 1 || abs(v.RefOffset) > opt.MaxOffset || v.Scale <= 0 || v.W <= 0 || v.H <= 0 {
 			continue
 		}
 		// Records that share a rectangle and a reference are one block:
@@ -186,7 +188,7 @@ func estimate(f *Frame, opt Options) Estimate {
 		area := float64(v.W * v.H)
 		w := area
 		if v.Kind == BlockSkipped || v.Kind == BlockDirect {
-			w *= opt.InferredWeight
+			w *= max(opt.InferredWeight, 0)
 		}
 		groups[v.RefOffset] = append(groups[v.RefOffset], pair{
 			sx:   dx + float64(v.DX)/float64(v.Scale),

@@ -956,12 +956,12 @@ func TestMotionVectorsInterlaced(t *testing.T) {
 			for i, e := range motion.Camera(fs, motion.DefaultOptions()) {
 				frame := 0
 				for _, v := range fs[i].Vectors {
-					if v.RefField == motion.FieldFrame {
+					if v.RefField == motion.FieldFrame && v.Kind != motion.BlockIntra {
 						frame++
 					}
 				}
 				if frame == 0 && len(fs[i].Vectors) > 0 && e.Reason != motion.ReasonNoFrameVectors {
-					t.Errorf("frame %d has only field vectors: reason %q, want %q", i, e.Reason, motion.ReasonNoFrameVectors)
+					t.Errorf("frame %d has no frame vector: reason %q, want %q", i, e.Reason, motion.ReasonNoFrameVectors)
 				}
 			}
 		})
