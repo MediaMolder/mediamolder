@@ -7,6 +7,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Motion vectors: the cost of the export is measured.**
+  `BenchmarkMotionVectorExport` in `av` decodes one 1920×1080 H.264 stream
+  with the export off, with it on, and with it on and `MotionVectors`
+  called on every frame, and reports time and Go allocations per frame.
+  On an Apple M1 Pro with FFmpeg 8.1.2, one decoder thread: 3.44 ms a
+  frame with the export off, 3.65 ms with it on (+6.0%), 3.87 ms with the
+  records read (+12.6%); on four threads +3.4% and +6.6%. An unpatched
+  FFmpeg 8.1.2 decodes the same stream in 3.45 ms a frame, so a decode
+  that does not ask for vectors pays nothing measurable for the patch.
+  [docs/motion-vectors.md](docs/motion-vectors.md) has the table, the
+  stream and the machine.
+
 - **`motion.Window`: the camera fit in bounded memory.** `motion.Camera`
   needs every frame's records in one slice, which is at least 0.78 MB a
   frame at 1920×1080 by the record's size. `motion.NewWindow(opt, frames)`

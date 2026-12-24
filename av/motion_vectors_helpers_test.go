@@ -57,7 +57,7 @@ type clip struct {
 
 // write encodes the clip into a Matroska file and returns its path. It skips
 // the test when the encoder is not in this FFmpeg build.
-func (c clip) write(t *testing.T) string {
+func (c clip) write(t testing.TB) string {
 	t.Helper()
 	if c.gop == 0 {
 		c.gop = 250
