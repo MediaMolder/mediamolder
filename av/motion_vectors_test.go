@@ -621,10 +621,6 @@ func TestMotionVectorsUnusedPartitions(t *testing.T) {
 	})
 }
 
-// TestPushFrameKeepsMotionPayload runs on a stock libavcodec too: the
-// payload is attached by the test. A filter reads the motion-vector slot as
-// AVMotionVector, so the payload must not reach it, and must not be lost to
-// the caller either.
 func TestPushFrameWithNoFrameEndsTheStream(t *testing.T) {
 	fg, err := NewVideoFilterGraph(VideoFilterGraphConfig{
 		Width: 64, Height: 64, TBNum: 1, TBDen: 25, SARNum: 1, SARDen: 1, FilterSpec: "null",
@@ -646,6 +642,10 @@ func TestPushFrameWithNoFrameEndsTheStream(t *testing.T) {
 	}
 }
 
+// TestPushFrameKeepsMotionPayload runs on a stock libavcodec too: the
+// payload is attached by the test. A filter reads the motion-vector slot as
+// AVMotionVector, so the payload must not reach it, and must not be lost to
+// the caller either.
 func TestPushFrameKeepsMotionPayload(t *testing.T) {
 	want := motion.Motion{
 		CodedWidth: 64, CodedHeight: 64,
