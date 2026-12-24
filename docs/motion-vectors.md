@@ -211,6 +211,65 @@ Three things `Camera` deliberately does not do:
 Field-predicted blocks are returned by `MotionVectors` and ignored by
 `Camera`: their vertical units are field lines, not frame lines.
 
+### A long source: `motion.Window`
+
+`Camera` takes every frame's records in one slice. A record is 96 bytes on a
+64-bit build, and a 1920×1080 predicted frame has at least 8,160 of them, so
+that slice grows by at least 0.78 MB a frame: about 2.8 GB for a minute at
+59.94 frames a second. (That is arithmetic from the record's size, not a
+measurement.)
+
+`motion.Window` fits the same source one frame at a time and holds the
+records of a number of frames that you set:
+
+```go
+w := motion.NewWindow(motion.DefaultOptions(), 5)
+// for each decoded frame, in presentation order:
+mv, err := frame.MotionVectors()
+if r, ok := w.Push(motion.FrameOf(frame.PTS(), mv)); ok {
+    use(r) // r.Index, r.Frame, r.Estimate, r.Outside
+}
+// at the end of the source:
+for _, r := range w.Flush() {
+    use(r)
+}
+```
+
+- **What it holds.** With a window of 5, the records of at most 5 frames,
+  and of 4 between calls. `Push` returns a frame once 4 later frames have
+  arrived, so a B-frame's reference to a later frame resolves; `Flush`
+  returns the rest. Besides the records, it remembers the timestamps of
+  the last `MaxOffset` frames it returned, so a reference to an earlier
+  frame within `MaxOffset` always resolves.
+- **Each frame is fitted once**, and comes back in the order pushed.
+- **The same estimates.** For a frame whose references within `MaxOffset`
+  the window holds, `r.Estimate` is what `Camera` returns for that frame
+  over the whole source. With a window of `MaxOffset + 1` or more, that is
+  every frame.
+- **Your records.** The window holds the slice you pushed, and writes
+  `RefOffset` and `RefKnown` on it, until the frame comes back. After that
+  it keeps no reference to it, so you can reuse the buffer.
+
+A reference the window did not hold is told apart from one the source never
+had:
+
+| The reference is | `RefKnown` | Counted in `r.Outside` | Frame `Reason`, when nothing could be fitted |
+|---|---|---|---|
+| A frame the window has passed | false | yes | `no reference in range` |
+| A frame that had not arrived, and the window reaches `MaxOffset` ahead | false | yes | `no reference in range` |
+| A frame that had not arrived, and the window is smaller than that | false | yes | `reference outside the window` |
+| Not a frame of the source | false | no | `no reference` |
+
+The window decides this from timestamps alone, which is what keeps its
+memory bounded. It relies on what a decoder's output gives: every frame
+pushed, with timestamps that are distinct and increase. If you drop a frame
+before pushing, a reference to it is counted as a frame the window has
+passed once the window is beyond its timestamp, and as a frame that has not
+arrived until then. `Camera` over the whole slice would call it not known.
+
+`Window` leaves `RefKnown` false on a record whose reference it did not
+hold, where `Camera` over the whole source would give its offset.
+
 ### When there is no estimate
 
 `Estimate.OK` is true when at least one group passed. Otherwise `Reason`
@@ -223,6 +282,7 @@ says why:
 | `no frame vectors` | Every predicted block is field-predicted. |
 | `no reference` | No record's reference is in the slice. |
 | `no reference in range` | The references are further away than `MaxOffset`. |
+| `reference outside the window` | `motion.Window` only: a reference had not arrived when the frame was fitted, and may be within `MaxOffset`. Use a larger window. |
 | `rejected` | Fits were attempted and none passed; each group has its own reason. |
 
 A rejected group is still returned, with its numbers, so you can see how
