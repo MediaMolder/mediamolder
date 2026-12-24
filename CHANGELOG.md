@@ -7,6 +7,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`av.MotionVectorsSupported`: whether the linked FFmpeg has the
+  patch.** A build against an unpatched FFmpeg links and runs, and the
+  absence showed only as `av.ErrMotionRefUnavailable` on the first
+  predicted frame, so a service could start, report healthy and fail every
+  job that asked for vectors. `av.MotionVectorsSupported()` answers when
+  the program starts, without a source file and without decoding;
+  `av.MotionRefRevision()` returns the revision of the export the library
+  carries, or 0. The patch registers the revision as a named constant on
+  the H.264 decoder and MediaMolder looks it up by name, so an unpatched
+  build still links. `av/patches/ffmpeg-8.1-motion-ref.patch` changed:
+  **rebuild FFmpeg with it**; a library built from an earlier copy
+  reports `false`. CI now also builds FFmpeg 8.1 without the patch and
+  checks that the packages that use the export pass there and that the
+  answer is `false` (`MEDIAMOLDER_REQUIRE_MOTION_REF=0`). See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **Camera fit: evaluate a fit at a block, and as a matrix.** A caller
   that wanted either had to repeat the fit's conventions: the centre of
   the visible picture, the crop offsets, the sign of the pan and the

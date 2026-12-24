@@ -53,10 +53,29 @@ make && make install
 Then build MediaMolder against that FFmpeg as usual (see
 [Build & Packaging](build-and-packaging.md)).
 
-| The FFmpeg MediaMolder is linked with | `MotionVectors` on a predicted frame |
-|---|---|
-| 8.1 or 8.1.2 with the patch | the records |
-| any FFmpeg without it (Homebrew, a distro package) | `av.ErrMotionRefUnavailable` |
+| The FFmpeg MediaMolder is linked with | `av.MotionVectorsSupported()` | `MotionVectors` on a predicted frame |
+|---|---|---|
+| 8.1 or 8.1.2 with the current patch | `true` | the records |
+| 8.1 with an earlier copy of the patch | `false` | the records that copy exported |
+| any FFmpeg without it (Homebrew, a distro package) | `false` | `av.ErrMotionRefUnavailable` |
+
+**Check when your program starts.** A build against an unpatched FFmpeg
+links and runs, and without a check the absence shows only on the first
+predicted frame of the first job that asks for vectors.
+`av.MotionVectorsSupported()` asks the linked libavcodec and decodes
+nothing:
+
+```go
+if !av.MotionVectorsSupported() {
+    log.Fatal("this FFmpeg was built without the motion-vector patch")
+}
+```
+
+`av.MotionRefRevision()` returns the revision of the export the library
+carries, or 0. The patch registers it as a named constant on the H.264
+decoder, and MediaMolder looks it up by name, so nothing fails to link
+when it is not there. A libavcodec built without the H.264 decoder reports
+0 even with the patch.
 
 MediaMolder does not apply the patch for you: `make build`, `make
 build-static` and `go test` link whatever FFmpeg they find. CI applies it to
@@ -67,7 +86,7 @@ When the patch file changes, rebuild FFmpeg with it. A library built from an
 earlier copy still works, but it reports what that copy exported: before
 parts smaller than 8×8 were added, a split 8×8 block came out as one 8×8
 record with the vector of its top-left 4×4, and nothing in the record says
-so.
+so. `av.MotionVectorsSupported()` is false for such a library.
 
 The patched library attaches these records **in place of** FFmpeg's
 `AVMotionVector` array, for every codec. A filter that reads motion vectors

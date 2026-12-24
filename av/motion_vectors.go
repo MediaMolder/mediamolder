@@ -3,13 +3,29 @@
 
 package av
 
+// #include "libavcodec/avcodec.h"
 // #include "libavutil/frame.h"
+// #include "libavutil/opt.h"
 //
 // static const uint8_t *mm_mv_side_data(const AVFrame *f, size_t *size) {
 //     const AVFrameSideData *sd =
 //         av_frame_get_side_data(f, AV_FRAME_DATA_MOTION_VECTORS);
 //     *size = sd ? sd->size : 0;
 //     return sd ? sd->data : NULL;
+// }
+//
+// // The patch gives the H.264 decoder a named constant that holds the
+// // export's revision. Looking it up by name asks the library at run time
+// // and needs no symbol the patch adds, so a build against an unpatched
+// // libavcodec links and gets 0.
+// static int mm_motion_ref_revision(void) {
+//     const AVCodec *c = avcodec_find_decoder_by_name("h264");
+//     const AVOption *o;
+//     if (!c || !c->priv_class)
+//         return 0;
+//     o = av_opt_find((void *)&c->priv_class, "motion_ref_revision",
+//                     "motion_ref", 0, AV_OPT_SEARCH_FAKE_OBJ);
+//     return o ? (int)o->default_val.i64 : 0;
 // }
 import "C"
 
@@ -39,6 +55,33 @@ const (
 	motionHeaderSize     = 28
 	motionRecordSize     = 40
 )
+
+// motionRefRevision is the revision of the export this package is written
+// for: FF_MOTION_REF_REVISION in the patch. 2 exports H.264 partitions below
+// 8x8; the patch before that had no revision to report.
+const motionRefRevision = 2
+
+// MotionRefRevision returns the revision of the motion-reference export in
+// the linked libavcodec, or 0 when it has none: a libavcodec built without
+// av/patches/ffmpeg-8.1-motion-ref.patch, one built from a copy of the patch
+// older than revision 2, or one with no H.264 decoder. It asks the library
+// and decodes nothing.
+func MotionRefRevision() int {
+	return int(C.mm_motion_ref_revision())
+}
+
+// MotionVectorsSupported reports whether the linked libavcodec carries the
+// motion-reference patch this package is written for, so that
+// (*Frame).MotionVectors returns records and not ErrMotionRefUnavailable.
+// A service can call it when it starts, instead of finding out on the first
+// predicted frame of the first job that asks for vectors.
+//
+// It is false for a libavcodec built from an earlier copy of the patch,
+// which still returns records, without the H.264 partitions below 8x8:
+// rebuild FFmpeg with the current patch.
+func MotionVectorsSupported() bool {
+	return MotionRefRevision() >= motionRefRevision
+}
 
 // MotionVectors returns the motion vectors the decoder attached to this
 // frame, one record per exported block, each labelled with the presentation
