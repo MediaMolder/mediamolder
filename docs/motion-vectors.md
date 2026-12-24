@@ -24,12 +24,25 @@ to use the vector.
 
 MediaMolder ships a patch to libavcodec that records the reference frame
 while each block is decoded:
-[`av/patches/ffmpeg-8.1-motion-ref.patch`](../av/patches/ffmpeg-8.1-motion-ref.patch),
-against the FFmpeg 8.1 release.
+[`av/patches/ffmpeg-8.1-motion-ref.patch`](../av/patches/ffmpeg-8.1-motion-ref.patch).
+
+| FFmpeg release | Patch file | Built and tested in CI |
+|---|---|---|
+| 8.1 | `ffmpeg-8.1-motion-ref.patch` | Yes: every job. |
+| 8.1.2 | `ffmpeg-8.1-motion-ref.patch` | Yes: the `av`, `motion` and `job` tests. |
+| 8.1.1, and anything else | none | No. |
+
+The file is named for the release it was written against and serves the
+later point releases in the table. **Do not apply it to a release that is
+not in the table.** It changes the H.264 and MPEG decoders for every decode,
+with the export on or off, and `patch` reporting no rejected hunk does not
+show that the result decodes correctly.
+`scripts/ci/motion-ref-patch.sh <version>` prints the file for a supported
+release and fails for any other.
 
 ```sh
-tar xf ffmpeg-8.1.tar.xz
-cd ffmpeg-8.1
+tar xf ffmpeg-8.1.2.tar.xz
+cd ffmpeg-8.1.2
 patch -p1 < /path/to/mediamolder/av/patches/ffmpeg-8.1-motion-ref.patch
 ./configure ...   # your usual options
 make && make install
@@ -40,13 +53,13 @@ Then build MediaMolder against that FFmpeg as usual (see
 
 | The FFmpeg MediaMolder is linked with | `MotionVectors` on a predicted frame |
 |---|---|
-| 8.1 with the patch | the records |
+| 8.1 or 8.1.2 with the patch | the records |
 | any FFmpeg without it (Homebrew, a distro package) | `av.ErrMotionRefUnavailable` |
 
 MediaMolder does not apply the patch for you: `make build`, `make
 build-static` and `go test` link whatever FFmpeg they find. CI applies it to
-the FFmpeg it builds. The patch is tied to the FFmpeg version in its name; a
-newer FFmpeg needs a rebased patch.
+the FFmpeg it builds. A release outside the table above needs the patch
+rebased and tested on it, and then ships as its own file if it differs.
 
 When the patch file changes, rebuild FFmpeg with it. A library built from an
 earlier copy still works, but it reports what that copy exported: before

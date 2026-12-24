@@ -349,6 +349,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Motion vectors: FFmpeg 8.1.2 is supported.**
+  `av/patches/ffmpeg-8.1-motion-ref.patch` is now built and tested on
+  FFmpeg 8.1.2 as well as 8.1: a new CI job builds 8.1.2 with the patch
+  and runs the `av`, `motion` and `job` tests with the export required.
+  One file serves both releases; it is named for the release it was
+  written against. `scripts/ci/motion-ref-patch.sh <version>` prints the
+  patch file for a supported release and fails for any other, and CI takes
+  the file name from it. 8.1.1 is not tested and not supported. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **Motion vectors: H.264 blocks smaller than 8×8 are exported.** An 8×8
   block that the stream splits into 8×4, 4×8 or 4×4 parts now gives one
   record per part, each with its own vector and the 8×8 block's reference.
