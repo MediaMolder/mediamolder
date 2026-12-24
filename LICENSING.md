@@ -70,6 +70,20 @@ their copyright notices, and `go_scene_detect/LICENSE-APACHE-2.0` is the
 Apache licence text. Keep both files with any copy of the source, and
 reproduce the notices with any binary that includes the package.
 
+## Text-detection models (`text` package)
+
+MediaMolder contains no text-detection model. `scripts/fetch-text-models.sh`
+downloads three from their publisher, PaddlePaddle, on Hugging Face
+(`PP-OCRv6_tiny_det_onnx`, `PP-OCRv6_small_det_onnx` and
+`PP-OCRv5_mobile_det_onnx`), each at a pinned revision and checked against a
+pinned SHA-256. Each repository's model card declares the Apache License 2.0;
+none carries a licence file of its own. The model cards do not name the data
+the models were trained on or state any terms for it, and we have found no
+statement of them from the publisher. If you bundle a model with your
+application, the Apache licence's notice terms apply to that copy.
+[docs/text-detection.md](docs/text-detection.md) lists the revisions and
+hashes and what was checked, and when.
+
 ## libjpeg-turbo (`with_turbojpeg`)
 
 A build with the tag `with_turbojpeg` links libjpeg-turbo, which is under the

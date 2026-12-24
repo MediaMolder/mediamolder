@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MediaMolder/MediaMolder/observability"
 	"github.com/MediaMolder/MediaMolder/job"
+	"github.com/MediaMolder/MediaMolder/observability"
 )
 
 func TestNewMetrics(t *testing.T) {

@@ -25,6 +25,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `codecview` filter draws no vectors while the export is on. The camera
   gates are untuned defaults. See
   [docs/motion-vectors.md](docs/motion-vectors.md).
+- **`text` package: where the lines of text in a picture are.**
+  `text.Open` loads a detector, and `DetectRGB` (packed 8-bit RGB) and
+  `DetectImage` (`image.Image`) return a `Line` for each line of text:
+  the corners of its rotated rectangle, the upright box around them, the
+  slope of its long side in degrees, and a score, all in the submitted
+  picture's pixels. It does not read the text. `Config.LongEdge` sets
+  the size at which the model sees the picture's longer side, rounded
+  to a multiple of 32, so a caller trades time for smaller text;
+  `Config.IntraOpThreads` caps the threads of one detection; several
+  detectors run side by side. It runs one of three DB detection models
+  PaddlePaddle publishes as ONNX files under an Apache-2.0 tag
+  (`PP-OCRv6_tiny_det`, `PP-OCRv6_small_det`, `PP-OCRv5_mobile_det`),
+  each checked by its SHA-256 on load and reported by `Detector.Model`;
+  `scripts/fetch-text-models.sh` fetches them at pinned revisions, and
+  no model file is in the repository. The models run in a build with
+  the `with_onnx` tag, on the CPU; without the tag the package compiles
+  and `Open` returns `text.ErrUnsupported`. On drawn test pictures every
+  line was found down to letters 5 pixels high as the model sees them,
+  and one detection of a 1920 × 1080 picture at 960 takes 102 ms on one
+  thread of an Apple M1 Pro with the smallest model. It has not been
+  tried on real footage, and what the models were trained on is not
+  published. See [docs/text-detection.md](docs/text-detection.md).
 - **`blur` package: how blurred a region of a picture is.**
   `blur.Region` takes an `image.Image` and a rectangle, `blur.RegionRGB`
   packed 8-bit RGB, and each returns a `Blurriness` from 0 (crisp) to 1
@@ -477,6 +499,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   both register it.
 
 ### Fixed
+
+- **`YOLODetector.Close` reports a failed release.** `Close` always
+  returned nil, whatever onnxruntime said when the session and its
+  tensors were freed. It now returns those errors, joined. A failed
+  `Init` still reports its own error only.
 
 - **Number params refused for their Go type.** `scene_change`
   `threshold` given as a Go `int`, `log_every` on `frame_counter` and

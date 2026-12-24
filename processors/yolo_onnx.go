@@ -271,7 +271,7 @@ func (p *YOLODetector) introspect(data []byte) error {
 		}
 		return fmt.Errorf("%s: model metadata: %w", p.name, err)
 	}
-	defer meta.Destroy()
+	defer func() { _ = meta.Destroy() }()
 
 	task, taskSet, err := meta.LookupCustomMetadataMap("task")
 	if err != nil {
@@ -403,7 +403,7 @@ func (p *YOLODetector) bindSession(data []byte, params map[string]any) error {
 			p.cleanup()
 			return fmt.Errorf("%s: session options: %w", p.name, err)
 		}
-		defer opts.Destroy()
+		defer func() { _ = opts.Destroy() }()
 	}
 	if p.intraOpThreads > 0 {
 		if err := opts.SetIntraOpNumThreads(p.intraOpThreads); err != nil {
@@ -417,7 +417,7 @@ func (p *YOLODetector) bindSession(data []byte, params map[string]any) error {
 			p.cleanup()
 			return fmt.Errorf("%s: CUDA provider: %w", p.name, err)
 		}
-		defer cudaOpts.Destroy()
+		defer func() { _ = cudaOpts.Destroy() }()
 		if err := opts.AppendExecutionProviderCUDA(cudaOpts); err != nil {
 			p.cleanup()
 			return fmt.Errorf("%s: CUDA append: %w", p.name, err)
@@ -624,23 +624,31 @@ func (p *YOLODetector) run(origW, origH int) ([]Detection, error) {
 }
 
 func (p *YOLODetector) Close() error {
-	p.cleanup()
-	return nil
+	return p.release()
 }
 
+// cleanup frees what Init has built when it fails. The failure is the error Init reports,
+// so one from the release is dropped.
 func (p *YOLODetector) cleanup() {
+	_ = p.release()
+}
+
+// release frees the session and its tensors, and reports what the runtime could not free.
+func (p *YOLODetector) release() error {
+	var errs []error
 	if p.session != nil {
-		p.session.Destroy()
+		errs = append(errs, p.session.Destroy())
 		p.session = nil
 	}
 	if p.outputTensor != nil {
-		p.outputTensor.Destroy()
+		errs = append(errs, p.outputTensor.Destroy())
 		p.outputTensor = nil
 	}
 	if p.inputTensor != nil {
-		p.inputTensor.Destroy()
+		errs = append(errs, p.inputTensor.Destroy())
 		p.inputTensor = nil
 	}
+	return errors.Join(errs...)
 }
 
 func init() {

@@ -372,7 +372,7 @@ func capThreads(opts *ort.SessionOptions, threads int) (*ort.SessionOptions, err
 		}
 	}
 	if err := opts.SetIntraOpNumThreads(threads); err != nil {
-		opts.Destroy()
+		_ = opts.Destroy()
 		return nil, fmt.Errorf("face: intra-op threads %d: %w", threads, err)
 	}
 	return opts, nil
@@ -409,7 +409,7 @@ func tryProviders(names ...string) (*ort.SessionOptions, string) {
 		if appendProvider(o, name) == nil {
 			return o, name
 		}
-		o.Destroy() // this provider isn't in the loaded build/machine — try the next
+		_ = o.Destroy() // this provider isn't in the loaded build/machine — try the next
 	}
 	return nil, "cpu"
 }
@@ -424,7 +424,7 @@ func appendProvider(o *ort.SessionOptions, name string) error {
 		if err != nil {
 			return err
 		}
-		defer cuda.Destroy()
+		defer func() { _ = cuda.Destroy() }()
 		return o.AppendExecutionProviderCUDA(cuda)
 	case "directml":
 		if err := o.SetExecutionMode(ort.ExecutionModeSequential); err != nil {
@@ -474,7 +474,7 @@ func newPipeline(cfg PipelineConfig, announce bool) (*Pipeline, error) {
 		return nil, err
 	}
 	if opts != nil {
-		defer opts.Destroy()
+		defer func() { _ = opts.Destroy() }()
 	}
 	p.provider = provider
 	if announce {
