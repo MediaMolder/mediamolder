@@ -12,8 +12,9 @@ env:
   FFMPEG_VERSION: "8.1"
   # The FFmpeg built below carries the motion-reference patch that
   # scripts/ci/motion-ref-patch.sh names for its version.
-  # With this set, a test that needs the patch fails on a libavcodec without
-  # it instead of skipping, so a missed patch step or a stale cache is caught.
+  # With this set to 1, a test that needs the patch fails on a libavcodec
+  # without it instead of skipping, so a missed patch step or a stale cache
+  # is caught. The ffmpeg-variants job sets it to 0 for its unpatched build.
   MEDIAMOLDER_REQUIRE_MOTION_REF: "1"
 
 jobs:
@@ -608,20 +609,34 @@ jobs:
           CGO_LDFLAGS_ALLOW='.*' go test -tags with_libraw -count=1 ./raw/...
 
 
-  # The motion-reference patch is one file for FFmpeg 8.1 and the later 8.1
-  # point releases scripts/ci/motion-ref-patch.sh lists. The jobs above build
-  # FFMPEG_VERSION; this one builds a point release with the same patch and
-  # runs the packages that use the export, so a release the docs name as
-  # supported is one the patch was built and tested on.
-  ffmpeg-point-release:
-    name: FFmpeg ${{ matrix.ffmpeg }} with the motion-vector patch
+  # Two FFmpeg builds the jobs above do not make, each running the packages
+  # that use the motion-vector export.
+  #
+  # A point release with the patch: the patch is one file for FFmpeg 8.1 and
+  # the later 8.1 point releases scripts/ci/motion-ref-patch.sh lists, so a
+  # release the docs name as supported is one it was built and tested on.
+  #
+  # FFmpeg without the patch: MediaMolder must build and pass on it, and
+  # av.MotionVectorsSupported must say the patch is missing. Here
+  # MEDIAMOLDER_REQUIRE_MOTION_REF is 0, which fails the test if it is not.
+  ffmpeg-variants:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        ffmpeg: ["8.1.2"]
+        include:
+          - name: FFmpeg 8.1.2 with the motion-vector patch
+            ffmpeg: "8.1.2"
+            patch: true
+            require: "1"
+          - name: FFmpeg 8.1 without the motion-vector patch
+            ffmpeg: "8.1"
+            patch: false
+            require: "0"
     env:
       FFMPEG_VERSION: ${{ matrix.ffmpeg }}
+      MEDIAMOLDER_REQUIRE_MOTION_REF: ${{ matrix.require }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -652,7 +667,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ matrix.ffmpeg }}-libass-lame-ffonly-${{ runner.os }}-${{ hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') }}
+          key: ffmpeg-${{ matrix.ffmpeg }}-${{ matrix.patch && 'patched' || 'stock' }}-libass-lame-ffonly-${{ runner.os }}-${{ matrix.patch && hashFiles('av/patches/*.patch', 'scripts/ci/motion-ref-patch.sh') || 'none' }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
@@ -667,7 +682,9 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
-          patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
+          if [ "${{ matrix.patch }}" = "true" ]; then
+            patch -p1 < "$("$GITHUB_WORKSPACE/scripts/ci/motion-ref-patch.sh" "$FFMPEG_VERSION")"
+          fi
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
