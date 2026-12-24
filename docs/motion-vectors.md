@@ -116,6 +116,14 @@ share its reference: H.264 chooses the reference per 8×8. This includes a
 direct 8×8 block of a B-frame in a stream that does not infer direct
 vectors per 8×8, which holds four 4×4 vectors.
 
+**Field-predicted blocks.** The `DY` of a record whose `RefField` is not
+`FieldFrame` is not on one scale. The export keeps the rule of FFmpeg's own
+export: in an interlaced macroblock, the vertical component of a 16×8 and
+of an 8×16 block is doubled, and that of a 16×16 and of an 8×8 block is
+left in field lines. The 8×4, 4×8 and 4×4 parts of an 8×8 block follow the
+8×8 rule: field lines, not doubled. Use `RefField` to set these records
+aside, as `Camera` does.
+
 `MotionVectors` returns a zero `Motion` and no error when there is nothing
 to report: an intra-coded picture, a decode with the export off, a codec
 without the export, and a frame decoded on a hardware device.
@@ -196,7 +204,8 @@ Three things `Camera` deliberately does not do:
   edges to trust.
 
 Field-predicted blocks are returned by `MotionVectors` and ignored by
-`Camera`: their vertical units are field lines, not frame lines.
+`Camera`: their `DY` is not in frame lines, and not on one scale (see
+"Field-predicted blocks" above).
 
 ### When there is no estimate
 
@@ -262,7 +271,8 @@ The records of a frame are the same at any decoder thread count.
 
 - Interlaced streams: field-predicted blocks are reported but not used for
   the camera fit. That includes the parts of a split 8×8 block of a field
-  macroblock, which are reported the way its 8×8 blocks are.
+  macroblock, which are reported the way its 8×8 blocks are, with `DY` in
+  field lines.
 - An H.263 B-picture's direct-mode block is reported with a zero vector.
   The decoder does not keep that block's vector. MPEG-4 direct blocks carry
   their real vector.
