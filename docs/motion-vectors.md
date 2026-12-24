@@ -276,6 +276,14 @@ before pushing, a reference to it is counted as a frame the window has
 passed once the window is beyond its timestamp, and as a frame that has not
 arrived until then. `Camera` over the whole slice would call it not known.
 
+Check that a source meets this before you rely on its fits. The labels are
+the frames' `pts`, as `frame.PTS()` returns it; nothing falls back to a
+best-effort timestamp. A frame with no `pts` gets no known reference, and a
+record that points at a `pts` two held frames share has `RefKnown` false.
+That holds for `Camera` too. What is particular to `Window` is the reason:
+with timestamps that repeat or go backwards, `no reference` and
+`no reference in range` can be told apart wrongly.
+
 `Window` leaves `RefKnown` false on a record whose reference it did not
 hold, where `Camera` over the whole source would give its offset.
 
