@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`motion.Window`: the camera fit in bounded memory.** `motion.Camera`
+  needs every frame's records in one slice, which is at least 0.78 MB a
+  frame at 1920×1080 by the record's size. `motion.NewWindow(opt, frames)`
+  fits the same source one frame at a time: `Push` each frame in output
+  order and it returns a frame's fit once `frames-1` later frames have
+  arrived, `Flush` returns the rest. It holds the records of at most
+  `frames` frames and the timestamps of the last `MaxOffset` it returned.
+  For a frame whose references within `MaxOffset` the window holds, the
+  estimate equals `Camera`'s over the whole source; with a window of
+  `MaxOffset + 1` that is every frame. `Result.Outside` counts the records
+  whose reference the window did not hold, apart from a reference the
+  source never had, and a new frame reason, `reference outside the
+  window`, says a larger window would resolve one. `Camera` is unchanged.
+  See [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **Motion vectors that name their reference frame, and a camera fit.**
   `(*av.Frame).MotionVectors` returns the vectors the decoder already
   computed, one record per block: the block, the displacement, whether
