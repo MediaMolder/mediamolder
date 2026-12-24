@@ -209,6 +209,58 @@ p' = c + Zoom · R(Rotation) · (p − c) − (PanX, PanY)
 
 `c` is the centre of the visible picture.
 
+### Using a fit: at a block, and as a matrix
+
+You do not need to work that formula out. Two things are easy to get subtly
+wrong with it (where `c` is once the picture is cropped, which way the pan
+and the vector point), so `GroupFit` does both for you. Each takes the
+`motion.Frame` the fit was made on, for its size and crops.
+
+**At a block.** How far is one block's vector from the camera's?
+
+```go
+for _, v := range frames[i].Vectors {
+    if !v.RefKnown || v.RefOffset != g.RefOffset || v.Kind == motion.BlockIntra {
+        continue
+    }
+    dx, dy, distance, ok := g.At(frames[i], v)
+    // dx, dy    the vector the camera alone would give this block
+    // distance  how far the block's own vector is from that, in pixels
+}
+```
+
+- `dx`, `dy` has the record's sign and units: compare it with `v.DX`,
+  `v.DY` directly. It is in 1/`v.Scale` pixels and points from the block to
+  where it came from.
+- `distance` is the number `Camera` compared with `MaxResidual` when it
+  judged the fit, so a block agrees with the camera when `distance` is at
+  most `MaxResidual`, and a block that moves on its own has a larger one.
+  It is measured in this frame. The difference between the two vectors,
+  `(v.DX-dx, v.DY-dy) / v.Scale`, is measured in the reference frame and is
+  `distance` divided by `g.Zoom`.
+- `ok` is false when the group holds no fit (its `Reason` is `too few
+  blocks`, `degenerate` or `refit failed`) or `v.Scale` is not positive.
+- Use records of the same reference as the fit, as the loop above does.
+
+**As a matrix.** To compose fits, or to warp a picture:
+
+```go
+m := g.VisibleMatrix(frames[i]) // or g.Matrix(frames[i])
+// x' = m[0]*x + m[1]*y + m[2]
+// y' = m[3]*x + m[4]*y + m[5]
+```
+
+Both are row-major 2 × 3 and map a point of the **reference** frame to
+where it is in this frame. They differ in the pixels they use:
+
+| | Pixels | Use it with |
+|---|---|---|
+| `g.VisibleMatrix(f)` | The visible picture: the frame you get and draw on. | Decoded frames, and anything you draw. |
+| `g.Matrix(f)` | The coded picture: the space of `X` and `Y` in the records. | The records themselves. |
+
+They are the same unless the stream crops on the left or the top. A group
+that holds no fit gives the zero matrix.
+
 Three things `Camera` deliberately does not do:
 
 - **It does not turn a span into steps.** A fit against the frame three

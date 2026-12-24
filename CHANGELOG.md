@@ -7,6 +7,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Camera fit: evaluate a fit at a block, and as a matrix.** A caller
+  that wanted either had to repeat the fit's conventions: the centre of
+  the visible picture, the crop offsets, the sign of the pan and the
+  direction of the vector. `GroupFit.At(frame, record)` returns the vector
+  the fit predicts for a block, in the record's own sign and units, and
+  the distance in pixels between the record and the fit, which is the
+  number `Camera` compares with `MaxResidual`. `GroupFit.Matrix(frame)`
+  and `GroupFit.VisibleMatrix(frame)` return the fit as a row-major 2 × 3
+  matrix from the reference frame to this one, in coded pixels and in
+  pixels of the visible picture. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **Camera fit: where a fit's agreeing blocks are.** Blocks in one part of
   the picture can pass `MinInliers` and `MinCoverage`. The fit is then
   untested in the rest of the picture, and a caller could not tell.
