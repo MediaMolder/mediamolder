@@ -7,9 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **Camera fit: where a fit's agreeing blocks are.** Blocks in one band of
-  the picture can pass `MinInliers` and `MinCoverage` and leave the zoom
-  and the roll poorly determined, and a caller could not test for it.
+- **Camera fit: where a fit's agreeing blocks are.** Blocks in one part of
+  the picture can pass `MinInliers` and `MinCoverage`. The fit is then
+  untested in the rest of the picture, and a caller could not tell.
   `motion.Options` gains a grid over the visible picture (`GridCols`,
   `GridRows`, 4 × 3 by default), and each `motion.GroupFit` reports
   `Cells` and `Columns`: the grid cells and columns that hold the centre

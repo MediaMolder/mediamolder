@@ -331,19 +331,22 @@ not been tuned on real footage; pass your own.
 | `MinCells` | 0 (off) | Grid cells the agreeing blocks must occupy. |
 | `MinColumns` | 0 (off) | Grid columns the agreeing blocks must occupy. |
 
-**Where the agreeing blocks are.** Blocks in one band of the picture, the
-top fifth for example, can pass `MinInliers` and `MinCoverage`. They fix the
-pan and leave the zoom and the roll poorly determined, because all the
-evidence is at one height. Each `GroupFit` therefore reports `Cells` and
-`Columns`: how many cells, and how many columns, of the grid hold the centre
+**Where the agreeing blocks are.** Blocks in one part of the picture, the
+top fifth for example, can pass `MinInliers` and `MinCoverage`. A band
+across the full width does fix the pan, the zoom and the roll. What it does
+not give is any test of the fit outside the band: the fit is extrapolated
+to the rest of the picture, where nothing checked it. Each `GroupFit`
+therefore reports `Cells` and `Columns`: how many cells, and how many columns, of the grid hold the centre
 of at least one agreeing block. They are filled whether or not you test
 them.
 
 - With the default 4 × 3 grid, blocks across the whole picture give 12
   cells and 4 columns, and a band across the top gives 4 and 4.
 - Set `MinCells` or `MinColumns` to reject a fit that occupies fewer; its
-  `Reason` is `spread`. Both are 0 by default, so the defaults give the
-  fits they gave before the grid existed.
+  `Reason` is `spread`. A band across the width fills every column, so only
+  `MinCells` rejects it; `MinColumns` rejects a band down one side. Both are
+  0 by default, so the defaults give the fits they gave before the grid
+  existed.
 - A block centred in the cropped margin counts in the nearest cell.
 - With `GridCols` or `GridRows` below 1 there is no grid, the counts are 0,
   and a minimum above 0 rejects every fit.

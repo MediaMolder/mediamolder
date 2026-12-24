@@ -518,8 +518,8 @@ func TestCentre(t *testing.T) {
 	}
 }
 
-// Blocks in one band of the picture pass the count and the area, and say
-// little about zoom and roll. The grid shows where they are.
+// Blocks in one band of the picture pass the count and the area, and
+// leave the fit untested outside the band. The grid shows where they are.
 func TestCameraSpreadGate(t *testing.T) {
 	band := func() []Frame {
 		fs := seq(2)
@@ -550,7 +550,7 @@ func TestCameraSpreadGate(t *testing.T) {
 		t.Errorf("MinCells 4: group %+v, want OK", g)
 	}
 
-	// The spread is tested before the zoom it leaves poorly determined.
+	// The spread is tested before the zoom.
 	opt.MinCells, opt.MinZoom = 5, 2
 	if g := oneGroup(t, Camera(band(), opt)[1]); g.Reason != ReasonSpread {
 		t.Errorf("zoom out of range too: reason %q, want %q", g.Reason, ReasonSpread)
