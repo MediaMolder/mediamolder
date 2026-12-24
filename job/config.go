@@ -339,6 +339,12 @@ type Input struct {
 	// set, which is usually what you want for zero-copy filter chains).
 	// Ignored when HWAccel is empty. (Wave 10 #59)
 	HWAccelOutputFormat string `json:"hwaccel_output_format,omitempty"`
+	// MotionVectors asks this input's video decoders to attach the motion
+	// vectors they decode with to each frame, for a go_processor to read
+	// with (*av.Frame).MotionVectors. Each vector names the frame it
+	// points at. Off by default. It needs a libavcodec built with
+	// av/patches/ffmpeg-8.1-motion-ref.patch; see docs/motion-vectors.md.
+	MotionVectors bool `json:"motion_vectors,omitempty"`
 }
 
 // ConcatEntry is one row of the libavformat concat-demuxer playlist.

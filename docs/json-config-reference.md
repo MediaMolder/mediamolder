@@ -60,6 +60,7 @@ The optional `ffmpeg_cmd` string field stores an equivalent FFmpeg command line 
 | `read_rate`    | float | no  | Pace packet reads to (read_rate × realtime). `1.0` = native-rate (FFmpeg `-re`); `2.0` = 2× realtime. `0` (default) disables pacing. |
 | `read_rate_initial_burst` | float | no | Seconds of media-time at the start to read at full speed before pacing kicks in. Defaults to 0.5 when `read_rate` is non-zero. |
 | `read_rate_catchup` | float | no | Multiplier used to recover from pacing lag (must be ≥ `read_rate`). Defaults to `read_rate × 1.05` when unset. |
+| `motion_vectors` | bool | no | Attach the decoder's motion vectors to each video frame of this input, each labelled with the frame it points at, for a `go_processor` to read with `frame.MotionVectors()`. Needs an FFmpeg built with MediaMolder's motion-reference patch. While it is on, a filter that reads motion vectors (`codecview`) receives none, and frames decoded on a hardware device carry none. See [Motion vectors and camera motion](motion-vectors.md). |
 
 ### StreamSelect
 

@@ -1294,7 +1294,10 @@ func (p *Pipeline) runGraph(ctx context.Context) (runErr error) {
 
 	for _, inp := range cfg.Inputs {
 		// Resolve decoder threading from the corresponding source node.
-		decOpts := av.DecoderOptions{ThreadCount: decoderThreads(0, p.maxThreads)}
+		decOpts := av.DecoderOptions{
+			ThreadCount:   decoderThreads(0, p.maxThreads),
+			MotionVectors: inp.MotionVectors,
+		}
 		srcNode := dag.NodeByID(inp.ID)
 		if srcNode != nil {
 			decOpts.ThreadCount = decoderThreads(runner.resolveThreadCount(srcNode), p.maxThreads)

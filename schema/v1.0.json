@@ -101,6 +101,7 @@
         "hwaccel": { "type": "string", "description": "Hardware acceleration API for decoding video streams in this input. Mirrors FFmpeg's per-input -hwaccel flag (e.g. \"cuda\", \"vaapi\", \"qsv\", \"videotoolbox\"). Empty = software decode. (Wave 10 #59)" },
         "hwaccel_device": { "type": "string", "description": "Name of a hardware_devices entry to use for decoding this input. Mirrors FFmpeg's per-input -hwaccel_device flag. Ignored when hwaccel is empty. (Wave 10 #59)" },
         "hwaccel_output_format": { "type": "string", "description": "Pixel format produced by the hardware decoder. Mirrors FFmpeg's per-input -hwaccel_output_format flag. Software formats (nv12, yuv420p, …) trigger automatic hw→sw transfer; hardware formats (cuda, vaapi, …) keep frames on the GPU. (Wave 10 #59)" },
+        "motion_vectors": { "type": "boolean", "description": "Attach the decoder's motion vectors to each video frame of this input, each labelled with the frame it points at, for a go_processor to read. Needs a libavcodec built with av/patches/ffmpeg-8.1-motion-ref.patch. Frames decoded on a hardware device carry none. Default false." },
         "streams": {
           "type": "array",
           "items": { "$ref": "#/$defs/stream_select" }
