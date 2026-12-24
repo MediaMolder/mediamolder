@@ -61,6 +61,11 @@ type DecoderOptions struct {
 	// ThreadType selects the threading model: "frame", "slice", "frame+slice",
 	// or "" (let FFmpeg choose based on codec capabilities).
 	ThreadType string
+
+	// MotionVectors asks the decoder to attach motion vectors to each
+	// frame, for (*Frame).MotionVectors. Off by default. A decode that
+	// leaves it off attaches nothing and does no extra work.
+	MotionVectors bool
 }
 
 // OpenDecoder creates a decoder for the given stream index in the input format context.
@@ -102,6 +107,9 @@ func OpenDecoderWithOptions(input *InputFormatContext, streamIndex int, opts Dec
 	}
 	if opts.ThreadType != "" {
 		ctx.thread_type = C.int(parseThreadType(opts.ThreadType))
+	}
+	if opts.MotionVectors {
+		ctx.export_side_data |= C.AV_CODEC_EXPORT_DATA_MVS
 	}
 
 	if ret := C.avcodec_open2(ctx, codec, nil); ret < 0 {
