@@ -250,6 +250,10 @@ area, so those four parts weigh what the one 8×8 block would. A stream with
 no split block gets the same fits as it did before split blocks were
 exported.
 
+That makes `MinInliers` a weak test on its own where blocks are split: two
+macroblocks split into 4×4 parts are 32 records, more than the default 24.
+`MinCoverage` is by area and a split does not raise it, so keep it above 0.
+
 With `MaxOffset` 4, a stream with four or more B-frames between anchors
 gets no fit on its P-frames; raise it for such streams.
 
