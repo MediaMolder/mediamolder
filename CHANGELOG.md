@@ -7,6 +7,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Motion vectors that name their reference frame, and a camera fit.**
+  `(*av.Frame).MotionVectors` returns the vectors the decoder already
+  computed, one record per block: the block, the displacement, whether
+  the vector was coded, inferred or the block was intra, and the
+  presentation timestamp of the frame it points at. FFmpeg's own export
+  gives only a past-or-future sign. Turn it on with
+  `av.DecoderOptions.MotionVectors`, or `"motion_vectors": true` on a
+  graph input. The new pure-Go `motion` package matches those timestamps
+  to the frames a caller kept and fits pan, zoom and roll per reference
+  span (`motion.Camera`), returning rejected fits with their quality
+  numbers; it does not chain spans into a path. H.264, MPEG-2, MPEG-4
+  and H.263, software decode only. **It needs FFmpeg 8.1 built with
+  `av/patches/ffmpeg-8.1-motion-ref.patch`**; on any other FFmpeg
+  `MotionVectors` returns `av.ErrMotionRefUnavailable`. With the patch,
+  libavcodec no longer attaches the stock `AVMotionVector` array, so a
+  `codecview` filter draws no vectors while the export is on. The camera
+  gates are untuned defaults. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
 - **`blur` package: how blurred a region of a picture is.**
   `blur.Region` takes an `image.Image` and a rectangle, `blur.RegionRGB`
   packed 8-bit RGB, and each returns a `Blurriness` from 0 (crisp) to 1

@@ -51,6 +51,23 @@ The build-tag pair `av/cgo_flags.go` (default) and `av/cgo_flags_static.go`
 > `--enable-libfontconfig`, `--enable-libfribidi`, `--enable-libzimg`) — those
 > cause undefined-symbol errors. Need subtitle burn-in/zimg? Use a shared FFmpeg.
 
+### Optional FFmpeg patch: motion vectors
+
+`av/patches/ffmpeg-8.1-motion-ref.patch` is a patch to libavcodec in the
+FFmpeg 8.1 release. `(*av.Frame).MotionVectors` needs it; nothing else does.
+Neither link mode applies it for you. Apply it to the FFmpeg source tree
+before you configure and build that tree:
+
+```sh
+cd ffmpeg-8.1
+patch -p1 < /path/to/mediamolder/av/patches/ffmpeg-8.1-motion-ref.patch
+```
+
+Without it everything builds and runs, and `MotionVectors` returns
+`av.ErrMotionRefUnavailable`. Tests that need the patch skip, unless
+`MEDIAMOLDER_REQUIRE_MOTION_REF=1` is set, as CI sets it, in which case they
+fail. See [Motion vectors and camera motion](motion-vectors.md).
+
 ## Make targets (Unix)
 
 The `Makefile` ships these top-level targets:

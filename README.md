@@ -326,6 +326,7 @@ For detailed instructions see [MacOS](docs/build/macos.md), [Windows](docs/build
 - [Validation](docs/architecture/graph_validation_design.md)
 - [Video Editing Guide](docs/video-editing-guide.md) — assemble clips into a finished video: multi-track timelines, cuts/trims, dissolves and the full transition set with audio crossfades (`sequence_editor`)
 - [Go Processor Nodes](docs/go-processor-nodes.md) — `Processor` interface, `FrameSource` interface, built-in processors (`sequence_editor`, scene detectors, TwelveLabs, Vidi, …), writing custom nodes
+- [Motion vectors and camera motion](docs/motion-vectors.md) — read the decoder's own motion vectors, each labelled with the frame it points at, and fit pan, zoom and roll from them (`frame.MotionVectors`, `motion.Camera`); needs a patched FFmpeg
 - [Moving crop and scale](docs/moving-crop-scale.md) — crop to a keyframed window, including past the picture, and scale it to a fixed output size with sub-pixel positioning (`moving_crop_scale`)
 - [Scene Detection](docs/scene-detection.md) — seven detectors: go-scene-detect ports (content, adaptive, threshold, hash, histogram), FFmpeg scdet, and the motion-compensated `scene_change_mc` (frame-accurate dissolve/fade detection)
 - [YOLO object detection](docs/yolo-guide.md) — YOLOv8, YOLO11, and YOLO26 (`yolo`, with `yolo_v8` kept as an alias)
