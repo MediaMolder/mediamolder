@@ -98,7 +98,7 @@ index aa3d262..56dd023 100644
  }
  
 diff --git a/libavcodec/h264_slice.c b/libavcodec/h264_slice.c
-index 0ce8e46..385a26c 100644
+index 0ce8e46..3be6ecd 100644
 --- a/libavcodec/h264_slice.c
 +++ b/libavcodec/h264_slice.c
 @@ -43,6 +43,7 @@
@@ -181,7 +181,7 @@ index 0ce8e46..385a26c 100644
      }
      /* Some macroblocks can be accessed before they're available in case
      * of lost slices, MBAFF or threading. */
-@@ -2561,6 +2602,66 @@ static void er_add_slice(H264SliceContext *sl,
+@@ -2561,6 +2602,76 @@ static void er_add_slice(H264SliceContext *sl,
      }
  }
  
@@ -224,6 +224,16 @@ index 0ce8e46..385a26c 100644
 +                                        sl->sub_mb_type[i] |
 +                                        (mb_type & (MB_TYPE_SKIP | MB_TYPE_DIRECT2)));
 +
++    /* How each quarter was predicted: sub_mb_type is what motion
++     * compensation read, for a coded quarter and for a direct one, which
++     * holds four vectors when the stream does not infer them per 8x8. */
++    if (shape == FF_MOTION_REF_8x8)
++        for (int i = 0; i < 4; i++)
++            m->sub |= (IS_SUB_8X8(sl->sub_mb_type[i]) ? FF_MOTION_REF_SUB_8x8 :
++                       IS_SUB_8X4(sl->sub_mb_type[i]) ? FF_MOTION_REF_SUB_8x4 :
++                       IS_SUB_4X8(sl->sub_mb_type[i]) ? FF_MOTION_REF_SUB_4x8 :
++                                                        FF_MOTION_REF_SUB_4x4) << 2 * i;
++
 +    for (unsigned list = 0; list < sl->list_count; list++) {
 +        for (int i = 0; i < nb_parts[shape]; i++) {
 +            const int used = shape == FF_MOTION_REF_8x8 ?
@@ -248,7 +258,7 @@ index 0ce8e46..385a26c 100644
  static int decode_slice(struct AVCodecContext *avctx, void *arg)
  {
      H264SliceContext *sl = arg;
-@@ -2621,8 +2722,10 @@ static int decode_slice(struct AVCodecContext *avctx, void *arg)
+@@ -2621,8 +2732,10 @@ static int decode_slice(struct AVCodecContext *avctx, void *arg)
  
              ret = ff_h264_decode_mb_cabac(h, sl);
  
@@ -260,7 +270,7 @@ index 0ce8e46..385a26c 100644
  
              // FIXME optimal? or let mb_decode decode 16x32 ?
              if (ret >= 0 && FRAME_MBAFF(h)) {
-@@ -2630,8 +2733,10 @@ static int decode_slice(struct AVCodecContext *avctx, void *arg)
+@@ -2630,8 +2743,10 @@ static int decode_slice(struct AVCodecContext *avctx, void *arg)
  
                  ret = ff_h264_decode_mb_cabac(h, sl);
  
@@ -272,7 +282,7 @@ index 0ce8e46..385a26c 100644
                  sl->mb_y--;
              }
              eos = get_cabac_terminate(&sl->cabac);
-@@ -2692,16 +2797,20 @@ static int decode_slice(struct AVCodecContext *avctx, void *arg)
+@@ -2692,16 +2807,20 @@ static int decode_slice(struct AVCodecContext *avctx, void *arg)
  
              ret = ff_h264_decode_mb_cavlc(h, sl);
  
@@ -333,10 +343,10 @@ index 74fd09d..fffc7b7 100644
      int non_gray;                       ///< Did we encounter a intra frame after a gray gap frame
 diff --git a/libavcodec/motion_ref.c b/libavcodec/motion_ref.c
 new file mode 100644
-index 0000000..d391871
+index 0000000..38dd015
 --- /dev/null
 +++ b/libavcodec/motion_ref.c
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,244 @@
 +/*
 + * Motion vectors labelled with the reference picture's timestamp
 + *
@@ -379,6 +389,11 @@ index 0000000..d391871
 +
 +static const uint8_t parts_of[4] = { 1, 2, 2, 4 };
 +
++/// per FF_MOTION_REF_SUB_*: the records of a quarter, and their size
++static const uint8_t sub_parts[4] = { 1, 2, 2, 4 };
++static const uint8_t sub_w[4]     = { 8, 8, 4, 4 };
++static const uint8_t sub_h[4]     = { 8, 4, 8, 4 };
++
 +static void put_record(uint8_t *r, int x, int y, int w, int h, int kind,
 +                       int field, int mx, int my, int scale, int has_pts,
 +                       int64_t pts)
@@ -398,9 +413,13 @@ index 0000000..d391871
 +}
 +
 +/**
-+ * Count the records of a table, or write them when out is set. The partition
-+ * geometry and the vector index are those of ff_print_debug_info2(). Nothing
-+ * here reads mb_type: concealment rewrites it.
++ * Count the records of a table, or write them when out is set. Both passes
++ * take the same path to each record, so they cannot disagree on the count.
++ * The partition geometry and the vector index are those of
++ * ff_print_debug_info2(), which stops at 8x8; an H.264 quarter that is
++ * split further gives one record per sub-partition, read from the 4x4
++ * vectors the picture already holds. Nothing here reads mb_type:
++ * concealment rewrites it.
 + *
 + * @return the record count, 0 when the picture has no inter macroblock left
 + */
@@ -438,55 +457,66 @@ index 0000000..d391871
 +
 +            for (int list = 0; list < 2; list++) {
 +                for (int i = 0; i < parts_of[shape]; i++) {
-+                    int sx, sy, w, h, xy, mx, my;
++                    const int sub = shape == FF_MOTION_REF_8x8 ?
++                                    m->sub >> 2 * i & 3 : FF_MOTION_REF_SUB_8x8;
 +
 +                    if (!(m->valid[list] >> i & 1))
 +                        continue;
-+                    if (!out) {
-+                        count++;
-+                        continue;
-+                    }
-+                    switch (shape) {
-+                    case FF_MOTION_REF_8x8:
-+                        w  = h = 8;
-+                        sx = mb_x * 16 + 4 + 8 * (i & 1);
-+                        sy = mb_y * 16 + 4 + 8 * (i >> 1);
-+                        xy = (mb_x * 2 + (i & 1) +
-+                              (mb_y * 2 + (i >> 1)) * mv_stride) << (mv_sample_log2 - 1);
-+                        break;
-+                    case FF_MOTION_REF_16x8:
-+                        w  = 16;
-+                        h  = 8;
-+                        sx = mb_x * 16 + 8;
-+                        sy = mb_y * 16 + 4 + 8 * i;
-+                        xy = (mb_x * 2 + (mb_y * 2 + i) * mv_stride) << (mv_sample_log2 - 1);
-+                        break;
-+                    case FF_MOTION_REF_8x16:
-+                        w  = 8;
-+                        h  = 16;
-+                        sx = mb_x * 16 + 4 + 8 * i;
-+                        sy = mb_y * 16 + 8;
-+                        xy = (mb_x * 2 + i + mb_y * 2 * mv_stride) << (mv_sample_log2 - 1);
-+                        break;
-+                    default:
-+                        w  = h = 16;
-+                        sx = mb_x * 16 + 8;
-+                        sy = mb_y * 16 + 8;
-+                        xy = (mb_x + mb_y * mv_stride) << mv_sample_log2;
-+                        break;
-+                    }
-+                    mx = p->motion_val[list][xy][0];
-+                    my = p->motion_val[list][xy][1];
-+                    if (interlaced &&
-+                        (shape == FF_MOTION_REF_16x8 || shape == FF_MOTION_REF_8x16))
-+                        my *= 2;
++                    for (int j = 0; j < sub_parts[sub]; j++, count++) {
++                        int sx, sy, w, h, xy, mx, my;
 +
-+                    put_record(out + count * FF_MOTION_REF_RECORD,
-+                               sx - w / 2, sy - h / 2, w, h,
-+                               m->kind[quarter_of[shape][i]], m->field[list][i],
-+                               mx, my, scale, m->has_pts[list] >> i & 1,
-+                               m->ref_pts[list][i]);
-+                    count++;
++                        if (!out)
++                            continue;
++                        switch (shape) {
++                        case FF_MOTION_REF_8x8: {
++                            int ox, oy;
++
++                            w  = sub_w[sub];
++                            h  = sub_h[sub];
++                            ox = w == 4 ? 4 * (j & 1) : 0;
++                            oy = h == 4 ? 4 * (w == 4 ? j >> 1 : j) : 0;
++                            sx = mb_x * 16 + 8 * (i & 1)  + ox + w / 2;
++                            sy = mb_y * 16 + 8 * (i >> 1) + oy + h / 2;
++                            /* ox and oy are non-zero for H.264 only, where a
++                             * vector is stored per 4x4. */
++                            xy = ((mb_x * 2 + (i & 1) +
++                                   (mb_y * 2 + (i >> 1)) * mv_stride) << (mv_sample_log2 - 1)) +
++                                 (ox >> 2) + (oy >> 2) * mv_stride;
++                            break;
++                        }
++                        case FF_MOTION_REF_16x8:
++                            w  = 16;
++                            h  = 8;
++                            sx = mb_x * 16 + 8;
++                            sy = mb_y * 16 + 4 + 8 * i;
++                            xy = (mb_x * 2 + (mb_y * 2 + i) * mv_stride) << (mv_sample_log2 - 1);
++                            break;
++                        case FF_MOTION_REF_8x16:
++                            w  = 8;
++                            h  = 16;
++                            sx = mb_x * 16 + 4 + 8 * i;
++                            sy = mb_y * 16 + 8;
++                            xy = (mb_x * 2 + i + mb_y * 2 * mv_stride) << (mv_sample_log2 - 1);
++                            break;
++                        default:
++                            w  = h = 16;
++                            sx = mb_x * 16 + 8;
++                            sy = mb_y * 16 + 8;
++                            xy = (mb_x + mb_y * mv_stride) << mv_sample_log2;
++                            break;
++                        }
++                        mx = p->motion_val[list][xy][0];
++                        my = p->motion_val[list][xy][1];
++                        if (interlaced &&
++                            (shape == FF_MOTION_REF_16x8 || shape == FF_MOTION_REF_8x16))
++                            my *= 2;
++
++                        put_record(out + count * FF_MOTION_REF_RECORD,
++                                   sx - w / 2, sy - h / 2, w, h,
++                                   m->kind[quarter_of[shape][i]], m->field[list][i],
++                                   mx, my, scale, m->has_pts[list] >> i & 1,
++                                   m->ref_pts[list][i]);
++                    }
 +                }
 +            }
 +        }
@@ -563,10 +593,10 @@ index 0000000..d391871
 +}
 diff --git a/libavcodec/motion_ref.h b/libavcodec/motion_ref.h
 new file mode 100644
-index 0000000..d5bbaca
+index 0000000..8985209
 --- /dev/null
 +++ b/libavcodec/motion_ref.h
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,196 @@
 +/*
 + * Motion vectors labelled with the reference picture's timestamp
 + *
@@ -633,6 +663,14 @@ index 0000000..d5bbaca
 +    FF_MOTION_REF_8x8,
 +};
 +
++/** How an H.264 8x8 quarter is split. Other codecs do not split one. */
++enum {
++    FF_MOTION_REF_SUB_8x8,
++    FF_MOTION_REF_SUB_8x4,
++    FF_MOTION_REF_SUB_4x8,
++    FF_MOTION_REF_SUB_4x4,
++};
++
 +enum {
 +    FF_MOTION_REF_CODED,
 +    FF_MOTION_REF_SKIPPED,
@@ -649,8 +687,9 @@ index 0000000..d5bbaca
 +/**
 + * What one macroblock recorded at decode. Rows are indexed [list][partition]
 + * in the order the stock walk visits partitions. Kinds are indexed by 8x8
-+ * quarter. For an intra macroblock, field[0][0] is the macroblock's own
-+ * field.
++ * quarter. The sub-partitions of a quarter share its row: H.264 chooses the
++ * reference per quarter. For an intra macroblock, field[0][0] is the
++ * macroblock's own field.
 + */
 +typedef struct FFMotionRefMB {
 +    int64_t ref_pts[2][4];
@@ -658,6 +697,7 @@ index 0000000..d5bbaca
 +    uint8_t valid[2];    ///< bit i: partition i uses this list
 +    uint8_t has_pts[2];  ///< bit i: ref_pts[list][i] was copied
 +    uint8_t kind[4];
++    uint8_t sub;         ///< FF_MOTION_REF_SUB_* of quarter i in bits 2i, 2i+1
 +    uint8_t flags;       ///< FF_MOTION_REF_*, shape in the high bits
 +} FFMotionRefMB;
 +

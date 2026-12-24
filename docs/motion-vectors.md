@@ -48,6 +48,12 @@ build-static` and `go test` link whatever FFmpeg they find. CI applies it to
 the FFmpeg it builds. The patch is tied to the FFmpeg version in its name; a
 newer FFmpeg needs a rebased patch.
 
+When the patch file changes, rebuild FFmpeg with it. A library built from an
+earlier copy still works, but it reports what that copy exported: before
+parts smaller than 8×8 were added, a split 8×8 block came out as one 8×8
+record with the vector of its top-left 4×4, and nothing in the record says
+so.
+
 The patched library attaches these records **in place of** FFmpeg's
 `AVMotionVector` array, for every codec. A filter that reads motion vectors
 (`codecview`, for one) therefore draws none while the export is on, and
@@ -95,7 +101,7 @@ for _, v := range mv.Vectors {
 
 | Field | Meaning |
 |---|---|
-| `X`, `Y`, `W`, `H` | The block. `X`, `Y` is its top-left corner. Blocks are 16×16, 16×8, 8×16 or 8×8. |
+| `X`, `Y`, `W`, `H` | The block. `X`, `Y` is its top-left corner. Blocks are 16×16, 16×8, 8×16 or 8×8, and in H.264 also 8×4, 4×8 and 4×4. |
 | `DX`, `DY`, `Scale` | The displacement from this block's centre to the matching block's centre in the reference, in units of 1/`Scale` pixel. `Scale` is 4 for H.264. |
 | `RefPTS` | The presentation timestamp of the reference frame, in the same time base as `frame.PTS()`. |
 | `Kind` | `BlockCoded`: the stream carried this vector. `BlockSkipped`, `BlockDirect`: the decoder inferred it. `BlockIntra`: the block was not predicted, and has no vector. |
@@ -103,6 +109,12 @@ for _, v := range mv.Vectors {
 | `RefOffset`, `RefKnown` | Filled in by `motion.Camera`, below. |
 
 A block predicted from two frames gives two records, one per reference.
+
+An H.264 8×8 block that the stream splits into 8×4, 4×8 or 4×4 parts gives
+one record per part, each with its own vector. The parts of one 8×8 block
+share its reference: H.264 chooses the reference per 8×8. This includes a
+direct 8×8 block of a B-frame in a stream that does not infer direct
+vectors per 8×8, which holds four 4×4 vectors.
 
 `MotionVectors` returns a zero `Motion` and no error when there is nothing
 to report: an intra-coded picture, a decode with the export off, a codec
@@ -116,8 +128,6 @@ without the export, and a frame decoded on a hardware device.
 - **The unused half of a split B-block.** When the two halves of a block
   are predicted from different frames, each half gets one record. (FFmpeg's
   export also emits a zero vector for the frame each half does *not* use.)
-- **Partitions smaller than 8×8.** An H.264 8×8 block split further is one
-  8×8 record carrying the vector of its top-left 4×4.
 
 ### Coordinates
 
@@ -217,13 +227,19 @@ not been tuned on real footage; pass your own.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `MinInliers` | 24 | Blocks that agree with the fit. |
+| `MinInliers` | 24 | Records that agree with the fit. |
 | `MinCoverage` | 0.15 | Area of those blocks, as a share of the picture. |
 | `MaxResidual` | 1.5 | Pixels. How far a block may be from the fit and still agree. |
 | `MinZoom`, `MaxZoom` | 0.90, 1.10 | Allowed zoom across the span. |
 | `MaxRotation` | 2° (in radians) | Allowed roll across the span. |
 | `MaxOffset` | 4 | Furthest reference, in frames, that is fitted. |
 | `InferredWeight` | 0.25 | Weight of a skipped or direct block relative to a coded one. |
+
+Each record counts once toward `MinInliers`, so an 8×8 block split into four
+4×4 parts counts four times. The refit and `Coverage` weigh a record by its
+area, so those four parts weigh what the one 8×8 block would. A stream with
+no split block gets the same fits as it did before split blocks were
+exported.
 
 With `MaxOffset` 4, a stream with four or more B-frames between anchors
 gets no fit on its P-frames; raise it for such streams.
@@ -244,9 +260,9 @@ The records of a frame are the same at any decoder thread count.
 
 ## Limits
 
-- Sub-8×8 H.264 partitions are merged into their 8×8 block.
 - Interlaced streams: field-predicted blocks are reported but not used for
-  the camera fit.
+  the camera fit. That includes the parts of a split 8×8 block of a field
+  macroblock, which are reported the way its 8×8 blocks are.
 - An H.263 B-picture's direct-mode block is reported with a zero vector.
   The decoder does not keep that block's vector. MPEG-4 direct blocks carry
   their real vector.

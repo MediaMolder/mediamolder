@@ -349,6 +349,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Motion vectors: H.264 blocks smaller than 8×8 are exported.** An 8×8
+  block that the stream splits into 8×4, 4×8 or 4×4 parts now gives one
+  record per part, each with its own vector and the 8×8 block's reference.
+  Before, it gave one 8×8 record carrying the vector of its top-left 4×4,
+  so the vector of a small object that moves against its background was
+  dropped. A direct 8×8 block that holds four vectors is exported the same
+  way. `av/patches/ffmpeg-8.1-motion-ref.patch` changed: **rebuild FFmpeg
+  with it**; a library built from the earlier copy still merges those
+  blocks and nothing in its records says so. The payload version is
+  unchanged, because a record of the new sizes reads correctly with the
+  existing layout. `motion.Camera` is unchanged: each record counts once
+  toward `MinInliers` and is weighed by its area, and a stream with no
+  split block gets the same fits. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **`face`: a decoded frame is letterboxed straight into the detector.**
   A picture held as an `*image.RGBA`, which is what `Frame.ToRGBA` and the
   `face_detect` node hand over, is now read where it lies and written into

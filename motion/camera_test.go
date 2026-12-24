@@ -416,6 +416,38 @@ func TestCameraNegativeInferredWeightIsZero(t *testing.T) {
 	}
 }
 
+// A block the stream split into parts counts once per part and weighs what
+// the whole block would.
+func TestCameraSplitBlocksWeighAsOne(t *testing.T) {
+	w := warp{panX: 4, zoom: 1}
+	whole, parts := seq(2), seq(2)
+	w.grid(&whole[1], 20, 15, 4, whole[0].PTS)
+	for r := 0; r < 15; r++ {
+		for c := 0; c < 20; c++ {
+			if (r+c)%2 == 0 {
+				parts[1].Vectors = append(parts[1].Vectors, w.vec(&parts[1], c*16, r*16, 16, 4, parts[0].PTS))
+				continue
+			}
+			for q := 0; q < 16; q++ {
+				parts[1].Vectors = append(parts[1].Vectors,
+					w.vec(&parts[1], c*16+4*(q&3), r*16+4*(q>>2), 4, 4, parts[0].PTS))
+			}
+		}
+	}
+	a := oneGroup(t, Camera(whole, DefaultOptions())[1])
+	b := oneGroup(t, Camera(parts, DefaultOptions())[1])
+	if !a.OK || !b.OK {
+		t.Fatalf("groups = %+v and %+v, want both OK", a, b)
+	}
+	if a.Inliers != 300 || b.Inliers != 150+150*16 {
+		t.Errorf("Inliers = %d and %d, want 300 and %d", a.Inliers, b.Inliers, 150+150*16)
+	}
+	near(t, "PanX", b.PanX, a.PanX, 1e-9)
+	near(t, "PanY", b.PanY, a.PanY, 1e-9)
+	near(t, "Zoom", b.Zoom, a.Zoom, 1e-9)
+	near(t, "Coverage", b.Coverage, a.Coverage, 1e-9)
+}
+
 func TestCameraInferredWeightIsNotCoverage(t *testing.T) {
 	fs := seq(2)
 	warp{panX: 4, zoom: 1}.grid(&fs[1], 20, 15, 4, fs[0].PTS)

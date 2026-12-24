@@ -13,7 +13,7 @@ import (
 // change the fields you mean to change: Camera does not replace a zero
 // field with its default.
 type Options struct {
-	MinInliers  int     // post-refit inlier blocks
+	MinInliers  int     // post-refit inlier records; a split block counts once per part
 	MinCoverage float64 // post-refit inlier area / (Width * Height)
 	MaxResidual float64 // pixels; the inlier threshold on the span
 	MinZoom     float64 // the span's zoom
