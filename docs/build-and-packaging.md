@@ -68,10 +68,12 @@ patch -p1 < "$(/path/to/mediamolder/scripts/ci/motion-ref-patch.sh 8.1.2)"
 `scripts/ci/motion-ref-patch.sh` prints the patch file for a supported
 release and fails for any other.
 
-Without it everything builds and runs, and `MotionVectors` returns
-`av.ErrMotionRefUnavailable`. Tests that need the patch skip, unless
-`MEDIAMOLDER_REQUIRE_MOTION_REF=1` is set, as CI sets it, in which case they
-fail. See [Motion vectors and camera motion](motion-vectors.md).
+Without it everything builds and runs, `av.MotionVectorsSupported()` is
+false, and `MotionVectors` returns `av.ErrMotionRefUnavailable`. Tests that
+need the patch skip, unless `MEDIAMOLDER_REQUIRE_MOTION_REF=1` is set, as CI
+sets it, in which case they fail. `MEDIAMOLDER_REQUIRE_MOTION_REF=0` says
+the opposite, that the FFmpeg must not carry the patch; CI sets it for the
+one job that builds FFmpeg without it. See [Motion vectors and camera motion](motion-vectors.md).
 
 ## Make targets (Unix)
 

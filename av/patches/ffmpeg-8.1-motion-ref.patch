@@ -306,10 +306,18 @@ index 0ce8e46..3be6ecd 100644
              }
  
 diff --git a/libavcodec/h264dec.c b/libavcodec/h264dec.c
-index 809a938..54f1d9f 100644
+index 809a938..7fdbcf4 100644
 --- a/libavcodec/h264dec.c
 +++ b/libavcodec/h264dec.c
-@@ -161,6 +161,7 @@ void ff_h264_free_tables(H264Context *h)
+@@ -50,6 +50,7 @@
+ #include "golomb.h"
+ #include "hwaccel_internal.h"
+ #include "hwconfig.h"
++#include "motion_ref.h"
+ #include "mpegutils.h"
+ #include "profiles.h"
+ #include "rectangle.h"
+@@ -161,6 +162,7 @@ void ff_h264_free_tables(H264Context *h)
      av_refstruct_pool_uninit(&h->mb_type_pool);
      av_refstruct_pool_uninit(&h->motion_val_pool);
      av_refstruct_pool_uninit(&h->ref_index_pool);
@@ -317,6 +325,15 @@ index 809a938..54f1d9f 100644
  
  #if CONFIG_ERROR_RESILIENCE
      av_freep(&h->er.mb_index2xy);
+@@ -1095,6 +1097,8 @@ static const AVOption h264_options[] = {
+     { "x264_build", "Assume this x264 version if no x264 version found in any SEI", OFFSET(x264_build), AV_OPT_TYPE_INT, {.i64 = -1}, -1, INT_MAX, VD },
+     { "skip_gray", "Do not return gray gap frames", OFFSET(skip_gray), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, VD },
+     { "noref_gray", "Avoid using gray gap frames as references", OFFSET(noref_gray), AV_OPT_TYPE_BOOL, {.i64 = 1}, 0, 1, VD },
++    /* Not an option: a constant no option uses. See FF_MOTION_REF_REVISION. */
++    { FF_MOTION_REF_MARKER, "revision of the motion-reference export", 0, AV_OPT_TYPE_CONST, { .i64 = FF_MOTION_REF_REVISION }, INT_MIN, INT_MAX, VD, .unit = FF_MOTION_REF_UNIT },
+     { NULL },
+ };
+ 
 diff --git a/libavcodec/h264dec.h b/libavcodec/h264dec.h
 index 74fd09d..fffc7b7 100644
 --- a/libavcodec/h264dec.h
@@ -593,10 +610,10 @@ index 0000000..38dd015
 +}
 diff --git a/libavcodec/motion_ref.h b/libavcodec/motion_ref.h
 new file mode 100644
-index 0000000..8985209
+index 0000000..a941028
 --- /dev/null
 +++ b/libavcodec/motion_ref.h
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,209 @@
 +/*
 + * Motion vectors labelled with the reference picture's timestamp
 + *
@@ -650,6 +667,19 @@ index 0000000..8985209
 +#define FF_MOTION_REF_VERSION 1
 +#define FF_MOTION_REF_HEADER  28
 +#define FF_MOTION_REF_RECORD  40
++
++/**
++ * What this export writes, raised when that changes without the payload's
++ * layout changing. The H.264 decoder carries it as the named constant
++ * FF_MOTION_REF_MARKER in the option unit FF_MOTION_REF_UNIT, so a caller
++ * can ask whether a libavcodec has the export, and which, with
++ * av_opt_find() and without decoding or linking against a new symbol.
++ *
++ * 2: H.264 partitions below 8x8 are exported. 1 had no marker.
++ */
++#define FF_MOTION_REF_REVISION 2
++#define FF_MOTION_REF_MARKER   "motion_ref_revision"
++#define FF_MOTION_REF_UNIT     "motion_ref"
 +
 +#define FF_MOTION_REF_DECODED     0x01 ///< the macroblock's decode succeeded
 +#define FF_MOTION_REF_INTRA       0x02
