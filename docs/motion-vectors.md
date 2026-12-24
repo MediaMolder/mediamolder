@@ -529,6 +529,44 @@ What was measured:
   export on it makes one small allocation and one side-data buffer per
   output frame; the per-picture table comes from a pool.
 
+### HEVC
+
+`BenchmarkMotionVectorExportHEVC` decodes the same scene as 1920×1080 HEVC:
+
+```sh
+go test -run '^$' -bench MotionVectorExportHEVC -benchtime 20x ./av
+```
+
+| Decode | 1 thread | 4 threads |
+|---|---|---|
+| FFmpeg without the patch | 3.555 ms | 1.749 ms |
+| With the patch, export off | 3.540 ms | 1.742 ms |
+| With the patch, export on | 3.572 ms (+0.9%) | 1.771 ms (+1.7%) |
+| With the patch, export on, `MotionVectors` on every frame | 3.765 ms (+6.4%) | 1.789 ms (+2.7%) |
+
+Each figure is the median of 12 runs of 20 decodes, with the unpatched and
+the patched runs taken in turn; the percentages are against the patched
+decode with the export off.
+
+- **These figures are rougher than the H.264 ones.** The machine was less
+  steady: one-thread runs lay from 6% below to 9% above their row's median,
+  and four-thread runs within 4%, but for one unpatched run 11% above. A
+  difference under about 3% on one thread is not resolved, which includes
+  the 0.9% for turning the export on. The fastest run of each row puts
+  that at 2.4% on one thread and 1.0% on four.
+- **A decode that does not ask for vectors pays nothing measurable**: the
+  patched decode with the export off is 0.4% faster than the unpatched one
+  on both rows, inside the spread. FFmpeg has no HEVC export of its own to
+  compare with.
+- **Reading the records** costs about 0.2 ms a frame on one thread.
+  `MotionVectors` makes 3 Go allocations and 0.74 MB a frame here, for
+  5,379 records.
+- **Stream:** 48 frames written by libx265 4.2 (`veryfast`, two B-frames
+  between anchors, one intra frame), of the scene above. HEVC codes it in
+  fewer, larger blocks than H.264 does, which is why there are fewer
+  records.
+- **Software:** FFmpeg 8.1.2 as above with `--enable-libx265`.
+
 Other machines, streams and FFmpeg builds will give other figures. The
 x86-64 cost has not been measured.
 
