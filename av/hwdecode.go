@@ -70,6 +70,12 @@ package av
 // static enum AVPixelFormat hw_dec_frame_format(const AVFrame *f) {
 //     return (enum AVPixelFormat)f->format;
 // }
+//
+// static void hw_dec_warn_no_motion_vectors(AVCodecContext *ctx) {
+//     av_log(ctx, AV_LOG_WARNING,
+//            "motion vectors were requested on a hardware decode: "
+//            "frames decoded on the device carry none\n");
+// }
 import "C"
 
 import (
@@ -99,6 +105,11 @@ type HWDecoderOptions struct {
 	// ThreadType selects the threading model: "frame", "slice", "frame+slice",
 	// or "" (let FFmpeg choose based on codec capabilities).
 	ThreadType string
+
+	// MotionVectors is DecoderOptions.MotionVectors. A frame decoded on the
+	// device carries no vectors; a picture the decoder falls back to
+	// software for does.
+	MotionVectors bool
 }
 
 // OpenHWDecoder creates a hardware-accelerated decoder for the given stream.
@@ -143,10 +154,16 @@ func OpenHWDecoder(input *InputFormatContext, streamIndex int, device *HWDeviceC
 	if opts.ThreadType != "" {
 		ctx.thread_type = C.int(parseThreadType(opts.ThreadType))
 	}
+	if opts.MotionVectors {
+		ctx.export_side_data |= C.AV_CODEC_EXPORT_DATA_MVS
+	}
 
 	if ret := C.avcodec_open2(ctx, codec, nil); ret < 0 {
 		C.avcodec_free_context(&ctx)
 		return nil, fmt.Errorf("avcodec_open2 (hw): %w", newErr(ret))
+	}
+	if opts.MotionVectors && hwSupported {
+		C.hw_dec_warn_no_motion_vectors(ctx)
 	}
 
 	leakTrack(unsafe.Pointer(ctx), "AVCodecContext(hw_decoder)")

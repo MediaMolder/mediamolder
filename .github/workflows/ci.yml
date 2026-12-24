@@ -10,6 +10,10 @@ permissions:
 
 env:
   FFMPEG_VERSION: "8.1"
+  # The FFmpeg built below carries av/patches/ffmpeg-<version>-motion-ref.patch.
+  # With this set, a test that needs the patch fails on a libavcodec without
+  # it instead of skipping, so a missed patch step or a stale cache is caught.
+  MEDIAMOLDER_REQUIRE_MOTION_REF: "1"
 
 jobs:
   build-and-test:
@@ -57,7 +61,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-${{ runner.os }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-${{ runner.os }}-${{ hashFiles('av/patches/*.patch') }}
 
       - name: Build FFmpeg from source (Linux)
         if: runner.os == 'Linux' && steps.cache-ffmpeg.outputs.cache-hit != 'true'
@@ -72,6 +76,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
+          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -107,7 +112,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /usr/local/ffmpeg
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libvpx-macos
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libvpx-macos-${{ hashFiles('av/patches/*.patch') }}
 
       - name: Build FFmpeg from source (macOS)
         if: runner.os == 'macOS' && steps.cache-ffmpeg-macos.outputs.cache-hit != 'true'
@@ -124,6 +129,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
+          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
           ./configure \
             --prefix=/usr/local/ffmpeg \
             --enable-shared \
@@ -222,7 +228,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-asan
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-lame-ffonly-asan-${{ hashFiles('av/patches/*.patch') }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg-asan.outputs.cache-hit != 'true'
@@ -237,6 +243,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
+          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -333,7 +340,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-lint
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-lint-${{ hashFiles('av/patches/*.patch') }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg-lint.outputs.cache-hit != 'true'
@@ -348,6 +355,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
+          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \
@@ -419,7 +427,7 @@ jobs:
             /usr/local/include/libav*
             /usr/local/include/libsw*
             /usr/local/include/libpostproc*
-          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-gui
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-libass-ffonly-gui-${{ hashFiles('av/patches/*.patch') }}
 
       - name: Build FFmpeg from source
         if: steps.cache-ffmpeg-gui.outputs.cache-hit != 'true'
@@ -434,6 +442,7 @@ jobs:
             mv "FFmpeg-n${FFMPEG_VERSION}" "ffmpeg-${FFMPEG_VERSION}"
           fi
           cd ffmpeg-${FFMPEG_VERSION}
+          patch -p1 < "$GITHUB_WORKSPACE/av/patches/ffmpeg-${FFMPEG_VERSION}-motion-ref.patch"
           ./configure \
             --prefix=/usr/local \
             --enable-shared \

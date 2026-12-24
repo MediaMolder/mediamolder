@@ -108,6 +108,11 @@ export interface Input {
    *  yuv420p, …) trigger automatic hw→sw transfer; hardware formats
    *  (cuda, vaapi, …) keep frames on the GPU. (Wave 10 #59) */
   hwaccel_output_format?: string;
+  /** Attach the decoder's motion vectors to each video frame of this
+   *  input, each labelled with the frame it points at, for a go_processor
+   *  to read. Needs a libavcodec built with the motion-reference patch;
+   *  frames decoded on a hardware device carry none. */
+  motion_vectors?: boolean;
   streams: StreamSelect[];
   options?: Record<string, unknown>;
 }

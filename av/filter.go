@@ -13,6 +13,7 @@ package av
 // #include "libavutil/opt.h"
 // #include "libavutil/rational.h"
 // #include "libavcodec/avcodec.h"
+// #include <string.h>
 // #include "mm_thread_count.h"
 //
 // // Helper: build the buffersrc args string for a video stream.
@@ -136,6 +137,31 @@ package av
 //     if (ret < 0) return ret;
 //     ret = l.nb_channels > 0 ? av_channel_layout_describe(&l, buf, n) : AVERROR(EINVAL);
 //     av_channel_layout_uninit(&l);
+//     return ret;
+// }
+//
+// // Push a frame into a buffer source, keeping the caller's reference.
+// //
+// // A frame decoded with DecoderOptions.MotionVectors carries the reference
+// // payload in AV_FRAME_DATA_MOTION_VECTORS (see motion_vectors.go). A filter
+// // reads that slot as an array of AVMotionVector, so the payload is taken
+// // off a clone and the clone is pushed. The caller's frame keeps it. Stock
+// // AVMotionVector bytes, and frames with no such side data, go in as they
+// // are.
+// static int mm_buffersrc_push(AVFilterContext *src, AVFrame *frame, int flags) {
+//     // No frame is the end of the stream.
+//     const AVFrameSideData *sd = !frame ? NULL :
+//         av_frame_get_side_data(frame, AV_FRAME_DATA_MOTION_VECTORS);
+//     AVFrame *clone;
+//     int ret;
+//     if (!sd || sd->size < 4 || memcmp(sd->data, "MVR1", 4))
+//         return av_buffersrc_add_frame_flags(src, frame, flags);
+//     clone = av_frame_clone(frame);
+//     if (!clone)
+//         return AVERROR(ENOMEM);
+//     av_frame_remove_side_data(clone, AV_FRAME_DATA_MOTION_VECTORS);
+//     ret = av_buffersrc_add_frame_flags(src, clone, flags);
+//     av_frame_free(&clone);
 //     return ret;
 // }
 import "C"
@@ -350,7 +376,7 @@ func (fg *FilterGraph) PushFrameAt(idx int, f *Frame) error {
 	if idx < 0 || idx >= len(fg.bufSrcs) {
 		return fmt.Errorf("filter input index %d out of range [0, %d)", idx, len(fg.bufSrcs))
 	}
-	ret := C.av_buffersrc_add_frame_flags(fg.bufSrcs[idx], f.raw(),
+	ret := C.mm_buffersrc_push(fg.bufSrcs[idx], f.raw(),
 		C.AV_BUFFERSRC_FLAG_KEEP_REF|fg.pushFlag())
 	return newErr(ret)
 }

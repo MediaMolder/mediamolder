@@ -1,0 +1,254 @@
+# Motion vectors and camera motion
+
+A video decoder already knows how every block of a predicted frame moved:
+the encoder searched for it and wrote the answer into the stream. MediaMolder
+can hand those vectors to your code, each labelled with the frame it points
+at, and fit the camera's pan, zoom and roll from them. Nothing is searched
+again, so the cost is a table copy per frame.
+
+Two calls:
+
+- `(*av.Frame).MotionVectors` returns one record per block of a decoded
+  frame.
+- `motion.Camera` takes the records of the frames you kept and returns the
+  camera move across each span of frames those records cover.
+
+This page covers both, and the FFmpeg patch the first one needs.
+
+## It needs a patched FFmpeg
+
+FFmpeg's own motion-vector export says only whether a vector points to the
+past or the future (`AVMotionVector.source` is `-1` or `+1`). It cannot say
+which frame. With several reference frames, or B-frames, that is not enough
+to use the vector.
+
+MediaMolder ships a patch to libavcodec that records the reference frame
+while each block is decoded:
+[`av/patches/ffmpeg-8.1-motion-ref.patch`](../av/patches/ffmpeg-8.1-motion-ref.patch),
+against the FFmpeg 8.1 release.
+
+```sh
+tar xf ffmpeg-8.1.tar.xz
+cd ffmpeg-8.1
+patch -p1 < /path/to/mediamolder/av/patches/ffmpeg-8.1-motion-ref.patch
+./configure ...   # your usual options
+make && make install
+```
+
+Then build MediaMolder against that FFmpeg as usual (see
+[Build & Packaging](build-and-packaging.md)).
+
+| The FFmpeg MediaMolder is linked with | `MotionVectors` on a predicted frame |
+|---|---|
+| 8.1 with the patch | the records |
+| any FFmpeg without it (Homebrew, a distro package) | `av.ErrMotionRefUnavailable` |
+
+MediaMolder does not apply the patch for you: `make build`, `make
+build-static` and `go test` link whatever FFmpeg they find. CI applies it to
+the FFmpeg it builds. The patch is tied to the FFmpeg version in its name; a
+newer FFmpeg needs a rebased patch.
+
+The patched library attaches these records **in place of** FFmpeg's
+`AVMotionVector` array, for every codec. A filter that reads motion vectors
+(`codecview`, for one) therefore draws none while the export is on, and
+MediaMolder removes the records from a frame before it enters a filter
+graph. Your code still sees them on the frame it holds.
+
+## Turning the export on
+
+It is off by default, and a decode that leaves it off does no extra work.
+
+In Go:
+
+```go
+dec, err := av.OpenDecoderWithOptions(input, streamIndex, av.DecoderOptions{
+    ThreadCount:   av.ThreadsAuto,
+    MotionVectors: true,
+})
+```
+
+In a graph, per input:
+
+```json
+"inputs": [
+  { "id": "in0", "url": "match.mp4", "motion_vectors": true,
+    "streams": [{ "input_index": 0, "type": "video", "track": 0 }] }
+]
+```
+
+A `go_processor` fed straight from that input then calls
+`frame.MotionVectors()`. A processor placed after a filter does not see the
+records: filters produce new frames.
+
+## The records
+
+```go
+mv, err := frame.MotionVectors()
+for _, v := range mv.Vectors {
+    // v.X, v.Y, v.W, v.H   the block, in the coded picture
+    // v.DX, v.DY, v.Scale  where it came from: centre + (DX, DY) / Scale
+    // v.RefPTS             the PTS of the frame it came from
+    // v.Kind               coded, skipped, direct, or intra
+    // v.RefField           whole frame, top field, or bottom field
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `X`, `Y`, `W`, `H` | The block. `X`, `Y` is its top-left corner. Blocks are 16×16, 16×8, 8×16 or 8×8. |
+| `DX`, `DY`, `Scale` | The displacement from this block's centre to the matching block's centre in the reference, in units of 1/`Scale` pixel. `Scale` is 4 for H.264. |
+| `RefPTS` | The presentation timestamp of the reference frame, in the same time base as `frame.PTS()`. |
+| `Kind` | `BlockCoded`: the stream carried this vector. `BlockSkipped`, `BlockDirect`: the decoder inferred it. `BlockIntra`: the block was not predicted, and has no vector. |
+| `RefField` | `FieldFrame` for progressive prediction. `FieldTop` / `FieldBottom` for interlaced prediction. |
+| `RefOffset`, `RefKnown` | Filled in by `motion.Camera`, below. |
+
+A block predicted from two frames gives two records, one per reference.
+
+`MotionVectors` returns a zero `Motion` and no error when there is nothing
+to report: an intra-coded picture, a decode with the export off, a codec
+without the export, and a frame decoded on a hardware device.
+
+### Which blocks are missing on purpose
+
+- **Blocks the decoder did not really decode.** A lost slice, and any block
+  error concealment filled in, export nothing. Concealment invents vectors;
+  they are not the encoder's.
+- **The unused half of a split B-block.** When the two halves of a block
+  are predicted from different frames, each half gets one record. (FFmpeg's
+  export also emits a zero vector for the frame each half does *not* use.)
+- **Partitions smaller than 8×8.** An H.264 8×8 block split further is one
+  8×8 record carrying the vector of its top-left 4×4.
+
+### Coordinates
+
+Block positions are in the **coded** picture, which is the macroblock grid:
+`mv.CodedWidth` × `mv.CodedHeight`. That is often larger than the frame you
+get. A 1080-line H.264 stream is coded as 1088 lines, with `CropBottom` 8,
+while `frame.Height()` is 1080. To draw on the visible frame, subtract
+`CropLeft` and `CropTop` from `X` and `Y`.
+
+The sign of a vector is FFmpeg's: it points from the block to where the
+block **came from**. If the camera pans right, the background moves left, so
+the block that is here now was further right in the previous frame, and `DX`
+is positive.
+
+## Camera motion
+
+`MotionVectors` labels a vector with a timestamp because that is all the
+decoder knows. Which frame that is depends on what you kept. `motion.Camera`
+does the matching:
+
+```go
+frames := make([]motion.Frame, 0, n)
+// for each decoded frame, in presentation order:
+mv, err := frame.MotionVectors()
+frames = append(frames, motion.FrameOf(frame.PTS(), mv))
+
+estimates := motion.Camera(frames, motion.DefaultOptions())
+```
+
+`Camera` first writes `RefOffset` and `RefKnown` on every record:
+`RefOffset` is how many slice elements away the reference is. `-1` is the
+previous frame, `-3` is three frames back, `+2` is two frames ahead.
+`RefKnown` is false when the reference is not in the slice (you dropped it)
+or its timestamp is not unique.
+
+Then, for each frame, it fits one **similarity** (pan, zoom, roll) per
+reference:
+
+```go
+for _, g := range estimates[i].Groups {
+    // g.RefOffset           which frame this fit is against
+    // g.PanX, g.PanY        pixels; positive PanX is a pan to the right
+    // g.Zoom                above 1 is a zoom in
+    // g.Rotation            radians; positive is clockwise
+    // g.OK, g.Reason        whether the fit passed, and why not
+    // g.Inliers, g.Coverage, g.Residual   how good it was
+}
+```
+
+A fit maps a point `p` of the reference frame to where it is in this frame:
+
+```
+p' = c + Zoom · R(Rotation) · (p − c) − (PanX, PanY)
+```
+
+`c` is the centre of the visible picture.
+
+Three things `Camera` deliberately does not do:
+
+- **It does not turn a span into steps.** A fit against the frame three
+  back is the move across those three frames. It is not divided by three.
+- **It does not invert a forward reference.** A B-frame's fit against a
+  later frame (`RefOffset` positive) is returned as it is.
+- **It does not chain fits into a path.** Each `GroupFit` is one edge
+  between two frames. Composing them is yours to do, and you choose which
+  edges to trust.
+
+Field-predicted blocks are returned by `MotionVectors` and ignored by
+`Camera`: their vertical units are field lines, not frame lines.
+
+### When there is no estimate
+
+`Estimate.OK` is true when at least one group passed. Otherwise `Reason`
+says why:
+
+| `Reason` | Meaning |
+|---|---|
+| `no vectors` | The frame has no records (an intra frame, for example). |
+| `no picture` | `Width` or `Height` is not positive. |
+| `no frame vectors` | Every predicted block is field-predicted. |
+| `no reference` | No record's reference is in the slice. |
+| `no reference in range` | The references are further away than `MaxOffset`. |
+| `rejected` | Fits were attempted and none passed; each group has its own reason. |
+
+A rejected group is still returned, with its numbers, so you can see how
+close it was. Group reasons: `too few blocks`, `degenerate`, `refit failed`
+(no fit could be made), then `inliers`, `coverage`, `zoom`, `rotation` (the
+gate that failed).
+
+A frame in which most blocks belong to a moving subject, not the
+background, is rejected. `Camera` does not know what the blocks show.
+
+### The gates
+
+`motion.DefaultOptions()` returns these. They are starting values and have
+not been tuned on real footage; pass your own.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `MinInliers` | 24 | Blocks that agree with the fit. |
+| `MinCoverage` | 0.15 | Area of those blocks, as a share of the picture. |
+| `MaxResidual` | 1.5 | Pixels. How far a block may be from the fit and still agree. |
+| `MinZoom`, `MaxZoom` | 0.90, 1.10 | Allowed zoom across the span. |
+| `MaxRotation` | 2° (in radians) | Allowed roll across the span. |
+| `MaxOffset` | 4 | Furthest reference, in frames, that is fitted. |
+| `InferredWeight` | 0.25 | Weight of a skipped or direct block relative to a coded one. |
+
+With `MaxOffset` 4, a stream with four or more B-frames between anchors
+gets no fit on its P-frames; raise it for such streams.
+
+The fit is a two-point RANSAC search followed by a weighted least-squares
+refit. It is deterministic: the same records give the same result.
+
+## Codecs
+
+| Codec | Records |
+|---|---|
+| H.264 | Yes, including multiple reference frames, reference B-frames and long-term references. |
+| MPEG-2, MPEG-4 part 2, H.263 | Yes. |
+| HEVC, AV1, VP9 and the rest | No. `MotionVectors` returns a zero `Motion`. |
+| Any codec, decoded on a hardware device | No. Use a software decode. |
+
+The records of a frame are the same at any decoder thread count.
+
+## Limits
+
+- Sub-8×8 H.264 partitions are merged into their 8×8 block.
+- Interlaced streams: field-predicted blocks are reported but not used for
+  the camera fit.
+- An H.263 B-picture's direct-mode block is reported with a zero vector.
+  The decoder does not keep that block's vector. MPEG-4 direct blocks carry
+  their real vector.
+- The camera gates are untuned defaults.
+- Not measured yet: the decode-time cost of the export.

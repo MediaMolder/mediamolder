@@ -915,9 +915,10 @@ func (r *graphRunner) openSource(cfg Input, srcNode *graph.Node, decOpts av.Deco
 				// zero-copy GPU encoder pipeline.
 				autoTransfer := !isHwSurfaceFmtName(cfg.HWAccelOutputFormat)
 				hwDec, err := av.OpenHWDecoder(input, si.Index, resolvedHWDev, av.HWDecoderOptions{
-					AutoTransfer: autoTransfer,
-					ThreadCount:  decOpts.ThreadCount,
-					ThreadType:   decOpts.ThreadType,
+					AutoTransfer:  autoTransfer,
+					ThreadCount:   decOpts.ThreadCount,
+					ThreadType:    decOpts.ThreadType,
+					MotionVectors: decOpts.MotionVectors,
 				})
 				if err != nil {
 					for _, d := range decoders {
