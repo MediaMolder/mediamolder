@@ -517,3 +517,117 @@ func TestCentre(t *testing.T) {
 		t.Errorf("Centre = %d, %d, want 40, 52", x, y)
 	}
 }
+
+// Blocks in one band of the picture pass the count and the area, and say
+// little about zoom and roll. The grid shows where they are.
+func TestCameraSpreadGate(t *testing.T) {
+	band := func() []Frame {
+		fs := seq(2)
+		// The top fifth of a 320x240 picture: three rows of 16.
+		warp{panX: 4, zoom: 1}.grid(&fs[1], 20, 3, 4, fs[0].PTS)
+		return fs
+	}
+
+	g := oneGroup(t, Camera(band(), DefaultOptions())[1])
+	if !g.OK || g.Cells != 4 || g.Columns != 4 {
+		t.Errorf("the tests off: OK %t, %d cells, %d columns; want OK, 4, 4", g.OK, g.Cells, g.Columns)
+	}
+
+	opt := DefaultOptions()
+	opt.GridCols, opt.GridRows, opt.MinCells = 4, 3, 5
+	e := Camera(band(), opt)[1]
+	r := oneGroup(t, e)
+	if e.OK || e.Reason != ReasonRejected || r.OK || r.Reason != ReasonSpread {
+		t.Errorf("MinCells 5: frame %+v, want a group rejected for %q", e, ReasonSpread)
+	}
+	// A rejected fit keeps its numbers.
+	if r.Cells != 4 || r.Columns != 4 || r.Inliers != g.Inliers || r.PanX != g.PanX {
+		t.Errorf("MinCells 5: group %+v, want the numbers of %+v", r, g)
+	}
+
+	opt.MinCells = 4
+	if g := oneGroup(t, Camera(band(), opt)[1]); !g.OK {
+		t.Errorf("MinCells 4: group %+v, want OK", g)
+	}
+
+	// The spread is tested before the zoom it leaves poorly determined.
+	opt.MinCells, opt.MinZoom = 5, 2
+	if g := oneGroup(t, Camera(band(), opt)[1]); g.Reason != ReasonSpread {
+		t.Errorf("zoom out of range too: reason %q, want %q", g.Reason, ReasonSpread)
+	}
+}
+
+func TestCameraCountsOccupiedCells(t *testing.T) {
+	pan := warp{panX: 4, zoom: 1}
+	for _, tc := range []struct {
+		name           string
+		cols, rows     int // 16x16 blocks from the top-left corner
+		gridC, gridR   int
+		cells, columns int
+	}{
+		{"the whole picture", 20, 15, 4, 3, 12, 4},
+		{"the left half", 10, 15, 4, 3, 6, 2},
+		{"the top third", 20, 5, 4, 3, 4, 4},
+		{"the top-left block of cells", 10, 10, 4, 3, 4, 2},
+		{"a finer grid", 20, 15, 10, 5, 50, 10},
+		{"one cell", 20, 15, 1, 1, 1, 1},
+		{"no grid", 20, 15, 0, 3, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := seq(2)
+			pan.grid(&fs[1], tc.cols, tc.rows, 4, fs[0].PTS)
+			opt := DefaultOptions()
+			opt.MinCoverage = 0
+			opt.GridCols, opt.GridRows = tc.gridC, tc.gridR
+			g := oneGroup(t, Camera(fs, opt)[1])
+			if !g.OK || g.Cells != tc.cells || g.Columns != tc.columns {
+				t.Errorf("OK %t, %d cells, %d columns; want OK, %d, %d", g.OK, g.Cells, g.Columns, tc.cells, tc.columns)
+			}
+		})
+	}
+
+	t.Run("columns", func(t *testing.T) {
+		fs := seq(2)
+		pan.grid(&fs[1], 10, 15, 4, fs[0].PTS)
+		opt := DefaultOptions()
+		opt.MinColumns = 3
+		if g := oneGroup(t, Camera(fs, opt)[1]); g.OK || g.Reason != ReasonSpread || g.Columns != 2 {
+			t.Errorf("MinColumns 3 on the left half: %+v, want %q with 2 columns", g, ReasonSpread)
+		}
+		opt.MinColumns = 2
+		if g := oneGroup(t, Camera(clone(fs), opt)[1]); !g.OK {
+			t.Errorf("MinColumns 2 on the left half: %+v, want OK", g)
+		}
+	})
+
+	// The grid lies over the visible picture, not the coded one.
+	t.Run("crops", func(t *testing.T) {
+		fs := seq(2)
+		fs[1].CropLeft, fs[1].CropTop = 160, 80 // the visible picture is 160x160
+		pan.grid(&fs[1], 20, 15, 4, fs[0].PTS)
+		opt := DefaultOptions()
+		opt.GridCols, opt.GridRows = 2, 2
+		if g := oneGroup(t, Camera(fs, opt)[1]); !g.OK || g.Cells != 4 || g.Columns != 2 {
+			t.Errorf("blocks everywhere: %+v, want 4 cells in 2 columns", g)
+		}
+		// Blocks only in the left 160 coded pixels are all in the cropped
+		// margin: they take the nearest column.
+		fs = seq(2)
+		fs[1].CropLeft, fs[1].CropTop = 160, 80
+		pan.grid(&fs[1], 10, 15, 4, fs[0].PTS)
+		if g := oneGroup(t, Camera(fs, opt)[1]); !g.OK || g.Cells != 2 || g.Columns != 1 {
+			t.Errorf("blocks in the margin: %+v, want 2 cells in 1 column", g)
+		}
+	})
+
+	// With no grid nothing is occupied, so a minimum rejects every fit.
+	t.Run("a minimum and no grid", func(t *testing.T) {
+		fs := seq(2)
+		pan.grid(&fs[1], 20, 15, 4, fs[0].PTS)
+		opt := DefaultOptions()
+		opt.GridCols, opt.MinCells = 0, 1
+		if g := oneGroup(t, Camera(fs, opt)[1]); g.OK || g.Reason != ReasonSpread {
+			t.Errorf("%+v, want %q", g, ReasonSpread)
+		}
+	})
+}
