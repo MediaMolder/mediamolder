@@ -56,8 +56,8 @@ The build-tag pair `av/cgo_flags.go` (default) and `av/cgo_flags_static.go`
 `av/patches/ffmpeg-8.1-motion-ref.patch` is a patch to libavcodec.
 `(*av.Frame).MotionVectors` needs it; nothing else does. It is built and
 tested on FFmpeg **8.1** and **8.1.2**, and on no other release: do not
-apply it to one, because it changes the H.264 and MPEG decoders for every
-decode. Neither link mode applies it for you. Apply it to the FFmpeg source
+apply it to one, because it changes the H.264, HEVC and MPEG decoders for
+every decode. Neither link mode applies it for you. Apply it to the FFmpeg source
 tree before you configure and build that tree:
 
 ```sh

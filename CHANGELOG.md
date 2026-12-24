@@ -7,6 +7,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Motion vectors from HEVC.** `(*av.Frame).MotionVectors` returned
+  nothing for an HEVC frame: FFmpeg's HEVC decoder has no motion-vector
+  export of its own. The patch now records each prediction unit while it
+  is decoded, and an HEVC frame returns one record per unit with the
+  unit's own rectangle (8×4 and 4×8 up to 64×64, at any multiple of 4),
+  its vector in quarter pixels, and the timestamp of the picture it points
+  at. `Kind` tells a coded vector (`BlockCoded`) from a merged one
+  (`BlockDirect`) and a skipped one (`BlockSkipped`), and an intra coding
+  unit inside a predicted picture is one `BlockIntra` record. The records
+  are the same at any thread count, with frame threads or row threads. A
+  lost slice, and a coding tree block whose decode fails, export nothing;
+  damage the decoder does not notice is exported as decoded.
+  `av/patches/ffmpeg-8.1-motion-ref.patch` changed: **rebuild FFmpeg with
+  it**. `av.MotionRefRevision()` is now 3, and
+  `av.MotionVectorsSupported()` is false for a library built from an
+  earlier copy, which still returns H.264 and MPEG records and none for
+  HEVC. `BenchmarkMotionVectorExportHEVC` measures the cost. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **`av.MotionVectorsSupported`: whether the linked FFmpeg has the
   patch.** A build against an unpatched FFmpeg links and runs, and the
   absence showed only as `av.ErrMotionRefUnavailable` on the first

@@ -19,8 +19,8 @@ type BlockKind int
 
 const (
 	BlockCoded   BlockKind = iota // the stream carried this vector
-	BlockSkipped                  // no coded vector, and not direct
-	BlockDirect                   // direct prediction
+	BlockSkipped                  // no coded vector, and not direct; an HEVC skipped unit
+	BlockDirect                   // direct prediction; an HEVC merged unit that is not skipped
 	BlockIntra                    // intra block inside a predicted frame; no vector
 )
 
@@ -52,12 +52,15 @@ type MotionVector struct {
 	// X, Y, W, H is the block in the coded picture. X, Y is the
 	// top-left corner. Centre returns the point FFmpeg stores. A block
 	// is 16x16, 16x8, 8x16 or 8x8, and in H.264 also 8x4, 4x8 or 4x4:
-	// the parts of an 8x8 block the stream split further.
+	// the parts of an 8x8 block the stream split further. In HEVC it
+	// is a prediction unit, 8x4 or 4x8 up to 64x64 at a multiple of 4,
+	// or an intra coding unit of 8x8 to 64x64.
 	X, Y, W, H int
 
 	// DX, DY is the displacement from this block's centre to the
 	// matching block's centre in the reference, in 1/Scale pixels.
-	// Scale is FFmpeg's motion_scale (4 for H.264 quarter-pixels).
+	// Scale is FFmpeg's motion_scale (4 for H.264 and HEVC
+	// quarter-pixels).
 	// The matching centre is Centre() plus (DX, DY) / Scale.
 	DX, DY int
 	Scale  int
@@ -93,8 +96,8 @@ func (v MotionVector) Centre() (x, y int) {
 
 // Motion is what one decoded frame exports.
 //
-// CodedWidth and CodedHeight are the macroblock grid, not the visible
-// frame. The four crops are what the decoder removes from that grid to get
+// CodedWidth and CodedHeight are the macroblock grid, or in HEVC the grid
+// of the smallest coding unit, not the visible frame. The four crops are what the decoder removes from that grid to get
 // the visible picture. All are zero when there are no records.
 type Motion struct {
 	Vectors                                  []MotionVector
