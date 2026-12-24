@@ -4,7 +4,9 @@ A video decoder already knows how every block of a predicted frame moved:
 the encoder searched for it and wrote the answer into the stream. MediaMolder
 can hand those vectors to your code, each labelled with the frame it points
 at, and fit the camera's pan, zoom and roll from them. Nothing is searched
-again, so the cost is a table copy per frame.
+again. On the stream measured [below](#what-the-export-costs), a 1080p
+decode on one thread took 6% longer with the export on, and 13% longer
+with the records read as well.
 
 Two calls:
 
@@ -320,6 +322,60 @@ gets no fit on its P-frames; raise it for such streams.
 The fit is a two-point RANSAC search followed by a weighted least-squares
 refit. It is deterministic: the same records give the same result.
 
+## What the export costs
+
+Measured with `BenchmarkMotionVectorExport` in `av`, which decodes one
+stream three ways and reports each per decoded frame:
+
+```sh
+go test -run '^$' -bench MotionVectorExport -benchtime 20x -count 10 ./av
+```
+
+| Decode | 1 thread | 4 threads |
+|---|---|---|
+| FFmpeg without the patch, export off | 3.447 ms | 1.814 ms |
+| With the patch, export off | 3.440 ms | 1.816 ms |
+| With the patch, export on | 3.645 ms (+6.0%) | 1.877 ms (+3.4%) |
+| With the patch, export on, `MotionVectors` on every frame | 3.873 ms (+12.6%) | 1.935 ms (+6.6%) |
+
+Each figure is the median of 10 runs of 20 decodes; the percentages are
+against the patched decode with the export off. No run was more than 2.5%
+above its row's median, or more than 0.8% below it.
+
+- **A decode that does not ask for vectors pays nothing measurable.** The
+  patched and unpatched decodes with the export off differ by 0.2% on one
+  thread and 0.1% on four, in opposite directions, which is inside the
+  spread between runs.
+- **Turning the export on** costs 0.21 ms a frame on one thread: the
+  capture while each macroblock is decoded, and writing the records when
+  the frame is output.
+- **Reading the records** costs another 0.23 ms a frame. `MotionVectors`
+  makes 3 Go allocations and 1.69 MB a frame here: the 12,395 records at
+  96 bytes each, and a copy of the payload they are parsed from.
+- **FFmpeg's own export**, for comparison, costs the unpatched decode
+  0.04 ms a frame on one thread (3.485 ms against 3.447 ms).
+
+What was measured:
+
+- **Stream:** 48 frames of 1920×1080 H.264 written by libx264 (`veryfast`,
+  `qp=20`, two B-frames between anchors, one IDR). The picture is a
+  generated texture that pans 3 pixels a frame, with a 12-pixel square
+  every 96 pixels moving the other way. It gives 12,395 records a frame on
+  average, counting the IDR's none. A real stream has fewer records where
+  macroblocks are skipped or intra, and the costs above follow the record
+  count.
+- **Machine:** Apple M1 Pro, 10 cores, macOS 26.7.3.
+- **Software:** FFmpeg 8.1.2 built from the release archive with Apple
+  clang 21 and `--enable-shared --enable-gpl --enable-libx264`, with and
+  without the patch; Go 1.25.0.
+- **Threads:** `DecoderOptions.ThreadCount` 1 and 4.
+- **Not counted:** the decoder's own allocations, which are in C. With the
+  export on it makes one small allocation and one side-data buffer per
+  output frame; the per-picture table comes from a pool.
+
+Other machines, streams and FFmpeg builds will give other figures. The
+x86-64 cost has not been measured.
+
 ## Codecs
 
 | Codec | Records |
@@ -340,4 +396,5 @@ The records of a frame are the same at any decoder thread count.
   The decoder does not keep that block's vector. MPEG-4 direct blocks carry
   their real vector.
 - The camera gates are untuned defaults.
-- Not measured yet: the decode-time cost of the export.
+- The cost of the export is measured on one machine and one generated
+  stream; see [What the export costs](#what-the-export-costs).

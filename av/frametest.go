@@ -49,7 +49,7 @@ import "testing"
 // NewTestFrame creates a Frame with allocated pixel buffers for testing.
 // pixFmt uses FFmpeg AVPixelFormat values (0 = YUV420P, 2 = RGB24, etc.).
 // The frame data is zeroed. Caller must Close() when done.
-func NewTestFrame(t *testing.T, w, h, pixFmt int) *Frame {
+func NewTestFrame(t testing.TB, w, h, pixFmt int) *Frame {
 	t.Helper()
 	f, err := AllocFrame()
 	if err != nil {
