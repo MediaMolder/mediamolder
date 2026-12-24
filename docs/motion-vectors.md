@@ -36,9 +36,9 @@ while each block is decoded:
 
 The file is named for the release it was written against and serves the
 later point releases in the table. **Do not apply it to a release that is
-not in the table.** It changes the H.264 and MPEG decoders for every decode,
-with the export on or off, and `patch` reporting no rejected hunk does not
-show that the result decodes correctly.
+not in the table.** It changes the H.264, HEVC and MPEG decoders for every
+decode, with the export on or off, and `patch` reporting no rejected hunk
+does not show that the result decodes correctly.
 `scripts/ci/motion-ref-patch.sh <version>` prints the file for a supported
 release and fails for any other.
 
