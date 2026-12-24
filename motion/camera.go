@@ -199,21 +199,11 @@ func estimate(f *Frame, opt Options) Estimate {
 			continue
 		}
 		seen[key] = true
-		dx := float64(v.X) + float64(v.W)/2 - cx
-		dy := float64(v.Y) + float64(v.H)/2 - cy
-		area := float64(v.W * v.H)
-		w := area
+		p := pairOf(v, cx, cy)
 		if v.Kind == BlockSkipped || v.Kind == BlockDirect {
-			w *= max(opt.InferredWeight, 0)
+			p.w *= max(opt.InferredWeight, 0)
 		}
-		groups[v.RefOffset] = append(groups[v.RefOffset], pair{
-			sx:   dx + float64(v.DX)/float64(v.Scale),
-			sy:   dy + float64(v.DY)/float64(v.Scale),
-			dx:   dx,
-			dy:   dy,
-			area: area,
-			w:    w,
-		})
+		groups[v.RefOffset] = append(groups[v.RefOffset], p)
 	}
 	switch {
 	case !anyFrame:
@@ -258,6 +248,22 @@ func visibleCentre(f *Frame) (x, y float64) {
 type pair struct {
 	sx, sy, dx, dy float64
 	area, w        float64
+}
+
+// pairOf is the pair of a record whose Scale is positive, weighted by its
+// area. cx, cy is the visible centre of its frame.
+func pairOf(v MotionVector, cx, cy float64) pair {
+	dx := float64(v.X) + float64(v.W)/2 - cx
+	dy := float64(v.Y) + float64(v.H)/2 - cy
+	area := float64(v.W * v.H)
+	return pair{
+		sx:   dx + float64(v.DX)/float64(v.Scale),
+		sy:   dy + float64(v.DY)/float64(v.Scale),
+		dx:   dx,
+		dy:   dy,
+		area: area,
+		w:    area,
+	}
 }
 
 // sim is dst = s * R(theta) * src + (ox, oy) in centred coordinates. The
