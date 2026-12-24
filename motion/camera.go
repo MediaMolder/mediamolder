@@ -24,10 +24,21 @@ type Options struct {
 	// to a coded block of the same area. It picks the sample and weights
 	// the refit. It is not used in coverage. Below 0 it is 0.
 	InferredWeight float64
+
+	// GridCols and GridRows divide the visible picture into cells. A
+	// block that agrees with the fit occupies the cell that holds its
+	// centre, and GroupFit reports how many cells and columns are
+	// occupied. Blocks in one part of the picture can pass MinInliers and
+	// MinCoverage, and the fit is then untested everywhere else: it is
+	// extrapolated there. Below 1, there is no grid: the counts are 0.
+	GridCols, GridRows int
+	// MinCells and MinColumns reject a fit whose agreeing blocks occupy
+	// fewer cells, or fewer columns, of the grid. 0 turns that test off.
+	MinCells, MinColumns int
 }
 
 // DefaultOptions returns the starting gates. They are not tuned on any
-// corpus.
+// corpus. The grid is 4 by 3 and its two tests are off.
 func DefaultOptions() Options {
 	return Options{
 		MinInliers:     24,
@@ -38,6 +49,8 @@ func DefaultOptions() Options {
 		MaxRotation:    2 * math.Pi / 180,
 		MaxOffset:      4,
 		InferredWeight: 0.25,
+		GridCols:       4,
+		GridRows:       3,
 	}
 }
 
@@ -58,6 +71,7 @@ const (
 	ReasonRefitFailed  = "refit failed"
 	ReasonInliers      = "inliers"
 	ReasonCoverage     = "coverage"
+	ReasonSpread       = "spread" // MinCells or MinColumns
 	ReasonZoom         = "zoom"
 	ReasonRotation     = "rotation"
 )
@@ -71,9 +85,9 @@ const (
 // above 1 is a zoom in. The numbers are that span, not a one-frame step
 // derived from it, and a positive RefOffset is not inverted.
 //
-// A rejected group has OK false and a Reason. Inliers, Coverage and
-// Residual describe the refit that was judged; they are zero, with the fit
-// numbers, when no refit exists.
+// A rejected group has OK false and a Reason. Inliers, Coverage, Residual,
+// Cells and Columns describe the refit that was judged; they are zero, with
+// the fit numbers, when no refit exists.
 type GroupFit struct {
 	RefOffset  int
 	PanX, PanY float64
@@ -82,6 +96,8 @@ type GroupFit struct {
 	Inliers    int
 	Coverage   float64
 	Residual   float64 // median residual of the post-refit inliers, pixels
+	Cells      int     // grid cells the inliers occupy; see Options.GridCols
+	Columns    int     // grid columns the inliers occupy
 	OK         bool
 	Reason     string
 }
@@ -213,9 +229,13 @@ func estimate(f *Frame, opt Options) Estimate {
 	}
 	sort.Ints(offs)
 	est := Estimate{Groups: make([]GroupFit, 0, len(offs))}
-	picture := float64(f.Width) * float64(f.Height)
+	v := view{
+		picture: float64(f.Width) * float64(f.Height),
+		w:       float64(f.Width - f.CropLeft - f.CropRight),
+		h:       float64(f.Height - f.CropTop - f.CropBottom),
+	}
 	for _, off := range offs {
-		g := fitGroup(groups[off], picture, opt)
+		g := fitGroup(groups[off], v, opt)
 		g.RefOffset = off
 		est.OK = est.OK || g.OK
 		est.Groups = append(est.Groups, g)
@@ -264,7 +284,13 @@ type sample struct {
 	order  int
 }
 
-func fitGroup(ps []pair, picture float64, opt Options) GroupFit {
+// view is what the gates need of the frame: the coded picture's area, and
+// the visible picture's size.
+type view struct {
+	picture, w, h float64
+}
+
+func fitGroup(ps []pair, v view, opt Options) GroupFit {
 	if len(ps) < 2 {
 		return GroupFit{Reason: ReasonTooFewBlocks}
 	}
@@ -316,7 +342,7 @@ func fitGroup(ps []pair, picture float64, opt Options) GroupFit {
 		if !ok {
 			continue
 		}
-		return judge(m, ps, picture, opt)
+		return judge(m, ps, v, opt)
 	}
 	return GroupFit{Reason: ReasonRefitFailed}
 }
@@ -388,24 +414,29 @@ func refit(ps []pair) (sim, bool) {
 }
 
 // judge applies the gates to a refit, after residuals are computed again.
-func judge(m sim, ps []pair, picture float64, opt Options) GroupFit {
+func judge(m sim, ps []pair, v view, opt Options) GroupFit {
 	g := GroupFit{PanX: -m.ox, PanY: -m.oy, Zoom: m.s, Rotation: m.theta}
 	res := make([]float64, 0, len(ps))
 	var area float64
+	grid := newGrid(v, opt)
 	for _, p := range ps {
 		if r := m.residual(p); r <= opt.MaxResidual {
 			res = append(res, r)
 			area += p.area
+			grid.add(p)
 		}
 	}
 	g.Inliers = len(res)
-	g.Coverage = area / picture
+	g.Coverage = area / v.picture
 	g.Residual = median(res)
+	g.Cells, g.Columns = grid.count()
 	switch {
 	case g.Inliers < opt.MinInliers:
 		g.Reason = ReasonInliers
 	case g.Coverage < opt.MinCoverage:
 		g.Reason = ReasonCoverage
+	case g.Cells < opt.MinCells || g.Columns < opt.MinColumns:
+		g.Reason = ReasonSpread
 	case g.Zoom < opt.MinZoom || g.Zoom > opt.MaxZoom:
 		g.Reason = ReasonZoom
 	case math.Abs(g.Rotation) > opt.MaxRotation:
@@ -414,6 +445,55 @@ func judge(m sim, ps []pair, picture float64, opt Options) GroupFit {
 		g.OK = true
 	}
 	return g
+}
+
+// grid marks the cells of the visible picture that hold a block's centre.
+// It is empty, and counts nothing, when the options or the picture give no
+// grid.
+type grid struct {
+	cols, rows int
+	w, h       float64
+	cell       []bool
+}
+
+func newGrid(v view, opt Options) grid {
+	if opt.GridCols < 1 || opt.GridRows < 1 || v.w <= 0 || v.h <= 0 {
+		return grid{}
+	}
+	return grid{
+		cols: opt.GridCols, rows: opt.GridRows, w: v.w, h: v.h,
+		cell: make([]bool, opt.GridCols*opt.GridRows),
+	}
+}
+
+// add marks the cell of p's centre. A pair's centre is relative to the
+// centre of the visible picture; one in the cropped margin takes the
+// nearest cell.
+func (g grid) add(p pair) {
+	if g.cell == nil {
+		return
+	}
+	col := int(math.Floor((p.dx/g.w + 0.5) * float64(g.cols)))
+	row := int(math.Floor((p.dy/g.h + 0.5) * float64(g.rows)))
+	col = min(max(col, 0), g.cols-1)
+	row = min(max(row, 0), g.rows-1)
+	g.cell[row*g.cols+col] = true
+}
+
+func (g grid) count() (cells, columns int) {
+	for col := 0; col < g.cols; col++ {
+		any := false
+		for row := 0; row < g.rows; row++ {
+			if g.cell[row*g.cols+col] {
+				cells++
+				any = true
+			}
+		}
+		if any {
+			columns++
+		}
+	}
+	return cells, columns
 }
 
 // median sorts v in place. It is 0 for an empty slice.

@@ -7,6 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Camera fit: where a fit's agreeing blocks are.** Blocks in one part of
+  the picture can pass `MinInliers` and `MinCoverage`. The fit is then
+  untested in the rest of the picture, and a caller could not tell.
+  `motion.Options` gains a grid over the visible picture (`GridCols`,
+  `GridRows`, 4 × 3 by default), and each `motion.GroupFit` reports
+  `Cells` and `Columns`: the grid cells and columns that hold the centre
+  of an agreeing block. `MinCells` and `MinColumns` reject a fit that
+  occupies fewer, with the new reason `spread`, tested after `coverage`
+  and before `zoom`. Both are 0 in `DefaultOptions()`, so its fits are
+  unchanged. `Options` built without `DefaultOptions()` has no grid and
+  reports 0 for both counts. See
+  [docs/motion-vectors.md](docs/motion-vectors.md).
+
 - **Motion vectors: the cost of the export is measured.**
   `BenchmarkMotionVectorExport` in `av` decodes one 1920×1080 H.264 stream
   with the export off, with it on, and with it on and `MotionVectors`
