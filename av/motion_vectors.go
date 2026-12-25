@@ -57,15 +57,16 @@ const (
 )
 
 // motionRefRevision is the revision of the export this package is written
-// for: FF_MOTION_REF_REVISION in the patch. 2 exports H.264 partitions below
-// 8x8; the patch before that had no revision to report.
-const motionRefRevision = 2
+// for: FF_MOTION_REF_REVISION in the patch. 3 exports HEVC prediction units.
+// 2 exports H.264 partitions below 8x8; the patch before that had no
+// revision to report.
+const motionRefRevision = 3
 
 // MotionRefRevision returns the revision of the motion-reference export in
 // the linked libavcodec, or 0 when it has none: a libavcodec built without
 // av/patches/ffmpeg-8.1-motion-ref.patch, one built from a copy of the patch
 // older than revision 2, or one with no H.264 decoder. It asks the library
-// and decodes nothing.
+// and decodes nothing. 2 is a copy of the patch without the HEVC export.
 func MotionRefRevision() int {
 	return int(C.mm_motion_ref_revision())
 }
@@ -77,8 +78,8 @@ func MotionRefRevision() int {
 // predicted frame of the first job that asks for vectors.
 //
 // It is false for a libavcodec built from an earlier copy of the patch,
-// which still returns records, without the H.264 partitions below 8x8:
-// rebuild FFmpeg with the current patch.
+// which still returns records, without HEVC or without the H.264 partitions
+// below 8x8: rebuild FFmpeg with the current patch.
 func MotionVectorsSupported() bool {
 	return MotionRefRevision() >= motionRefRevision
 }

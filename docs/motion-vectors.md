@@ -36,9 +36,9 @@ while each block is decoded:
 
 The file is named for the release it was written against and serves the
 later point releases in the table. **Do not apply it to a release that is
-not in the table.** It changes the H.264 and MPEG decoders for every decode,
-with the export on or off, and `patch` reporting no rejected hunk does not
-show that the result decodes correctly.
+not in the table.** It changes the H.264, HEVC and MPEG decoders for every
+decode, with the export on or off, and `patch` reporting no rejected hunk
+does not show that the result decodes correctly.
 `scripts/ci/motion-ref-patch.sh <version>` prints the file for a supported
 release and fails for any other.
 
@@ -56,7 +56,7 @@ Then build MediaMolder against that FFmpeg as usual (see
 | The FFmpeg MediaMolder is linked with | `av.MotionVectorsSupported()` | `MotionVectors` on a predicted frame |
 |---|---|---|
 | 8.1 or 8.1.2 with the current patch | `true` | the records |
-| 8.1 with an earlier copy of the patch | `false` | the records that copy exported |
+| 8.1 or 8.1.2 with an earlier copy of the patch | `false` | the records that copy exported: none for HEVC |
 | any FFmpeg without it (Homebrew, a distro package) | `false` | `av.ErrMotionRefUnavailable` |
 
 **Check when your program starts.** A build against an unpatched FFmpeg
@@ -86,7 +86,9 @@ When the patch file changes, rebuild FFmpeg with it. A library built from an
 earlier copy still works, but it reports what that copy exported: before
 parts smaller than 8×8 were added, a split 8×8 block came out as one 8×8
 record with the vector of its top-left 4×4, and nothing in the record says
-so. `av.MotionVectorsSupported()` is false for such a library.
+so. A copy from before HEVC was added returns nothing for an HEVC frame, and
+no error. `av.MotionVectorsSupported()` is false for such a library, and
+`av.MotionRefRevision()` says which it is: 3 exports HEVC, 2 does not.
 
 The patched library attaches these records **in place of** FFmpeg's
 `AVMotionVector` array, for every codec. A filter that reads motion vectors
@@ -135,8 +137,8 @@ for _, v := range mv.Vectors {
 
 | Field | Meaning |
 |---|---|
-| `X`, `Y`, `W`, `H` | The block. `X`, `Y` is its top-left corner. Blocks are 16×16, 16×8, 8×16 or 8×8, and in H.264 also 8×4, 4×8 and 4×4. |
-| `DX`, `DY`, `Scale` | The displacement from this block's centre to the matching block's centre in the reference, in units of 1/`Scale` pixel. `Scale` is 4 for H.264. |
+| `X`, `Y`, `W`, `H` | The block. `X`, `Y` is its top-left corner. Blocks are 16×16, 16×8, 8×16 or 8×8, and in H.264 also 8×4, 4×8 and 4×4. An HEVC block is a prediction unit: see [HEVC](#hevc). |
+| `DX`, `DY`, `Scale` | The displacement from this block's centre to the matching block's centre in the reference, in units of 1/`Scale` pixel. `Scale` is 4 for H.264 and HEVC. |
 | `RefPTS` | The presentation timestamp of the reference frame, in the same time base as `frame.PTS()`. |
 | `Kind` | `BlockCoded`: the stream carried this vector. `BlockSkipped`, `BlockDirect`: the decoder inferred it. `BlockIntra`: the block was not predicted, and has no vector. |
 | `RefField` | `FieldFrame` for progressive prediction. `FieldTop` / `FieldBottom` for interlaced prediction. |
@@ -151,12 +153,40 @@ direct 8×8 block of a B-frame in a stream that does not infer direct
 vectors per 8×8, which holds four 4×4 vectors.
 
 **Field-predicted blocks.** The `DY` of a record whose `RefField` is not
-`FieldFrame` is not on one scale. The export keeps the rule of FFmpeg's own
-export: in an interlaced macroblock, the vertical component of a 16×8 and
+`FieldFrame` is not on one scale. For H.264 and MPEG-2 the export keeps the
+rule of FFmpeg's own export: in an interlaced macroblock, the vertical component of a 16×8 and
 of an 8×16 block is doubled, and that of a 16×16 and of an 8×8 block is
 left in field lines. The 8×4, 4×8 and 4×4 parts of an 8×8 block follow the
-8×8 rule: field lines, not doubled. Use `RefField` to set these records
-aside, as `Camera` does.
+8×8 rule: field lines, not doubled. HEVC codes an interlaced source as one
+picture a field, and a vector into such a picture is in that field's lines.
+Use `RefField` to set these records aside, as `Camera` does.
+
+### HEVC
+
+HEVC has no macroblocks. A picture is cut into coding tree blocks of up to
+64×64, each split into coding units of 8×8 to 64×64, and a predicted coding
+unit is one, two or four **prediction units**. A record is one prediction
+unit:
+
+- **Size.** `W` and `H` are each 4, 8, 12, 16, 24, 32, 48 or 64, and never
+  both 4. The smallest units are 8×4 and 4×8. A unit can be a quarter or
+  three quarters of its coding unit, so 16×4, 16×12, 8×32 and 24×32 all
+  occur.
+- **Position.** `X` and `Y` are multiples of 4. There is no 16-pixel grid
+  to index by: use the rectangle.
+- **`Kind`.** `BlockCoded` is a unit whose vector the stream carried as a
+  difference from a predicted vector. `BlockDirect` is a merged unit: it
+  took its vector and its reference from a neighbour, and the stream
+  carried only which one. `BlockSkipped` is the one merged unit of a
+  skipped coding unit, which has no residual either. `Camera` weighs both
+  as inferred vectors (`InferredWeight`).
+- **Intra.** An intra coding unit inside a predicted picture is one
+  `BlockIntra` record of the coding unit's size, 8×8 to 64×64.
+- **Coverage.** In a predicted picture that decoded completely, the
+  records' rectangles cover the coded picture exactly once.
+- **Order.** Coding tree blocks in raster order, and inside one, units in
+  the order the stream codes them. A unit predicted from two pictures gives
+  its two records next to each other.
 
 `MotionVectors` returns a zero `Motion` and no error when there is nothing
 to report: an intra-coded picture, a decode with the export off, a codec
@@ -166,7 +196,15 @@ without the export, and a frame decoded on a hardware device.
 
 - **Blocks the decoder did not really decode.** A lost slice, and any block
   error concealment filled in, export nothing. Concealment invents vectors;
-  they are not the encoder's.
+  they are not the encoder's. The HEVC decoder does not conceal: the coding
+  tree blocks of a lost slice, a coding tree block whose decode failed, and
+  the rest of that slice export nothing. With row threads (`thread_type`
+  `slice` on a stream coded for them), a slice in which any row fails
+  exports nothing at all: the decoder stops the slice's other rows where
+  they are, so which of its blocks were decoded depends on timing. See
+  [Limits](#limits) for the damage it does not notice.
+- **An HEVC unit whose reference picture the decoder does not have.** The
+  decoder predicts nothing for it, and it exports nothing.
 - **The unused half of a split B-block.** When the two halves of a block
   are predicted from different frames, each half gets one record. (FFmpeg's
   export also emits a zero vector for the frame each half does *not* use.)
@@ -178,6 +216,11 @@ Block positions are in the **coded** picture, which is the macroblock grid:
 get. A 1080-line H.264 stream is coded as 1088 lines, with `CropBottom` 8,
 while `frame.Height()` is 1080. To draw on the visible frame, subtract
 `CropLeft` and `CropTop` from `X` and `Y`.
+
+An HEVC picture is coded as a multiple of its smallest coding unit, which
+is 8 pixels for most encoders and can be 16 or more. A 1080-line HEVC
+stream with 8-pixel units has no crop; with 16-pixel units it is coded as
+1088 lines like H.264.
 
 The sign of a vector is FFmpeg's: it points from the block to where the
 block **came from**. If the camera pans right, the background moves left, so
@@ -489,6 +532,44 @@ What was measured:
   export on it makes one small allocation and one side-data buffer per
   output frame; the per-picture table comes from a pool.
 
+### HEVC
+
+`BenchmarkMotionVectorExportHEVC` decodes the same scene as 1920×1080 HEVC:
+
+```sh
+go test -run '^$' -bench MotionVectorExportHEVC -benchtime 20x ./av
+```
+
+| Decode | 1 thread | 4 threads |
+|---|---|---|
+| FFmpeg without the patch | 3.555 ms | 1.749 ms |
+| With the patch, export off | 3.540 ms | 1.742 ms |
+| With the patch, export on | 3.572 ms (+0.9%) | 1.771 ms (+1.7%) |
+| With the patch, export on, `MotionVectors` on every frame | 3.765 ms (+6.4%) | 1.789 ms (+2.7%) |
+
+Each figure is the median of 12 runs of 20 decodes, with the unpatched and
+the patched runs taken in turn; the percentages are against the patched
+decode with the export off.
+
+- **These figures are rougher than the H.264 ones.** The machine was less
+  steady: one-thread runs lay from 6% below to 9% above their row's median,
+  and four-thread runs within 4%, but for one unpatched run 11% above. A
+  difference under about 3% on one thread is not resolved, which includes
+  the 0.9% for turning the export on. The fastest run of each row puts
+  that at 2.4% on one thread and 1.0% on four.
+- **A decode that does not ask for vectors pays nothing measurable**: the
+  patched decode with the export off is 0.4% faster than the unpatched one
+  on both rows, inside the spread. FFmpeg has no HEVC export of its own to
+  compare with.
+- **Reading the records** costs about 0.2 ms a frame on one thread.
+  `MotionVectors` makes 3 Go allocations and 0.74 MB a frame here, for
+  5,379 records.
+- **Stream:** 48 frames written by libx265 4.2 (`veryfast`, two B-frames
+  between anchors, one intra frame), of the scene above. HEVC codes it in
+  fewer, larger blocks than H.264 does, which is why there are fewer
+  records.
+- **Software:** FFmpeg 8.1.2 as above with `--enable-libx265`.
+
 Other machines, streams and FFmpeg builds will give other figures. The
 x86-64 cost has not been measured.
 
@@ -497,11 +578,17 @@ x86-64 cost has not been measured.
 | Codec | Records |
 |---|---|
 | H.264 | Yes, including multiple reference frames, reference B-frames and long-term references. |
+| HEVC | Yes, one record per prediction unit, with merged and skipped units told apart from coded ones. FFmpeg has no HEVC motion-vector export of its own. |
 | MPEG-2, MPEG-4 part 2, H.263 | Yes. |
-| HEVC, AV1, VP9 and the rest | No. `MotionVectors` returns a zero `Motion`. |
+| AV1, VP9 and the rest | No. `MotionVectors` returns a zero `Motion`. |
 | Any codec, decoded on a hardware device | No. Use a software decode. |
 
-The records of a frame are the same at any decoder thread count.
+The records of a frame are the same at any decoder thread count, and the
+same on every decode. One case differs between thread types: a damaged HEVC
+slice decoded with row threads. FFmpeg decodes such a slice differently
+with row threads, each row from its own start, and the export drops the
+whole slice when a row fails, where a decode in order keeps the blocks
+before the failure.
 
 ## Limits
 
@@ -509,6 +596,18 @@ The records of a frame are the same at any decoder thread count.
   the camera fit. That includes the parts of a split 8×8 block of a field
   macroblock, which are reported the way its 8×8 blocks are, with `DY` in
   field lines.
+- HEVC: damage the decoder does not notice is exported as decoded. When a
+  slice is cut short or its bytes are damaged, FFmpeg's HEVC decoder
+  usually decodes on from bytes that are not the encoder's, until a value
+  breaks a rule of the syntax or the slice ends. Until then it has no way
+  to tell, and neither has the export. An H.264 slice cut short is caught
+  by that decoder and concealed.
+- HEVC: a unit predicted from a picture the decoder generated in place of
+  a missing reference is reported with no `RefPTS`, so `Camera` leaves it
+  out. No test stream has one.
+- HEVC with more than one layer (MV-HEVC) is not tested. A unit predicted
+  from the other view would carry that view's timestamp, which is the
+  frame's own.
 - An H.263 B-picture's direct-mode block is reported with a zero vector.
   The decoder does not keep that block's vector. MPEG-4 direct blocks carry
   their real vector.

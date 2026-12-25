@@ -358,12 +358,295 @@ index 74fd09d..fffc7b7 100644
      int ref2frm[MAX_SLICES][2][64];     ///< reference to frame number lists, used in the loop filter, the first 2 are for -2,-1
  
      int non_gray;                       ///< Did we encounter a intra frame after a gray gap frame
+diff --git a/libavcodec/hevc/Makefile b/libavcodec/hevc/Makefile
+index 93ed421..d4a4b6a 100644
+--- a/libavcodec/hevc/Makefile
++++ b/libavcodec/hevc/Makefile
+@@ -10,6 +10,7 @@ OBJS-$(CONFIG_HEVC_DECODER) += \
+     hevc/mvs.o                 \
+     hevc/pred.o                \
+     hevc/refs.o                \
++    motion_ref.o               \
+ 
+ OBJS-$(CONFIG_HEVC_PARSER) += \
+     hevc/parser.o             \
+diff --git a/libavcodec/hevc/hevcdec.c b/libavcodec/hevc/hevcdec.c
+index ae5f0fe..f956625 100644
+--- a/libavcodec/hevc/hevcdec.c
++++ b/libavcodec/hevc/hevcdec.c
+@@ -52,6 +52,7 @@
+ #include "hwaccel_internal.h"
+ #include "hwconfig.h"
+ #include "internal.h"
++#include "motion_ref.h"
+ #include "profiles.h"
+ #include "progressframe.h"
+ #include "libavutil/refstruct.h"
+@@ -96,6 +97,7 @@ static void pic_arrays_free(HEVCLayerContext *l)
+ 
+     av_refstruct_pool_uninit(&l->tab_mvf_pool);
+     av_refstruct_pool_uninit(&l->rpl_tab_pool);
++    av_refstruct_pool_uninit(&l->motion_ref_pool);
+ }
+ 
+ /* allocate arrays that depend on frame dimensions */
+@@ -143,7 +145,9 @@ static int pic_arrays_init(HEVCLayerContext *l, const HEVCSPS *sps)
+ 
+     l->tab_mvf_pool = av_refstruct_pool_alloc(min_pu_size * sizeof(MvField), 0);
+     l->rpl_tab_pool = av_refstruct_pool_alloc(ctb_count   * sizeof(RefPicListTab), 0);
+-    if (!l->tab_mvf_pool || !l->rpl_tab_pool)
++    /* Nothing is taken from this pool unless motion vectors are exported. */
++    l->motion_ref_pool = av_refstruct_pool_alloc(ff_motion_ref_pu_size(sps->log2_ctb_size, ctb_count), 0);
++    if (!l->tab_mvf_pool || !l->rpl_tab_pool || !l->motion_ref_pool)
+         goto fail;
+ 
+     if (sps->sao_enabled) {
+@@ -2217,6 +2221,49 @@ static void hls_prediction_unit(HEVCLocalContext *lc,
+                          x0_c, y0_c, nPbW_c, nPbH_c, &current_mv, 1);
+         }
+     }
++
++    /* A unit that returned above for want of a reference records nothing. */
++    if (s->cur_frame->motion_ref) {
++        FFMotionRefPU *u = ff_motion_ref_pu(s->cur_frame->motion_ref,
++                                            x0, y0, nPbW, nPbH,
++                                            skip_flag         ? FF_MOTION_REF_SKIPPED :
++                                            lc->pu.merge_flag ? FF_MOTION_REF_DIRECT  :
++                                                                FF_MOTION_REF_CODED,
++                                            current_mv.pred_flag & PF_BI);
++        if (u) {
++            for (int list = 0; list < 2; list++) {
++                if (!(u->lists >> list & 1))
++                    continue;
++                u->mv[list][0] = current_mv.mv[list].x;
++                u->mv[list][1] = current_mv.mv[list].y;
++                u->slot[list]  = s->motion_ref_slot[list][current_mv.ref_idx[list]];
++            }
++        }
++    }
++}
++
++/**
++ * Give each entry of the slice's reference picture lists a slot in the
++ * current frame's table. A picture generated for a missing reference has
++ * the pts of the packet that missed it, so it is recorded without one.
++ */
++static void motion_ref_slots(HEVCContext *s)
++{
++    const RefPicList *rpl = s->cur_frame->refPicList;
++
++    for (int list = 0; list < 2; list++) {
++        for (int i = 0; i < rpl[list].nb_refs; i++) {
++            const HEVCFrame *ref = rpl[list].ref[i];
++            const int decoded = ref && ref->f &&
++                                !(ref->flags & HEVC_FRAME_FLAG_UNAVAILABLE);
++
++            s->motion_ref_slot[list][i] =
++                ff_motion_ref_pu_slot(s->cur_frame->motion_ref, ref,
++                                      decoded ? &ref->f->pts : NULL,
++                                      decoded ? ref->motion_ref_field :
++                                                FF_MOTION_REF_FRAME);
++        }
++    }
+ }
+ 
+ /**
+@@ -2601,6 +2648,14 @@ static int hls_coding_unit(HEVCLocalContext *lc, const HEVCContext *s,
+ 
+     set_ct_depth(sps, l->tab_ct_depth, x0, y0, log2_cb_size, lc->ct_depth);
+ 
++    if (s->cur_frame->motion_ref && lc->cu.pred_mode == MODE_INTRA) {
++        FFMotionRefPU *u = ff_motion_ref_pu(s->cur_frame->motion_ref, x0, y0,
++                                            1 << log2_cb_size, 1 << log2_cb_size,
++                                            FF_MOTION_REF_INTRA_BLOCK, 0);
++        if (u)
++            u->field = s->cur_frame->motion_ref_field;
++    }
++
+     return 0;
+ }
+ 
+@@ -2783,12 +2838,15 @@ static int hls_decode_entry(HEVCContext *s, GetBitContext *gb)
+         l->deblock[ctb_addr_rs].tc_offset   = s->sh.tc_offset;
+         l->filter_slice_edges[ctb_addr_rs]  = s->sh.slice_loop_filter_across_slices_enabled_flag;
+ 
++        if (s->cur_frame->motion_ref)
++            ff_motion_ref_pu_ctb(s->cur_frame->motion_ref, x_ctb, y_ctb, 0);
+         more_data = hls_coding_quadtree(lc, l, pps, sps, x_ctb, y_ctb, sps->log2_ctb_size, 0);
+         if (more_data < 0) {
+             l->tab_slice_address[ctb_addr_rs] = -1;
+             return more_data;
+         }
+-
++        if (s->cur_frame->motion_ref)
++            ff_motion_ref_pu_ctb(s->cur_frame->motion_ref, x_ctb, y_ctb, 1);
+ 
+         ctb_addr_ts++;
+         ff_hevc_save_states(lc, pps, ctb_addr_ts);
+@@ -2854,12 +2912,16 @@ static int hls_decode_entry_wpp(AVCodecContext *avctx, void *hevc_lclist,
+         l->deblock[ctb_addr_rs].tc_offset   = s->sh.tc_offset;
+         l->filter_slice_edges[ctb_addr_rs]  = s->sh.slice_loop_filter_across_slices_enabled_flag;
+ 
++        if (s->cur_frame->motion_ref)
++            ff_motion_ref_pu_ctb(s->cur_frame->motion_ref, x_ctb, y_ctb, 0);
+         more_data = hls_coding_quadtree(lc, l, pps, sps, x_ctb, y_ctb, sps->log2_ctb_size, 0);
+ 
+         if (more_data < 0) {
+             ret = more_data;
+             goto error;
+         }
++        if (s->cur_frame->motion_ref)
++            ff_motion_ref_pu_ctb(s->cur_frame->motion_ref, x_ctb, y_ctb, 1);
+ 
+         ctb_addr_ts++;
+ 
+@@ -3018,6 +3080,14 @@ static int hls_slice_data_wpp(HEVCContext *s, const H2645NAL *nal)
+     if (pps->entropy_coding_sync_enabled_flag)
+         s->avctx->execute2(s->avctx, hls_decode_entry_wpp, s->local_ctx, ret, s->sh.num_entry_point_offsets + 1);
+ 
++    /* When a row fails the others stop at their next block, so which blocks
++     * of the slice segment were decoded depends on how far each thread had
++     * come. */
++    if (s->cur_frame->motion_ref && atomic_load(&s->wpp_err))
++        for (i = 0; i <= s->sh.num_entry_point_offsets; i++)
++            ff_motion_ref_pu_drop_row(s->cur_frame->motion_ref,
++                                      s->sh.slice_ctb_addr_rs + i * pps->sps->ctb_width);
++
+     for (i = 0; i <= s->sh.num_entry_point_offsets; i++)
+         res += ret[i];
+ 
+@@ -3041,6 +3111,8 @@ static int decode_slice_data(HEVCContext *s, const HEVCLayerContext *l,
+                    "Error constructing the reference lists for the current slice.\n");
+             return ret;
+         }
++        if (s->cur_frame->motion_ref)
++            motion_ref_slots(s);
+     }
+ 
+     s->slice_initialized = 1;
+@@ -3920,6 +3992,8 @@ static int hevc_ref_frame(HEVCFrame *dst, const HEVCFrame *src)
+ 
+     av_refstruct_replace(&dst->hwaccel_picture_private,
+                           src->hwaccel_picture_private);
++    av_refstruct_replace(&dst->motion_ref, src->motion_ref);
++    dst->motion_ref_field = src->motion_ref_field;
+ 
+     return 0;
+ }
+diff --git a/libavcodec/hevc/hevcdec.h b/libavcodec/hevc/hevcdec.h
+index 8394740..890410a 100644
+--- a/libavcodec/hevc/hevcdec.h
++++ b/libavcodec/hevc/hevcdec.h
+@@ -378,6 +378,18 @@ typedef struct HEVCFrame {
+ 
+     void *hwaccel_picture_private; ///< RefStruct reference
+ 
++    /**
++     * RefStruct reference. What each prediction unit recorded at decode;
++     * NULL unless AV_CODEC_EXPORT_DATA_MVS is set on a software decode.
++     */
++    struct FFMotionRefPUTable *motion_ref;
++    /**
++     * FF_MOTION_REF_FRAME, _TOP or _BOTTOM, set when the frame is allocated.
++     * AVFrame.flags says the same, but a frame thread that outputs this
++     * frame writes to it while the frame is still being decoded.
++     */
++    uint8_t motion_ref_field;
++
+     // for secondary-layer frames, this is the DPB index of the base-layer frame
+     // from the same AU, if it exists, otherwise -1
+     int base_layer_frame;
+@@ -485,6 +497,7 @@ typedef struct HEVCLayerContext {
+ 
+     struct AVRefStructPool *tab_mvf_pool;
+     struct AVRefStructPool *rpl_tab_pool;
++    struct AVRefStructPool *motion_ref_pool;
+ } HEVCLayerContext;
+ 
+ typedef struct HEVCContext {
+@@ -524,6 +537,11 @@ typedef struct HEVCContext {
+     int poc;
+     int poc_tid0;
+     int slice_idx; ///< number of the slice being currently decoded
++    /**
++     * For the slice being decoded: the slot, in the current frame's
++     * motion_ref table, of each entry of each reference picture list.
++     */
++    uint8_t motion_ref_slot[2][HEVC_MAX_REFS];
+     int eos;       ///< current packet contains an EOS/EOB NAL
+     int last_eos;  ///< last packet contains an EOS/EOB NAL
+     int recovery_poc;
+diff --git a/libavcodec/hevc/refs.c b/libavcodec/hevc/refs.c
+index ccf7258..f29d3a6 100644
+--- a/libavcodec/hevc/refs.c
++++ b/libavcodec/hevc/refs.c
+@@ -28,6 +28,7 @@
+ #include "decode.h"
+ #include "hevc.h"
+ #include "hevcdec.h"
++#include "motion_ref.h"
+ #include "progressframe.h"
+ #include "thread.h"
+ #include "libavutil/refstruct.h"
+@@ -51,6 +52,7 @@ void ff_hevc_unref_frame(HEVCFrame *frame, int flags)
+         frame->refPicList = NULL;
+ 
+         av_refstruct_unref(&frame->hwaccel_picture_private);
++        av_refstruct_unref(&frame->motion_ref);
+     }
+ }
+ 
+@@ -183,6 +185,10 @@ static HEVCFrame *alloc_frame(HEVCContext *s, HEVCLayerContext *l)
+         if ((s->sei.picture_timing.picture_struct == AV_PICTURE_STRUCTURE_TOP_FIELD) ||
+             (s->sei.picture_timing.picture_struct == AV_PICTURE_STRUCTURE_BOTTOM_FIELD))
+             frame->f->flags |= AV_FRAME_FLAG_INTERLACED;
++        frame->motion_ref_field =
++            s->sei.picture_timing.picture_struct == AV_PICTURE_STRUCTURE_TOP_FIELD    ? FF_MOTION_REF_TOP    :
++            s->sei.picture_timing.picture_struct == AV_PICTURE_STRUCTURE_BOTTOM_FIELD ? FF_MOTION_REF_BOTTOM :
++                                                                                        FF_MOTION_REF_FRAME;
+ 
+         ret = ff_hwaccel_frame_priv_alloc(s->avctx, &frame->hwaccel_picture_private);
+         if (ret < 0)
+@@ -249,6 +255,24 @@ int ff_hevc_set_new_ref(HEVCContext *s, HEVCLayerContext *l, int poc)
+     ref->f->crop_top    = l->sps->output_window.top_offset;
+     ref->f->crop_bottom = l->sps->output_window.bottom_offset;
+ 
++    if (s->avctx->export_side_data & AV_CODEC_EXPORT_DATA_MVS &&
++        !s->avctx->hwaccel) {
++        const HEVCSPS *sps = l->sps;
++        FFMotionRefPUTable *t = av_refstruct_pool_get(l->motion_ref_pool);
++
++        if (!t)
++            return AVERROR(ENOMEM); // the caller releases cur_frame
++        ff_motion_ref_pu_reset(t, sps->log2_ctb_size, sps->ctb_width,
++                               sps->ctb_height);
++        t->coded_width  = sps->width;
++        t->coded_height = sps->height;
++        t->crop_left    = sps->output_window.left_offset;
++        t->crop_right   = sps->output_window.right_offset;
++        t->crop_top     = sps->output_window.top_offset;
++        t->crop_bottom  = sps->output_window.bottom_offset;
++        ref->motion_ref = t;
++    }
++
+     return 0;
+ }
+ 
+@@ -308,6 +332,8 @@ int ff_hevc_output_frames(HEVCContext *s,
+                 if (frame->flags & HEVC_FRAME_FLAG_CORRUPT)
+                     f->flags |= AV_FRAME_FLAG_CORRUPT;
+                 f->pkt_dts = s->pkt_dts;
++                if (frame->motion_ref)
++                    ff_motion_ref_attach_pu(s->avctx, f, frame->motion_ref);
+                 ret = av_container_fifo_write(s->output_fifo, f, AV_CONTAINER_FIFO_FLAG_REF);
+             }
+             ff_hevc_unref_frame(frame, HEVC_FRAME_FLAG_OUTPUT);
 diff --git a/libavcodec/motion_ref.c b/libavcodec/motion_ref.c
 new file mode 100644
-index 0000000..38dd015
+index 0000000..fa6511d
 --- /dev/null
 +++ b/libavcodec/motion_ref.c
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,358 @@
 +/*
 + * Motion vectors labelled with the reference picture's timestamp
 + *
@@ -461,7 +744,7 @@ index 0000000..38dd015
 +                continue;
 +            if (m->flags & FF_MOTION_REF_INTRA) {
 +                if (out)
-+                    put_record(out + count * FF_MOTION_REF_RECORD,
++                    put_record(out + (size_t)count * FF_MOTION_REF_RECORD,
 +                               mb_x * 16, mb_y * 16, 16, 16,
 +                               FF_MOTION_REF_INTRA_BLOCK, m->field[0][0],
 +                               0, 0, 1, 0, 0);
@@ -528,7 +811,7 @@ index 0000000..38dd015
 +                            (shape == FF_MOTION_REF_16x8 || shape == FF_MOTION_REF_8x16))
 +                            my *= 2;
 +
-+                        put_record(out + count * FF_MOTION_REF_RECORD,
++                        put_record(out + (size_t)count * FF_MOTION_REF_RECORD,
 +                                   sx - w / 2, sy - h / 2, w, h,
 +                                   m->kind[quarter_of[shape][i]], m->field[list][i],
 +                                   mx, my, scale, m->has_pts[list] >> i & 1,
@@ -542,34 +825,54 @@ index 0000000..38dd015
 +    return inter ? count : 0;
 +}
 +
-+static int motion_ref_export(void *logctx, AVFrame *frame)
++/**
++ * Replace the frame's motion vector side data with a payload of count
++ * records and write its header.
++ *
++ * @return where the records go, NULL when the allocation failed
++ */
++static uint8_t *new_payload(AVFrame *frame, int count, int coded_width,
++                            int coded_height, int crop_left, int crop_right,
++                            int crop_top, int crop_bottom)
 +{
-+    const FrameDecodeData *fdd = frame->private_ref;
-+    const MotionRefExport *e   = fdd->post_process_opaque;
-+    const FFMotionRefParams *p = &e->p;
 +    AVFrameSideData *sd;
-+    int count = walk(p, NULL);
-+
-+    if (!count)
-+        return 0;
 +
 +    av_frame_remove_side_data(frame, AV_FRAME_DATA_MOTION_VECTORS);
 +    sd = av_frame_new_side_data(frame, AV_FRAME_DATA_MOTION_VECTORS,
 +                                FF_MOTION_REF_HEADER +
 +                                (size_t)count * FF_MOTION_REF_RECORD);
 +    if (!sd)
-+        return AVERROR(ENOMEM);
++        return NULL;
 +
 +    AV_WL32(sd->data,      FF_MOTION_REF_MAGIC);
 +    AV_WL32(sd->data + 4,  FF_MOTION_REF_VERSION);
 +    AV_WL32(sd->data + 8,  count);
-+    AV_WL32(sd->data + 12, p->mb_width  * 16);
-+    AV_WL32(sd->data + 16, p->mb_height * 16);
-+    AV_WL16(sd->data + 20, p->crop_left);
-+    AV_WL16(sd->data + 22, p->crop_right);
-+    AV_WL16(sd->data + 24, p->crop_top);
-+    AV_WL16(sd->data + 26, p->crop_bottom);
-+    walk(p, sd->data + FF_MOTION_REF_HEADER);
++    AV_WL32(sd->data + 12, coded_width);
++    AV_WL32(sd->data + 16, coded_height);
++    AV_WL16(sd->data + 20, crop_left);
++    AV_WL16(sd->data + 22, crop_right);
++    AV_WL16(sd->data + 24, crop_top);
++    AV_WL16(sd->data + 26, crop_bottom);
++
++    return sd->data + FF_MOTION_REF_HEADER;
++}
++
++static int motion_ref_export(void *logctx, AVFrame *frame)
++{
++    const FrameDecodeData *fdd = frame->private_ref;
++    const MotionRefExport *e   = fdd->post_process_opaque;
++    const FFMotionRefParams *p = &e->p;
++    uint8_t *out;
++    int count = walk(p, NULL);
++
++    if (!count)
++        return 0;
++
++    out = new_payload(frame, count, p->mb_width * 16, p->mb_height * 16,
++                      p->crop_left, p->crop_right, p->crop_top, p->crop_bottom);
++    if (!out)
++        return AVERROR(ENOMEM);
++    walk(p, out);
 +
 +    return 0;
 +}
@@ -608,12 +911,106 @@ index 0000000..38dd015
 +
 +    return 0;
 +}
++
++/**
++ * Count the records of a prediction unit table, or write them when out is
++ * set. Coding tree blocks are visited in raster order and the units of a
++ * block in the order they were decoded, which the stream fixes, so the
++ * order does not depend on the order threads decoded the blocks in. The
++ * count is the one kept as each unit was added, by the rule the writing
++ * pass follows.
++ *
++ * @return the record count, 0 when the picture has no inter unit
++ */
++static int walk_pu(const FFMotionRefPUTable *t, uint8_t *out)
++{
++    const int nb_ctb = t->ctb_width * t->ctb_height;
++    int count = 0, inter = 0;
++
++    for (int i = 0; i < nb_ctb; i++) {
++        const FFMotionRefCTB *c = &t->ctb[i];
++        const FFMotionRefPU *u  = &t->pu[(size_t)i * t->max_pu];
++        const int x0 = i % t->ctb_width << t->log2_ctb;
++        const int y0 = i / t->ctb_width << t->log2_ctb;
++
++        if (!(c->flags & FF_MOTION_REF_CTB_DONE))
++            continue;
++        inter |= c->flags & FF_MOTION_REF_CTB_INTER;
++        if (!out) {
++            count += c->records;
++            continue;
++        }
++        for (int j = 0; j < c->nb_pu; j++, u++) {
++            const int x = x0 + (u->x << 2), y = y0 + (u->y << 2);
++
++            if (u->kind == FF_MOTION_REF_INTRA_BLOCK) {
++                put_record(out + (size_t)count++ * FF_MOTION_REF_RECORD, x, y,
++                           u->w, u->h, FF_MOTION_REF_INTRA_BLOCK, u->field,
++                           0, 0, 1, 0, 0);
++                continue;
++            }
++            for (int list = 0; list < 2; list++) {
++                const FFMotionRefPic *r;
++
++                if (!(u->lists >> list & 1))
++                    continue;
++                r = u->slot[list] < t->nb_ref ? &t->ref[u->slot[list]] : NULL;
++                put_record(out + (size_t)count++ * FF_MOTION_REF_RECORD, x, y,
++                           u->w, u->h, u->kind,
++                           r ? r->field : FF_MOTION_REF_FRAME,
++                           u->mv[list][0], u->mv[list][1], 4,
++                           r && r->has_pts, r ? r->pts : 0);
++            }
++        }
++    }
++
++    return inter ? count : 0;
++}
++
++static int motion_ref_export_pu(void *logctx, AVFrame *frame)
++{
++    const FrameDecodeData *fdd  = frame->private_ref;
++    const FFMotionRefPUTable *t = fdd->post_process_opaque;
++    uint8_t *out;
++    int count = walk_pu(t, NULL);
++
++    if (!count)
++        return 0;
++
++    out = new_payload(frame, count, t->coded_width, t->coded_height,
++                      t->crop_left, t->crop_right, t->crop_top, t->crop_bottom);
++    if (!out)
++        return AVERROR(ENOMEM);
++    walk_pu(t, out);
++
++    return 0;
++}
++
++static void motion_ref_export_pu_free(void *opaque)
++{
++    av_refstruct_unref(&opaque);
++}
++
++int ff_motion_ref_attach_pu(AVCodecContext *avctx, AVFrame *frame,
++                            FFMotionRefPUTable *table)
++{
++    FrameDecodeData *fdd = frame->private_ref;
++
++    if (!fdd || fdd->post_process || avctx->hwaccel)
++        return 0;
++
++    fdd->post_process             = motion_ref_export_pu;
++    fdd->post_process_opaque      = av_refstruct_ref(table);
++    fdd->post_process_opaque_free = motion_ref_export_pu_free;
++
++    return 0;
++}
 diff --git a/libavcodec/motion_ref.h b/libavcodec/motion_ref.h
 new file mode 100644
-index 0000000..a941028
+index 0000000..06c1f2f
 --- /dev/null
 +++ b/libavcodec/motion_ref.h
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,412 @@
 +/*
 + * Motion vectors labelled with the reference picture's timestamp
 + *
@@ -675,9 +1072,10 @@ index 0000000..a941028
 + * can ask whether a libavcodec has the export, and which, with
 + * av_opt_find() and without decoding or linking against a new symbol.
 + *
++ * 3: HEVC prediction units are exported.
 + * 2: H.264 partitions below 8x8 are exported. 1 had no marker.
 + */
-+#define FF_MOTION_REF_REVISION 2
++#define FF_MOTION_REF_REVISION 3
 +#define FF_MOTION_REF_MARKER   "motion_ref_revision"
 +#define FF_MOTION_REF_UNIT     "motion_ref"
 +
@@ -821,6 +1219,208 @@ index 0000000..a941028
 +        m->ref_pts[list][part] = ref->pts;
 +    }
 +}
++
++/*
++ * HEVC. A prediction unit is not on a macroblock grid, so HEVC has a table
++ * of its own: for each coding tree block, the units it holds, in the order
++ * they were decoded. A block is decoded by one thread, in an order the
++ * stream fixes, so neither the table nor the walk depends on threads. The
++ * entry holds the vector as well, and the walk reads nothing of the
++ * decoder's. What a picture costs follows the number of its units: nothing
++ * is cleared or scanned by area.
++ */
++
++#define FF_MOTION_REF_SLOTS   64
++#define FF_MOTION_REF_NO_SLOT 0xff
++
++#define FF_MOTION_REF_CTB_DONE  0x01 ///< the block's decode succeeded
++#define FF_MOTION_REF_CTB_INTER 0x02 ///< it holds a predicted unit
++
++typedef struct FFMotionRefPU {
++    int16_t mv[2][2];   ///< [list][x, y], in quarter samples
++    uint8_t x, y;       ///< top-left corner in its block, in 4 luma samples
++    uint8_t w, h;       ///< luma samples
++    uint8_t kind;       ///< FF_MOTION_REF_CODED and the rest
++    uint8_t lists;      ///< bit l: list l predicts this unit
++    uint8_t slot[2];    ///< the reference of list l, in FFMotionRefPUTable.ref
++    uint8_t field;      ///< an intra unit's own picture: FF_MOTION_REF_FRAME...
++    uint8_t reserved;
++} FFMotionRefPU;
++
++typedef struct FFMotionRefCTB {
++    uint16_t records;   ///< what its units give: two for a bi-predicted one
++    uint8_t  nb_pu;
++    uint8_t  flags;     ///< FF_MOTION_REF_CTB_*
++} FFMotionRefCTB;
++
++/** A reference picture of the picture being decoded. */
++typedef struct FFMotionRefPic {
++    const void *key;    ///< the decoder's frame, compared and never read
++    int64_t pts;
++    uint8_t has_pts;
++    uint8_t field;
++} FFMotionRefPic;
++
++typedef struct FFMotionRefPUTable {
++    FFMotionRefPic ref[FF_MOTION_REF_SLOTS];
++    int nb_ref;
++    int log2_ctb;
++    int ctb_width, ctb_height;
++    int max_pu;                 ///< entries of pu[] each block has
++    int coded_width, coded_height;
++    int crop_left, crop_right, crop_top, crop_bottom;
++    /**
++     * One entry per coding tree block, after pu[] in the same allocation.
++     * A block in a lost slice, and one whose decode failed, is not marked
++     * done and exports nothing. Nor does any block of a slice segment
++     * decoded by row threads when one of its rows failed.
++     */
++    FFMotionRefCTB *ctb;
++    FFMotionRefPU pu[];
++} FFMotionRefPUTable;
++
++/**
++ * The most units a coding tree block can hold: two to each 8x8, which is
++ * the smallest coding block HEVC has, split into 8x4 or 4x8.
++ */
++static inline int ff_motion_ref_max_pu(int log2_ctb)
++{
++    return 2 << 2 * (log2_ctb - 3);
++}
++
++static inline size_t ff_motion_ref_pu_size(int log2_ctb, int nb_ctb)
++{
++    return sizeof(FFMotionRefPUTable) +
++           (size_t)nb_ctb * (ff_motion_ref_max_pu(log2_ctb) * sizeof(FFMotionRefPU) +
++                             sizeof(FFMotionRefCTB));
++}
++
++/**
++ * Start a picture in a table taken from a pool. The pool does not zero on
++ * reuse: this forgets which coding tree blocks the last picture decoded,
++ * and its references.
++ */
++static inline void ff_motion_ref_pu_reset(FFMotionRefPUTable *t, int log2_ctb,
++                                          int ctb_width, int ctb_height)
++{
++    const size_t nb_ctb = (size_t)ctb_width * ctb_height;
++
++    t->nb_ref     = 0;
++    t->log2_ctb   = log2_ctb;
++    t->ctb_width  = ctb_width;
++    t->ctb_height = ctb_height;
++    t->max_pu     = ff_motion_ref_max_pu(log2_ctb);
++    t->ctb        = (FFMotionRefCTB *)(t->pu + nb_ctb * t->max_pu);
++    memset(t->ctb, 0, nb_ctb * sizeof(*t->ctb));
++}
++
++/**
++ * The slot of a reference picture, added when it is new. Call it from the
++ * thread that parses slice headers only.
++ *
++ * @param pts NULL when the picture was not decoded from the stream
++ */
++static inline int ff_motion_ref_pu_slot(FFMotionRefPUTable *t, const void *key,
++                                        const int64_t *pts, int field)
++{
++    for (int i = 0; i < t->nb_ref; i++)
++        if (t->ref[i].key == key)
++            return i;
++    if (t->nb_ref == FF_MOTION_REF_SLOTS)
++        return FF_MOTION_REF_NO_SLOT;
++    t->ref[t->nb_ref] = (FFMotionRefPic) {
++        .key     = key,
++        .pts     = pts ? *pts : 0,
++        .has_pts = !!pts,
++        .field   = field,
++    };
++    return t->nb_ref++;
++}
++
++/**
++ * Start or finish the coding tree block whose top-left luma sample is
++ * (x_ctb, y_ctb). Starting it forgets the units it held, from an earlier
++ * decode of the block or from the picture that had the table before.
++ */
++static inline void ff_motion_ref_pu_ctb(FFMotionRefPUTable *t, int x_ctb,
++                                        int y_ctb, int done)
++{
++    const int cx = x_ctb >> t->log2_ctb, cy = y_ctb >> t->log2_ctb;
++    FFMotionRefCTB *c;
++
++    if ((unsigned)cx >= t->ctb_width || (unsigned)cy >= t->ctb_height)
++        return;
++    c = &t->ctb[cy * t->ctb_width + cx];
++    if (done)
++        c->flags |= FF_MOTION_REF_CTB_DONE;
++    else
++        memset(c, 0, sizeof(*c));
++}
++
++/**
++ * Forget the coding tree blocks from the one at raster address first to the
++ * end of its row.
++ */
++static inline void ff_motion_ref_pu_drop_row(FFMotionRefPUTable *t, int first)
++{
++    const int nb_ctb = t->ctb_width * t->ctb_height;
++
++    if (first < 0 || first >= nb_ctb)
++        return;
++    memset(&t->ctb[first], 0,
++           (t->ctb_width - first % t->ctb_width) * sizeof(*t->ctb));
++}
++
++/** The records a unit gives: one, or one for each list that predicts it. */
++static inline int ff_motion_ref_pu_records(const FFMotionRefPU *u)
++{
++    return u->kind == FF_MOTION_REF_INTRA_BLOCK ? 1 :
++           (u->lists & 1) + (u->lists >> 1 & 1);
++}
++
++/**
++ * Add the unit whose top-left luma sample is (x, y) to its coding tree
++ * block.
++ *
++ * @param lists bit l: list l predicts the unit; 0 for an intra unit
++ * @return the entry, for its vectors, slots or field; NULL when there is
++ *         no room, which a decode of the block from its start cannot reach
++ */
++static inline FFMotionRefPU *ff_motion_ref_pu(FFMotionRefPUTable *t,
++                                              int x, int y, int w, int h,
++                                              int kind, int lists)
++{
++    const int cx = x >> t->log2_ctb, cy = y >> t->log2_ctb;
++    const int mask = (1 << t->log2_ctb) - 1;
++    FFMotionRefCTB *c;
++    FFMotionRefPU *u;
++
++    if ((unsigned)cx >= t->ctb_width || (unsigned)cy >= t->ctb_height)
++        return NULL;
++    c = &t->ctb[cy * t->ctb_width + cx];
++    if (c->nb_pu >= t->max_pu)
++        return NULL;
++    u = &t->pu[(size_t)(cy * t->ctb_width + cx) * t->max_pu + c->nb_pu++];
++    memset(u, 0, sizeof(*u));
++    u->x     = (x & mask) >> 2;
++    u->y     = (y & mask) >> 2;
++    u->w     = w;
++    u->h     = h;
++    u->kind  = kind;
++    u->lists = lists;
++    c->records += ff_motion_ref_pu_records(u);
++    if (lists)
++        c->flags |= FF_MOTION_REF_CTB_INTER;
++    return u;
++}
++
++/**
++ * Set the export hook on a frame whose records are in a prediction unit
++ * table. Does nothing when the decode is hardware accelerated or the
++ * frame's post-processing slot is taken.
++ */
++int ff_motion_ref_attach_pu(AVCodecContext *avctx, AVFrame *frame,
++                            FFMotionRefPUTable *table);
 +
 +#endif /* AVCODEC_MOTION_REF_H */
 diff --git a/libavcodec/mpeg12dec.c b/libavcodec/mpeg12dec.c

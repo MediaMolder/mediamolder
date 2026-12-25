@@ -898,25 +898,6 @@ func TestMotionVectorsConcealedMacroblocks(t *testing.T) {
 	}
 }
 
-// TestMotionVectorsHEVCHasNone runs on a stock libavcodec too: the HEVC
-// decoder has no export.
-func TestMotionVectorsHEVCHasNone(t *testing.T) {
-	path := clip{
-		codec: "libx265", w: 160, h: 96, frames: 4,
-		opts:  map[string]string{"preset": "ultrafast", "x265-params": "log-level=error"},
-		paint: pan(2),
-	}.write(t)
-	ds := decodeClip(t, path, DecoderOptions{MotionVectors: true}, nil)
-	if len(ds) != 4 {
-		t.Fatalf("decoded %d frames, want 4", len(ds))
-	}
-	for i, d := range ds {
-		if d.err != nil || !reflect.DeepEqual(d.mv, motion.Motion{}) {
-			t.Errorf("frame %d: got %d records, err %v; want a zero Motion", i, len(d.mv.Vectors), d.err)
-		}
-	}
-}
-
 // combed is a pan in which the two fields of a frame are half a step
 // apart, as an interlaced camera records it, so an encoder is better off
 // predicting the fields separately.

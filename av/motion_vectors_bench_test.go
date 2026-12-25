@@ -36,6 +36,16 @@ func exportBenchClip() clip {
 	}
 }
 
+// exportBenchHEVCClip is the same scene as 48 frames of 1920x1080 HEVC, one
+// intra frame, two B-frames between anchors.
+func exportBenchHEVCClip() clip {
+	return clip{
+		codec: "libx265", w: 1920, h: 1080, frames: 48,
+		opts:  x265("scenecut=0:bframes=2:b-adapt=0", map[string]string{"preset": "veryfast"}),
+		paint: exportBenchScene,
+	}
+}
+
 // decodeForBench decodes path and returns the frames and records it saw.
 // read calls MotionVectors on every frame, as a caller of the export does.
 func decodeForBench(b *testing.B, path string, opts DecoderOptions, read bool) (frames, records int) {
@@ -104,7 +114,17 @@ func decodeForBench(b *testing.B, path string, opts DecoderOptions, read bool) (
 //
 //	go test -run '^$' -bench MotionVectorExport -benchtime 20x -count 10 ./av
 func BenchmarkMotionVectorExport(b *testing.B) {
-	c := exportBenchClip()
+	benchExport(b, exportBenchClip())
+}
+
+// BenchmarkMotionVectorExportHEVC is BenchmarkMotionVectorExport for
+// 1920x1080 HEVC. FFmpeg has no export of its own for HEVC, so without the
+// patch export=on is the same decode as export=off.
+func BenchmarkMotionVectorExportHEVC(b *testing.B) {
+	benchExport(b, exportBenchHEVCClip())
+}
+
+func benchExport(b *testing.B, c clip) {
 	path := c.write(b)
 	for _, threads := range []int{1, 4} {
 		for _, mode := range []struct {
