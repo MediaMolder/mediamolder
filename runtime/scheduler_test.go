@@ -9,6 +9,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MediaMolder/MediaMolder/graph"
 )
@@ -314,4 +315,104 @@ func TestMerge(t *testing.T) {
 	if len(got) != 8 {
 		t.Fatalf("got %d values, want 8", len(got))
 	}
+}
+
+func TestFanOutSingleCancelClosesDestination(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	src := make(chan any, 1)
+	dst := make(chan any)
+	src <- 1
+
+	done := make(chan error, 1)
+	go func() {
+		done <- FanOut(ctx, src, []chan<- any{dst})
+	}()
+
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("FanOut returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("FanOut blocked after context cancellation")
+	}
+
+	select {
+	case _, ok := <-dst:
+		if ok {
+			t.Fatal("expected dst to be closed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("dst was not closed after FanOut cancellation")
+	}
+}
+
+func TestFanOutAndMergeCancelWhileSourceBlocked(t *testing.T) {
+	t.Run("FanOutZeroDsts", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		src := make(chan any)
+		done := make(chan error, 1)
+		go func() {
+			done <- FanOut(ctx, src, nil)
+		}()
+		cancel()
+		select {
+		case err := <-done:
+			if err != context.Canceled {
+				t.Fatalf("FanOut returned %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("FanOut(0 dsts) blocked on stalled src after cancel")
+		}
+	})
+
+	t.Run("FanOutMultiDsts", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		src := make(chan any)
+		dst1 := make(chan any, 1)
+		dst2 := make(chan any, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- FanOut(ctx, src, []chan<- any{dst1, dst2})
+		}()
+		cancel()
+		select {
+		case err := <-done:
+			if err != context.Canceled {
+				t.Fatalf("FanOut returned %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("FanOut(multi dsts) blocked on stalled src after cancel")
+		}
+	})
+
+	t.Run("Merge", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		src1 := make(chan any)
+		src2 := make(chan any)
+		dst := make(chan any, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- Merge(ctx, []<-chan any{src1, src2}, dst)
+		}()
+		cancel()
+		select {
+		case err := <-done:
+			if err != context.Canceled {
+				t.Fatalf("Merge returned %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Merge blocked on stalled src after cancel")
+		}
+		select {
+		case _, ok := <-dst:
+			if ok {
+				t.Fatal("expected dst to be closed")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("dst was not closed after Merge cancellation")
+		}
+	})
 }
